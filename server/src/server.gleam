@@ -14,8 +14,6 @@ import server/utils/logger.{type Logger}
 import server/utils/time
 import server/web/router
 
-const kraken_readiness_timeout_ms = 10_000
-
 pub fn main() {
   let env_config = load_env_config()
   let logger = create_logger(env_config.log_level)
@@ -100,10 +98,7 @@ fn start_kraken(logger: Logger) -> KrakenClient {
       panic as { "Failed to start Kraken client: " <> string.inspect(error) }
   }
 
-  wait_for_kraken_symbols(
-    client,
-    time.monotonic_time_ms() + kraken_readiness_timeout_ms,
-  )
+  wait_for_kraken_symbols(client, time.monotonic_time_ms() + 10_000)
 
   client
 }

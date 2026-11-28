@@ -79,11 +79,10 @@ pub fn get_by_symbol_with_timeout(
       case timeout_ms <= 0 {
         True -> Error(Nil)
         False -> {
-          let deadline_ms = time.monotonic_time_ms() + timeout_ms
           use pid <- result.try(process.subject_owner(subject))
+          let deadline_ms = time.monotonic_time_ms() + timeout_ms
 
-          pid
-          |> cache_request.call(deadline_ms, fn(reply_to) {
+          cache_request.call(pid, deadline_ms, fn(reply_to) {
             process.send(subject, GetBySymbol(reply_to, symbol, deadline_ms))
           })
           |> result.flatten
