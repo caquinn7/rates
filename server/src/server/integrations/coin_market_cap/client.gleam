@@ -11,6 +11,9 @@ import server/integrations/coin_market_cap/cmc_conversion.{type CmcConversion}
 import server/integrations/coin_market_cap/cmc_crypto_currency.{
   type CmcCryptoCurrency,
 }
+import server/integrations/coin_market_cap/cmc_crypto_currency_listing.{
+  type CmcCryptoCurrencyListing,
+}
 import server/integrations/coin_market_cap/cmc_fiat_currency.{
   type CmcFiatCurrency,
 }
@@ -146,6 +149,34 @@ pub fn get_conversion(
   )
 }
 
+/// Fetches the latest listings in descending market cap order, with quotes in
+/// the currency identified by `convert_id`. Uses 100 when `limit` is `None`.
+/// 
+/// `timeout_ms` sets the HTTP timeout in milliseconds. Returns decoded API
+/// errors as `Ok(CmcApiError(...))`. Returns `Error` if the HTTP request or JSON
+/// decoding fails.
+pub fn get_latest_crypto_currency_listings(
+  api_key: String,
+  limit: Option(Int),
+  convert_id: Int,
+  timeout_ms: Int,
+) -> Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError) {
+  get(
+    api_key,
+    "/v3/cryptocurrency/listings/latest",
+    [
+      #("start", "1"),
+      #("limit", int.to_string(option.unwrap(limit, 100))),
+      #("convert_id", int.to_string(convert_id)),
+      #("sort", "market_cap"),
+      #("sort_dir", "desc"),
+      #("aux", "cmc_rank"),
+    ],
+    timeout_ms,
+    decode.list(cmc_crypto_currency_listing.decoder()),
+  )
+}
+
 fn get(
   api_key: String,
   path: String,
@@ -193,11 +224,24 @@ pub fn cmc_response_decoder(
 }
 
 fn status_decoder() -> Decoder(CmcStatus) {
-  use error_code <- decode.field("error_code", decode.int)
+  use error_code <- decode.field("error_code", error_code_decoder())
   use error_message <- decode.optional_field(
     "error_message",
     None,
     decode.optional(decode.string),
   )
   decode.success(CmcStatus(error_code, error_message))
+}
+
+fn error_code_decoder() -> Decoder(Int) {
+  decode.one_of(decode.int, or: [
+    {
+      decode.then(decode.string, fn(str) {
+        case int.parse(str) {
+          Ok(code) -> decode.success(code)
+          Error(_) -> decode.failure(0, expected: "integer")
+        }
+      })
+    },
+  ])
 }
