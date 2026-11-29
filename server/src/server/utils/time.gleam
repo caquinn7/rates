@@ -1,16 +1,22 @@
 import gleam/dynamic/decode.{type Decoder}
 import gleam/erlang/atom.{type Atom}
 import gleam/result
-import gleam/time/timestamp
+import gleam/time/timestamp.{type Timestamp}
 
 /// Parses a provider's RFC3339 timestamp as Unix milliseconds. Fractional
 /// precision beyond milliseconds is truncated; invalid timestamps return an error.
 pub fn parse_rfc3339_ms(input: String) -> Result(Int, Nil) {
-  use parsed <- result.map(timestamp.parse_rfc3339(input))
+  result.map(timestamp.parse_rfc3339(input), to_unix_ms)
+}
 
-  let #(seconds, nanoseconds) =
-    timestamp.to_unix_seconds_and_nanoseconds(parsed)
+/// Returns the current wall-clock time in Unix milliseconds for comparing
+/// provider timestamps. Use monotonic time for scheduling.
+pub fn system_time_ms() -> Int {
+  to_unix_ms(timestamp.system_time())
+}
 
+fn to_unix_ms(value: Timestamp) -> Int {
+  let #(seconds, nanoseconds) = timestamp.to_unix_seconds_and_nanoseconds(value)
   { seconds * 1000 } + { nanoseconds / 1_000_000 }
 }
 

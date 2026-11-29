@@ -1,5 +1,5 @@
 import gleam/result
-import server/rates/internal/kraken_asset
+import server/integrations/kraken/asset as kraken_asset
 import shared/numbers/positive_float.{type PositiveFloat}
 
 /// Represents a Kraken currency pair and whether it was found in the direct or reversed form.

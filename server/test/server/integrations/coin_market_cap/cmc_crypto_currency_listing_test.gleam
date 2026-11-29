@@ -1,6 +1,7 @@
 import gleam/json
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
+import gleam/string
 import server/integrations/coin_market_cap/cmc_crypto_currency_listing.{
   CmcCryptoCurrencyListing, CmcListingQuote,
 }
@@ -81,5 +82,30 @@ pub fn decode_crypto_currency_listing_requires_rank_test() {
     let assert Error(json.UnableToDecode([error])) =
       json.parse(payload, cmc_crypto_currency_listing.decoder())
     assert error.path == ["cmc_rank"]
+  })
+}
+
+pub fn decode_integer_prices_within_or_outside_float_range_test() {
+  [#("42", Some(42.0)), #("1" <> string.repeat("0", 400), None)]
+  |> list.each(fn(example) {
+    let #(number, price) = example
+    let payload = "{
+        \"id\": 1,
+        \"name\": \"Bitcoin\",
+        \"symbol\": \"BTC\",
+        \"slug\": \"bitcoin\",
+        \"cmc_rank\": 1,
+        \"last_updated\": \"2026-11-28T18:23:18.031Z\",
+        \"quote\": [{
+          \"id\": 2781,
+          \"symbol\": \"USD\",
+          \"price\": " <> number <> ",
+          \"last_updated\": \"2026-11-28T18:23:18.032Z\"
+        }]
+      }"
+    let assert Ok(listing) =
+      json.parse(payload, cmc_crypto_currency_listing.decoder())
+    assert listing.quote
+      == [CmcListingQuote(2781, "USD", price, 1_795_890_198_032)]
   })
 }

@@ -22,14 +22,16 @@ import server/integrations/kraken/client_recovery_test as fixture
 import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
+import server/integrations/kraken/symbol as kraken_symbol
+import server/market_catalog
 import server/rates/internal/cmc_rate_handler.{type RequestCmcConversion}
 import server/rates/internal/kraken_interface.{
   type KrakenInterface, KrakenInterface,
 }
-import server/rates/internal/kraken_symbol
 import server/rates/subscriber.{type RateSubscriber, type SubscriptionResult}
 import server/rates/subscriber_config
 import server/rates/subscriber_factory.{type SubscriberFactory}
+import server/support/cmc_listings
 import server/utils/logger.{type LogEntry, type Logger, LogEntry}
 import server/utils/retry
 import server/utils/time
@@ -88,6 +90,93 @@ pub fn closing_one_browser_preserves_shared_symbol_until_last_browser_closes_tes
 
   assert await_ticker_request(requests)
     == fixture.TickerUnsubscribe(["BTC/USD"])
+  assert process.is_alive(kraken.pid)
+}
+
+pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test() {
+  use kraken, requests <- fixture.with_kraken
+  use url, subscribers <- with_application(kraken.data)
+  use browser, replies <- with_browser(url)
+
+  browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
+  let subscriber = unwrap(process.receive(subscribers, 1000))
+  let _ = unwrap(process.receive(replies, 1000))
+  let assert fixture.TickerSubscribe(["BTC/USD"], _) =
+    await_ticker_request(requests)
+
+  let dependencies =
+    market_catalog.Dependencies(
+      fetch_listings: fn() {
+        Ok(CmcApiSuccess(
+          CmcStatus(0, None),
+          cmc_listings.complete_listings([
+            cmc_listings.listing(bitcoin_id, 1, []),
+            cmc_listings.listing(ethereum_id, 2, []),
+          ]),
+        ))
+      },
+      supports_symbol: pair_store.exists(kraken.data.pair_store, _),
+      get_price: price_store.get_price(kraken.data.price_store, _),
+      replace_ticker_interests: fn(symbols) {
+        process.send(
+          kraken.data.subject,
+          kraken_session.ReplaceTickerInterests(process.self(), symbols),
+        )
+      },
+      now_ms: time.system_time_ms,
+    )
+
+  let refreshes = process.new_subject()
+  let scheduler = fn(delay, callback) {
+    case delay == 10_000 {
+      True -> process.send(refreshes, callback)
+      False -> Nil
+    }
+    fn() { Nil }
+  }
+  let start_catalog = fn() {
+    let catalog =
+      unwrap(market_catalog.start_with_dependencies(
+        dependencies,
+        logger.new(),
+        None,
+        Some(scheduler),
+      ))
+    let assert fixture.TickerSubscribe(["ETH/USD"], _) =
+      await_ticker_request(requests)
+    let refresh = unwrap(process.receive(refreshes, 1000))
+    refresh()
+    let _ = unwrap(process.receive(refreshes, 1000))
+    catalog
+  }
+
+  let first = start_catalog()
+  market_catalog.stop(first.data)
+  assert await_ticker_request(requests)
+    == fixture.TickerUnsubscribe(["ETH/USD"])
+
+  let second = start_catalog()
+  stop_process(second.pid)
+  assert await_ticker_request(requests)
+    == fixture.TickerUnsubscribe(["ETH/USD"])
+
+  let third = start_catalog()
+  use <- exception.defer(fn() { market_catalog.stop(third.data) })
+  assert process.is_alive(subscriber)
+  assert market_catalog.snapshot(first.data) == Error(market_catalog.Stopped)
+  assert market_catalog.snapshot(second.data) == Error(market_catalog.Stopped)
+
+  browser_close(browser)
+  await_dead(subscriber)
+  assert_no_ticker_request(requests, 100)
+
+  market_catalog.stop(third.data)
+  let releases = [
+    await_ticker_request(requests),
+    await_ticker_request(requests),
+  ]
+  assert list.contains(releases, fixture.TickerUnsubscribe(["BTC/USD"]))
+  assert list.contains(releases, fixture.TickerUnsubscribe(["ETH/USD"]))
   assert process.is_alive(kraken.pid)
 }
 
