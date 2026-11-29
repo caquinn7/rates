@@ -311,6 +311,38 @@ pub fn await_open(fixture: Fixture, attempt) {
   }
 }
 
+/// Receives the next ticker subscription change, skipping other requests.
+pub fn await_ticker_request(requests: Subject(#(a, Request))) -> Request {
+  let assert Ok(#(_, message)) = process.receive(requests, 1000)
+  case message {
+    TickerSubscribe(_, _) | TickerUnsubscribe(_) -> message
+    _ -> await_ticker_request(requests)
+  }
+}
+
+/// Checks that no ticker subscription changes arrive during the given interval.
+pub fn assert_no_ticker_request(
+  requests: Subject(#(a, Request)),
+  duration_ms: Int,
+) -> Nil {
+  let deadline = time.monotonic_time_ms() + duration_ms
+  assert_no_ticker_until(requests, deadline)
+}
+
+fn assert_no_ticker_until(
+  requests: Subject(#(a, Request)),
+  deadline: Int,
+) -> Nil {
+  let remaining = int.max(0, deadline - time.monotonic_time_ms())
+
+  case process.receive(requests, remaining) {
+    Ok(#(_, TickerSubscribe(_, _))) | Ok(#(_, TickerUnsubscribe(_))) ->
+      panic as "Unexpected upstream subscription change"
+    Ok(_) -> assert_no_ticker_until(requests, deadline)
+    Error(_) -> Nil
+  }
+}
+
 pub fn await_session_log(
   logs: Subject(LogEntry),
   session_pid: String,

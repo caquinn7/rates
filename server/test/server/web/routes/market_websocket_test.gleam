@@ -1,0 +1,382 @@
+import exception
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Pid, type Subject}
+import gleam/http/request
+import gleam/httpc
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/result
+import gleam/string
+import server/currencies/currency_repository.{CurrencyRepository}
+import server/currencies/currency_symbol_cache
+import server/integrations/coin_market_cap/client.{
+  type CmcRequestError, type CmcResponse, CmcApiSuccess, CmcStatus,
+}
+import server/integrations/coin_market_cap/cmc_crypto_currency_listing.{
+  type CmcCryptoCurrencyListing, CmcCryptoCurrencyListing,
+}
+import server/integrations/kraken/internal/session as kraken_session
+import server/integrations/kraken/pair_store
+import server/integrations/kraken/price_store
+import server/market_catalog
+import server/market_feed
+import server/market_feed/publisher.{type Publisher}
+import server/services.{Services}
+import server/support/cmc_listings
+import server/support/converter_websocket_fixture.{bitcoin_id, ethereum_id}
+import server/support/kraken_fixture
+import server/support/market_socket_fixture
+import server/support/websocket_fixture
+import server/utils/logger
+import server/utils/retry
+import server/utils/time
+import server/web/router
+import shared/subscriptions/subscription_id
+import shared/websocket_response.{SubscriptionUpdate}
+
+pub fn market_sockets_receive_shared_frames_without_additional_provider_work_test() {
+  // Provider load must stay fixed as clients connect and disconnect. Exercise
+  // the real route with provider fixtures because correct frames alone would
+  // still pass if each connection made extra requests or ticker subscriptions.
+  use kraken, requests <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+  use url, _ <- with_market_application(kraken.data, Some(feed.publisher))
+
+  let initial_reply = unwrap(process.receive(feed.fetches, 1000))
+  assert market_upgrade_status(url) == 503
+  complete_market_fetch(initial_reply, sample_market_listings())
+  let next_fetch = unwrap(process.receive(feed.listings_refreshes, 1000))
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+  assert_initial_market_tickers(requests)
+
+  use first, first_frames <- websocket_fixture.with_browser(url <> "/ws/market")
+  use second, second_frames <- websocket_fixture.with_browser(
+    url <> "/ws/market",
+  )
+  let initial = unwrap(process.receive(first_frames, 1000))
+  assert initial == unwrap(process.receive(second_frames, 1000))
+  assert market_frame(initial) == #("snapshot", 1, 1)
+
+  await_condition(fn() {
+    list.length(monitored_processes(publisher.process_id(feed.publisher))) == 2
+  })
+  assert_no_additional_provider_work(feed, requests)
+
+  // A second CoinMarketCap publication can race a new connection and does
+  // not require a scheduled Kraken refresh.
+  next_fetch()
+  let reply = unwrap(process.receive(feed.fetches, 1000))
+  let assert [bitcoin, ..rest] = sample_market_listings()
+  complete_market_fetch(reply, [
+    CmcCryptoCurrencyListing(..bitcoin, name: "Bitcoin updated"),
+    ..rest
+  ])
+  use joining, joining_frames <- websocket_fixture.with_browser(
+    url <> "/ws/market",
+  )
+  let assert #("snapshot", 1, revision) =
+    market_frame(unwrap(process.receive(joining_frames, 1000)))
+  case revision {
+    1 -> {
+      assert market_frame(unwrap(process.receive(joining_frames, 1000)))
+        == #("delta", 1, 2)
+    }
+    _ -> {
+      assert revision == 2
+    }
+  }
+  let delta = unwrap(process.receive(first_frames, 1000))
+  assert delta == unwrap(process.receive(second_frames, 1000))
+  assert market_frame(delta) == #("delta", 1, 2)
+  let _ = unwrap(process.receive(feed.listings_refreshes, 1000))
+
+  // Abrupt TCP closure removes the socket from the publisher's monitor set.
+  websocket_fixture.stop_process(websocket_fixture.pid(first))
+  await_condition(fn() {
+    list.length(monitored_processes(publisher.process_id(feed.publisher))) == 2
+  })
+  use reconnected, reconnect_frames <- websocket_fixture.with_browser(
+    url <> "/ws/market",
+  )
+  assert market_frame(unwrap(process.receive(reconnect_frames, 1000)))
+    == #("snapshot", 1, 2)
+
+  websocket_fixture.close(second)
+  websocket_fixture.await_dead(websocket_fixture.pid(second))
+  websocket_fixture.send(joining, "subscribe")
+  websocket_fixture.await_dead(websocket_fixture.pid(joining))
+  assert process.is_alive(websocket_fixture.pid(reconnected))
+  assert_no_additional_provider_work(feed, requests)
+}
+
+pub fn market_socket_replies_to_ping_test() {
+  use kraken, requests <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+  use _, port <- with_market_application(kraken.data, Some(feed.publisher))
+
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+  assert_initial_market_tickers(requests)
+
+  let #(headers, first_opcode, reply_opcode, payload) =
+    market_socket_fixture.ping_reply(port)
+  assert string.starts_with(headers, "HTTP/1.1 101 ")
+  assert first_opcode == 1
+  assert reply_opcode == 10
+  assert payload == <<"x">>
+
+  // The raw TCP fixture has closed its connection by the time it returns.
+  await_condition(fn() {
+    monitored_processes(publisher.process_id(feed.publisher)) == []
+  })
+  assert_no_additional_provider_work(feed, requests)
+}
+
+pub fn market_route_returns_503_when_disabled_test() {
+  use kraken, _ <- kraken_fixture.with_kraken
+  use url, _ <- with_market_application(kraken.data, None)
+  assert market_upgrade_status(url) == 503
+}
+
+pub fn catalog_exit_closes_an_idle_market_socket_but_preserves_the_converter_test() {
+  assert_market_failure_preserves_converter(fn(feed) { feed.catalog })
+}
+
+pub fn publisher_exit_closes_an_idle_market_socket_but_preserves_the_converter_test() {
+  assert_market_failure_preserves_converter(fn(feed) {
+    publisher.process_id(feed.publisher)
+  })
+}
+
+fn assert_market_failure_preserves_converter(
+  failing_process: fn(MarketFixture) -> Pid,
+) {
+  use kraken, requests <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+  use url, _ <- with_market_application(kraken.data, Some(feed.publisher))
+  use browser, converter_frames <- websocket_fixture.with_browser(url <> "/ws")
+
+  converter_websocket_fixture.subscribe(browser, [#("before", bitcoin_id)])
+  let assert SubscriptionUpdate(_, _) =
+    converter_websocket_fixture.decode_response(
+      unwrap(process.receive(converter_frames, 1000)),
+    )
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+  let assert kraken_fixture.TickerSubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+  use market, market_frames <- websocket_fixture.with_browser(
+    url <> "/ws/market",
+  )
+  assert market_frame(unwrap(process.receive(market_frames, 1000)))
+    == #("snapshot", 1, 1)
+
+  process.kill(failing_process(feed))
+  websocket_fixture.await_dead(websocket_fixture.pid(market))
+  assert market_upgrade_status(url) == 503
+  assert kraken_fixture.await_ticker_request(requests)
+    == kraken_fixture.TickerUnsubscribe(["ETH/USD"])
+
+  converter_websocket_fixture.subscribe(browser, [#("after", bitcoin_id)])
+  let expected_id = subscription_id.from_string_unsafe("after")
+  let assert Ok(_) =
+    retry.attempt(
+      fn() {
+        case process.receive(converter_frames, 100) {
+          Ok(text) ->
+            case converter_websocket_fixture.decode_response(text) {
+              SubscriptionUpdate(id, _) if id == expected_id -> Ok(Nil)
+              _ -> Error(Nil)
+            }
+          Error(Nil) -> Error(Nil)
+        }
+      },
+      10,
+      0,
+    )
+  assert process.is_alive(websocket_fixture.pid(browser))
+}
+
+type MarketFixture {
+  MarketFixture(
+    publisher: Publisher,
+    catalog: Pid,
+    fetches: Subject(
+      Subject(
+        Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError),
+      ),
+    ),
+    listings_refreshes: Subject(fn() -> Nil),
+  )
+}
+
+fn with_market_fixture(kraken: kraken_session.SessionHandle, run) {
+  let started = process.new_subject()
+  let fetches = process.new_subject()
+  let listings_refreshes = process.new_subject()
+  let feed =
+    unwrap(
+      market_feed.start_with_catalog(logger.new(), fn(on_publish) {
+        let dependencies =
+          market_catalog.Dependencies(
+            fetch_listings: fn() {
+              let reply = process.new_subject()
+              process.send(fetches, reply)
+              process.new_selector()
+              |> process.select(reply)
+              |> process.selector_receive_forever
+            },
+            supports_symbol: pair_store.exists(kraken.pair_store, _),
+            get_price: price_store.get_price(kraken.price_store, _),
+            replace_ticker_interests: fn(symbols) {
+              process.send(
+                kraken.subject,
+                kraken_session.ReplaceTickerInterests(process.self(), symbols),
+              )
+            },
+            now_ms: time.system_time_ms,
+            on_publish:,
+          )
+        let scheduler = fn(delay, callback) {
+          case delay == 300_000 {
+            True -> process.send(listings_refreshes, callback)
+            False -> Nil
+          }
+          fn() { Nil }
+        }
+        market_catalog.start_with_dependencies(
+          dependencies,
+          logger.new(),
+          None,
+          Some(scheduler),
+        )
+        |> result.map(fn(catalog) {
+          process.send(started, catalog.pid)
+          catalog
+        })
+      }),
+    )
+  let catalog = unwrap(process.receive(started, 1000))
+  use <- exception.defer(fn() {
+    publisher.stop(feed)
+    websocket_fixture.await_dead(catalog)
+  })
+  run(MarketFixture(feed, catalog, fetches, listings_refreshes))
+}
+
+fn with_market_application(kraken, feed, run) {
+  let cache_ready = process.new_subject()
+  let cache_owner =
+    process.spawn(fn() {
+      let cache =
+        unwrap(currency_symbol_cache.new(fn(_) { [] }, fn(_) { Error(Nil) }))
+      process.send(cache_ready, cache)
+      process.sleep_forever()
+    })
+  use <- exception.defer(fn() { websocket_fixture.stop_process(cache_owner) })
+  let cache = unwrap(process.receive(cache_ready, 1000))
+  let services =
+    Services(
+      currency_repository: CurrencyRepository(
+        insert: fn(_) { panic },
+        get_by_id: fn(_) { panic },
+        get_by_symbol: fn(_) { panic },
+        get_all: fn() { panic },
+      ),
+      currency_symbol_cache: cache,
+      create_rate_subscriber: converter_websocket_fixture.kraken_subscriber_factory(
+        kraken,
+        process.new_subject(),
+      ),
+      market_feed: feed,
+      logger: logger.new(),
+    )
+  websocket_fixture.with_http_application(
+    router.route_request(_, "market-test-secret", services),
+    run,
+  )
+}
+
+fn complete_market_fetch(reply, listings) {
+  process.send(reply, Ok(CmcApiSuccess(CmcStatus(0, None), listings)))
+}
+
+fn sample_market_listings() {
+  cmc_listings.complete_listings([
+    cmc_listings.listing(bitcoin_id, 1, []),
+    cmc_listings.listing(ethereum_id, 2, []),
+  ])
+}
+
+fn market_upgrade_status(url: String) -> Int {
+  let req =
+    request.to(url <> "/ws/market")
+    |> unwrap
+    |> request.set_header("connection", "Upgrade")
+    |> request.set_header("upgrade", "websocket")
+    |> request.set_header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+    |> request.set_header("sec-websocket-version", "13")
+  let response =
+    httpc.configure()
+    |> httpc.timeout(1000)
+    |> httpc.dispatch(req)
+    |> unwrap
+  response.status
+}
+
+fn market_frame(text: String) -> #(String, Int, Int) {
+  let decoder = {
+    use kind <- decode.field("type", decode.string)
+    use version <- decode.field("version", decode.int)
+    use revision <- decode.field("revision", decode.int)
+    decode.success(#(kind, version, revision))
+  }
+  unwrap(json.parse(text, decoder))
+}
+
+fn assert_initial_market_tickers(requests) {
+  let subscriptions = [
+    kraken_fixture.await_ticker_request(requests),
+    kraken_fixture.await_ticker_request(requests),
+  ]
+  let symbols =
+    list.map(subscriptions, fn(request) {
+      let assert kraken_fixture.TickerSubscribe([symbol], _) = request
+      symbol
+    })
+  assert list.sort(symbols, string.compare) == ["BTC/USD", "ETH/USD"]
+}
+
+fn assert_no_additional_provider_work(feed: MarketFixture, requests) {
+  kraken_fixture.assert_no_ticker_request(requests, 100)
+  assert process.receive(feed.fetches, 0) == Error(Nil)
+}
+
+fn await_condition(condition: fn() -> Bool) -> Nil {
+  fn() {
+    case condition() {
+      True -> Ok(Nil)
+      False -> Error(Nil)
+    }
+  }
+  |> retry.attempt(100, 10)
+  |> unwrap
+}
+
+@external(erlang, "process_test_ffi", "monitored_processes")
+fn monitored_processes(pid: Pid) -> List(Pid)
+
+fn unwrap(value: Result(a, b)) -> a {
+  let assert Ok(value) = value
+  value
+}
