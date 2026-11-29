@@ -364,6 +364,7 @@ pub fn rejects_nonpositive_refresh_intervals_test() {
       get_price: fn(_) { Error(Nil) },
       replace_ticker_interests: fn(_) { Nil },
       now_ms: fn() { 0 },
+      on_publish: fn(_) { Nil },
     )
   [0, -60_000]
   |> list.each(fn(value) {
@@ -427,6 +428,7 @@ fn with_catalog(interval, run) {
         process.send(fixture.interests, #(process.self(), symbols))
       },
       now_ms: fn() { read_market(fixture).now_ms },
+      on_publish: fn(_) { Nil },
     )
   let logger =
     logger.new_with_sink(glight.Warning, process.send(fixture.warnings, _))

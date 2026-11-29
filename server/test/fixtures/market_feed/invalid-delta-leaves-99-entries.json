@@ -1,0 +1,17 @@
+{
+  "type": "delta",
+  "version": 1,
+  "revision": 2,
+  "upserts": [
+    {
+      "id": 1,
+      "name": "Bitcoin",
+      "symbol": "BTC",
+      "rank": 1,
+      "quote": null
+    }
+  ],
+  "removed_ids": [
+    74
+  ]
+}

@@ -11,6 +11,7 @@ import server/services.{type Services}
 import server/utils/logger
 import server/web/routes/currencies
 import server/web/routes/home
+import server/web/routes/market_websocket
 import server/web/routes/websocket
 import shared/client_state
 import wisp
@@ -23,6 +24,7 @@ pub fn route_request(
 ) -> response.Response(mist.ResponseData) {
   case request.path_segments(req) {
     ["ws"] -> handle_websocket_request(req, services)
+    ["ws", "market"] -> market_websocket.handle(req, services.market_feed)
     _ -> handle_http_request(req, secret_key_base, services)
   }
 }

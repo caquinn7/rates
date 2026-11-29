@@ -114,6 +114,7 @@ fn with_router(run: fn(String, Subject(CacheCall)) -> a) -> a {
       create_rate_subscriber: fn(_, _) {
         panic as "Unexpected rate subscription"
       },
+      market_feed: None,
       logger: logger.new(),
     )
   let ready = process.new_subject()

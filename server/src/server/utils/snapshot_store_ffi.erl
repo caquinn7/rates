@@ -2,7 +2,7 @@
 -export([create_table/0, insert_snapshot/2, read_snapshot/1]).
 
 create_table() ->
-    ets_table_ffi:create(market_catalog, [set, protected, {read_concurrency, true}]).
+    ets_table_ffi:create(snapshot_store, [set, protected, {read_concurrency, true}]).
 
 insert_snapshot(Table, Snapshot) ->
     ets:insert(Table, {snapshot, Snapshot}).

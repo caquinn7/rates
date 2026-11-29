@@ -1,4 +1,4 @@
-//// Stores the latest catalog snapshot as one row in a protected ETS table.
+//// Stores an immutable snapshot as one row in a protected ETS table.
 
 import gleam/option.{type Option}
 import gleam/result
@@ -6,7 +6,7 @@ import gleam/result
 /// Identifier of an unnamed ETS table storing one snapshot of the given type.
 type TableId(snapshot)
 
-/// Shareable handle to a catalog's snapshot table.
+/// Shareable handle to a process-owned snapshot table.
 pub opaque type SnapshotStore(snapshot) {
   SnapshotStore(TableId(snapshot))
 }

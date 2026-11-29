@@ -28,8 +28,8 @@ import server/integrations/coin_market_cap/cmc_crypto_currency_listing.{
 import server/integrations/kraken/client.{type KrakenClient} as kraken_client
 import server/integrations/kraken/price_store.{type PriceEntry}
 import server/integrations/kraken/symbol.{type KrakenSymbol} as kraken_symbol
-import server/market_catalog/internal/snapshot_store.{type SnapshotStore}
 import server/utils/logger.{type Logger}
+import server/utils/snapshot_store.{type SnapshotStore}
 import server/utils/time
 import shared/currency.{type Currency, Crypto}
 import shared/numbers/positive_float.{type PositiveFloat}
@@ -108,6 +108,7 @@ pub type Dependencies {
     get_price: fn(String) -> Result(PriceEntry, Nil),
     replace_ticker_interests: fn(Set(String)) -> Nil,
     now_ms: fn() -> Int,
+    on_publish: fn(List(Entry)) -> Nil,
   )
 }
 
@@ -167,6 +168,25 @@ pub fn start(
   logger: Logger,
   cmc_refresh_interval_ms: Option(Int),
 ) -> Result(MarketCatalog, StartError) {
+  start_with_listener(
+    kraken,
+    cmc_api_key,
+    logger,
+    cmc_refresh_interval_ms,
+    fn(_) { Nil },
+  )
+  |> result.map(fn(started) { started.data })
+}
+
+/// Starts a catalog and calls the listener after each complete snapshot write.
+/// The listener runs in the catalog actor and should enqueue its work.
+pub fn start_with_listener(
+  kraken: KrakenClient,
+  cmc_api_key: String,
+  logger: Logger,
+  cmc_refresh_interval_ms: Option(Int),
+  on_publish: fn(List(Entry)) -> Nil,
+) -> Result(actor.Started(MarketCatalog), StartError) {
   let dependencies =
     Dependencies(
       fetch_listings: fn() {
@@ -184,11 +204,11 @@ pub fn start(
         _,
       ),
       now_ms: time.system_time_ms,
+      on_publish:,
     )
 
   dependencies
   |> start_with_dependencies(logger, cmc_refresh_interval_ms, None)
-  |> result.map(fn(started) { started.data })
 }
 
 /// Starts a catalog with injected provider functions and optional scheduling.
@@ -475,6 +495,7 @@ fn refresh_snapshot(state: State, dependencies: Dependencies) -> Nil {
         })
       dependencies.replace_ticker_interests(symbols)
       snapshot_store.publish(state.catalog.store, entries)
+      dependencies.on_publish(entries)
     }
   }
 }

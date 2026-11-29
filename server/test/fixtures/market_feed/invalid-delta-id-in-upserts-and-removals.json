@@ -1,0 +1,29 @@
+{
+  "type": "delta",
+  "version": 1,
+  "revision": 2,
+  "upserts": [
+    {
+      "id": 1,
+      "name": "Bitcoin",
+      "symbol": "BTC",
+      "rank": 1,
+      "quote": null
+    },
+    {
+      "id": 2,
+      "name": "Litecoin",
+      "symbol": "LTC",
+      "rank": 100,
+      "quote": {
+        "price": 82.15,
+        "source": "CoinMarketCap",
+        "timestamp": 1795880010000
+      }
+    }
+  ],
+  "removed_ids": [
+    1,
+    74
+  ]
+}
