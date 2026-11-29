@@ -18,7 +18,6 @@ import server/integrations/coin_market_cap/client.{
 import server/integrations/coin_market_cap/cmc_conversion.{
   type CmcConversion, CmcConversion, QuoteItem,
 }
-import server/integrations/kraken/client_recovery_test as fixture
 import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
@@ -32,6 +31,7 @@ import server/rates/subscriber.{type RateSubscriber, type SubscriptionResult}
 import server/rates/subscriber_config
 import server/rates/subscriber_factory.{type SubscriberFactory}
 import server/support/cmc_listings
+import server/support/kraken_fixture
 import server/utils/logger.{type LogEntry, type Logger, LogEntry}
 import server/utils/retry
 import server/utils/time
@@ -61,7 +61,7 @@ const ethereum_id = 1027
 const usd_id = 2781
 
 pub fn closing_one_browser_preserves_shared_symbol_until_last_browser_closes_test() {
-  use kraken, requests <- fixture.with_kraken
+  use kraken, requests <- kraken_fixture.with_kraken
   use url, subscribers <- with_application(kraken.data)
   use first, first_replies <- with_browser(url)
   use second, second_replies <- with_browser(url)
@@ -70,15 +70,17 @@ pub fn closing_one_browser_preserves_shared_symbol_until_last_browser_closes_tes
   let first_subscriber = unwrap(process.receive(subscribers, 1000))
   let _ = unwrap(process.receive(first_replies, 1000))
 
-  let assert fixture.TickerSubscribe(["BTC/USD"], _) =
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
     await_ticker_request(requests)
 
+  // The second browser should share the upstream ticker started by the first.
   browser_subscribe(second, [#("second", bitcoin_id)])
   let second_subscriber = unwrap(process.receive(subscribers, 1000))
   let _ = unwrap(process.receive(second_replies, 1000))
 
   assert_no_ticker_request(requests, 100)
 
+  // The second browser still needs BTC/USD after the first subscriber exits.
   browser_close(first)
   await_dead(first_subscriber)
 
@@ -89,19 +91,21 @@ pub fn closing_one_browser_preserves_shared_symbol_until_last_browser_closes_tes
   await_dead(second_subscriber)
 
   assert await_ticker_request(requests)
-    == fixture.TickerUnsubscribe(["BTC/USD"])
+    == kraken_fixture.TickerUnsubscribe(["BTC/USD"])
   assert process.is_alive(kraken.pid)
 }
 
 pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test() {
-  use kraken, requests <- fixture.with_kraken
+  use kraken, requests <- kraken_fixture.with_kraken
   use url, subscribers <- with_application(kraken.data)
   use browser, replies <- with_browser(url)
 
+  // Let the converter establish the BTC/USD subscription before the catalog
+  // adds its own reference.
   browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
   let subscriber = unwrap(process.receive(subscribers, 1000))
   let _ = unwrap(process.receive(replies, 1000))
-  let assert fixture.TickerSubscribe(["BTC/USD"], _) =
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
     await_ticker_request(requests)
 
   let dependencies =
@@ -126,6 +130,7 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
       now_ms: time.system_time_ms,
     )
 
+  // Capture the periodic Kraken refresh so the test can trigger it on demand.
   let refreshes = process.new_subject()
   let scheduler = fn(delay, callback) {
     case delay == 10_000 {
@@ -142,23 +147,29 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
         None,
         Some(scheduler),
       ))
-    let assert fixture.TickerSubscribe(["ETH/USD"], _) =
+    // Only ETH/USD needs a new upstream subscription.
+    let assert kraken_fixture.TickerSubscribe(["ETH/USD"], _) =
       await_ticker_request(requests)
+
+    // Reconcile the same pairs again to check that the catalog holds one
+    // reference per pair. The next timer marks the end of this refresh.
     let refresh = unwrap(process.receive(refreshes, 1000))
     refresh()
     let _ = unwrap(process.receive(refreshes, 1000))
     catalog
   }
 
+  // Both a graceful stop and a forced exit should release the catalog-only
+  // ETH/USD ticker while the converter still uses BTC/USD.
   let first = start_catalog()
   market_catalog.stop(first.data)
   assert await_ticker_request(requests)
-    == fixture.TickerUnsubscribe(["ETH/USD"])
+    == kraken_fixture.TickerUnsubscribe(["ETH/USD"])
 
   let second = start_catalog()
   stop_process(second.pid)
   assert await_ticker_request(requests)
-    == fixture.TickerUnsubscribe(["ETH/USD"])
+    == kraken_fixture.TickerUnsubscribe(["ETH/USD"])
 
   let third = start_catalog()
   use <- exception.defer(fn() { market_catalog.stop(third.data) })
@@ -166,6 +177,7 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
   assert market_catalog.snapshot(first.data) == Error(market_catalog.Stopped)
   assert market_catalog.snapshot(second.data) == Error(market_catalog.Stopped)
 
+  // The restarted catalog now holds BTC/USD even after the browser closes.
   browser_close(browser)
   await_dead(subscriber)
   assert_no_ticker_request(requests, 100)
@@ -175,13 +187,13 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
     await_ticker_request(requests),
     await_ticker_request(requests),
   ]
-  assert list.contains(releases, fixture.TickerUnsubscribe(["BTC/USD"]))
-  assert list.contains(releases, fixture.TickerUnsubscribe(["ETH/USD"]))
+  assert list.contains(releases, kraken_fixture.TickerUnsubscribe(["BTC/USD"]))
+  assert list.contains(releases, kraken_fixture.TickerUnsubscribe(["ETH/USD"]))
   assert process.is_alive(kraken.pid)
 }
 
 pub fn abrupt_browser_tcp_disconnect_cancels_all_its_subscriptions_test() {
-  use kraken, requests <- fixture.with_kraken
+  use kraken, requests <- kraken_fixture.with_kraken
   use url, subscribers <- with_application(kraken.data)
   use browser, replies <- with_browser(url)
 
@@ -195,9 +207,9 @@ pub fn abrupt_browser_tcp_disconnect_cancels_all_its_subscriptions_test() {
   let _ = unwrap(process.receive(replies, 1000))
   let _ = unwrap(process.receive(replies, 1000))
 
-  let assert fixture.TickerSubscribe([first_symbol], _) =
+  let assert kraken_fixture.TickerSubscribe([first_symbol], _) =
     await_ticker_request(requests)
-  let assert fixture.TickerSubscribe([second_symbol], _) =
+  let assert kraken_fixture.TickerSubscribe([second_symbol], _) =
     await_ticker_request(requests)
   assert list.sort([first_symbol, second_symbol], string.compare)
     == ["BTC/USD", "ETH/USD"]
@@ -207,12 +219,13 @@ pub fn abrupt_browser_tcp_disconnect_cancels_all_its_subscriptions_test() {
   await_dead(first_subscriber)
   await_dead(second_subscriber)
 
+  // The two subscriber processes can release their tickers in either order.
   let cancelled = [
     await_ticker_request(requests),
     await_ticker_request(requests),
   ]
-  assert list.contains(cancelled, fixture.TickerUnsubscribe(["BTC/USD"]))
-  assert list.contains(cancelled, fixture.TickerUnsubscribe(["ETH/USD"]))
+  assert list.contains(cancelled, kraken_fixture.TickerUnsubscribe(["BTC/USD"]))
+  assert list.contains(cancelled, kraken_fixture.TickerUnsubscribe(["ETH/USD"]))
   assert process.is_alive(kraken.pid)
 }
 
@@ -230,6 +243,7 @@ pub fn subscriber_start_failure_closes_socket_and_stops_partial_batch_test() {
       },
       check_for_price: fn(_) { Ok(price_store.PriceEntry(price, 100)) },
     )
+  // Fail the second subscriber's startup after the first has started.
   let failing_id = subscription_id.from_string_unsafe("unavailable")
   let factory = fn(id, reply_to) {
     case id == failing_id {
@@ -246,6 +260,7 @@ pub fn subscriber_start_failure_closes_socket_and_stops_partial_batch_test() {
   ])
 
   await_dead(browser.pid)
+  // The first ticker was acquired, then released during partial-batch cleanup.
   assert process.receive(interest_changes, 1000) == Ok(#(True, "BTC/USD"))
   assert process.receive(interest_changes, 1000) == Ok(#(False, "BTC/USD"))
 }
@@ -259,6 +274,8 @@ pub fn malformed_request_returns_json_and_keeps_socket_usable_test() {
   |> process.send(browser.data, _)
   assert receive_response(replies) == ProtocolError
 
+  // The same socket can still process a valid subscription and report the
+  // provider failure configured by the fixture.
   browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
   assert receive_response(replies)
     == SubscriptionFailed(
@@ -302,6 +319,7 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
   assert string.contains(received, "bitcoin")
   assert dict.get(request, "pid") == Ok(socket_pid)
 
+  // Hold the lookup open to check that the request log precedes any rate outcome.
   let #(_, release_lookup) = unwrap(process.receive(lookup_started, 1000))
   assert process.receive(events, 0) == Error(Nil)
   assert process.receive(replies, 0) == Error(Nil)
@@ -320,6 +338,7 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
   assert receive_response(replies)
     == SubscriptionFailed(id, RateRequest(bitcoin_id, usd_id), RateUnavailable)
 
+  // Inject a successful result through the same subscriber's reply channel.
   let #(target, reply_to) = unwrap(process.receive(reply_targets, 1000))
   let rate =
     RateResponse(
@@ -363,6 +382,7 @@ pub fn unsubscribe_drops_in_flight_rate_result_test() {
   |> process.send(browser.data, _)
   assert receive_response(replies) == ProtocolError
 
+  // Finish the lookup after unsubscribe. The socket should discard its result.
   process.send(release_lookup, Error(HttpError(httpc.ResponseTimeout)))
   await_dead(subscriber_pid)
   assert process.receive(replies, 200) == Error(Nil)
@@ -375,6 +395,8 @@ pub fn resubscribing_with_same_id_drops_in_flight_result_from_old_subscriber_tes
   browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
   let #(old_pid, release_old) = unwrap(process.receive(lookup_started, 1000))
 
+  // Reuse the ID while the old lookup is still blocked. The replacement has
+  // its own subscriber and lookup.
   browser_unsubscribe(browser, "bitcoin")
   browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
   let #(new_pid, release_new) = unwrap(process.receive(lookup_started, 1000))
@@ -383,6 +405,7 @@ pub fn resubscribing_with_same_id_drops_in_flight_result_from_old_subscriber_tes
   process.send(release_old, Error(HttpError(httpc.ResponseTimeout)))
   await_dead(old_pid)
 
+  // The browser should receive only the replacement subscriber's update.
   let price = Some(positive_float.from_float_unsafe(100.0))
   let conversion =
     CmcConversion(
@@ -691,18 +714,19 @@ fn browser_unsubscribe(
 }
 
 fn await_ticker_request(
-  requests: Subject(#(a, fixture.Request)),
-) -> fixture.Request {
+  requests: Subject(#(a, kraken_fixture.Request)),
+) -> kraken_fixture.Request {
   let #(_, message) = unwrap(process.receive(requests, 1000))
 
   case message {
-    fixture.TickerSubscribe(_, _) | fixture.TickerUnsubscribe(_) -> message
+    kraken_fixture.TickerSubscribe(_, _)
+    | kraken_fixture.TickerUnsubscribe(_) -> message
     _ -> await_ticker_request(requests)
   }
 }
 
 fn assert_no_ticker_request(
-  requests: Subject(#(a, fixture.Request)),
+  requests: Subject(#(a, kraken_fixture.Request)),
   duration_ms: Int,
 ) -> Nil {
   let deadline = time.monotonic_time_ms() + duration_ms
@@ -710,14 +734,14 @@ fn assert_no_ticker_request(
 }
 
 fn assert_no_ticker_until(
-  requests: Subject(#(a, fixture.Request)),
+  requests: Subject(#(a, kraken_fixture.Request)),
   deadline: Int,
 ) -> Nil {
   let remaining = int.max(0, deadline - time.monotonic_time_ms())
 
   case process.receive(requests, remaining) {
-    Ok(#(_, fixture.TickerSubscribe(_, _)))
-    | Ok(#(_, fixture.TickerUnsubscribe(_))) ->
+    Ok(#(_, kraken_fixture.TickerSubscribe(_, _)))
+    | Ok(#(_, kraken_fixture.TickerUnsubscribe(_))) ->
       panic as "Unexpected upstream subscription change"
 
     Ok(_) -> assert_no_ticker_until(requests, deadline)
