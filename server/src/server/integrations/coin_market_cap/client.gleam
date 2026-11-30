@@ -230,7 +230,7 @@ fn status_decoder() -> Decoder(CmcStatus) {
     None,
     decode.optional(decode.string),
   )
-  decode.success(CmcStatus(error_code, error_message))
+  decode.success(CmcStatus(error_code:, error_message:))
 }
 
 fn error_code_decoder() -> Decoder(Int) {

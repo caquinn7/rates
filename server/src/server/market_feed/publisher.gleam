@@ -11,7 +11,7 @@ import gleam/otp/actor
 import gleam/result
 import server/market_catalog.{type Entry}
 import server/market_feed/wire
-import server/utils/snapshot_store.{type SnapshotStore}
+import server/utils/single_value_store.{type SingleValueStore}
 
 /// A shareable handle to one market feed publisher. Callers use it to publish
 /// catalog updates, manage socket subscriptions, and check feed readiness.
@@ -19,7 +19,7 @@ pub opaque type Publisher {
   Publisher(
     pid: Pid,
     subject: Subject(Message),
-    readiness_store: SnapshotStore(Nil),
+    readiness_store: SingleValueStore(Nil),
   )
 }
 
@@ -61,7 +61,7 @@ type Message {
 
 type State {
   State(
-    readiness_store: SnapshotStore(Nil),
+    readiness_store: SingleValueStore(Nil),
     publication: Option(Publication),
     sockets: Dict(Pid, Socket),
   )
@@ -109,7 +109,7 @@ pub fn start_with_encoder(
     |> json.to_string
   }
   actor.new_with_initialiser(1000, fn(subject) {
-    use readiness_store <- result.try(snapshot_store.new())
+    use readiness_store <- result.try(single_value_store.new())
     let publisher = Publisher(process.self(), subject, readiness_store)
     let selector =
       process.new_selector()
@@ -127,9 +127,9 @@ pub fn start_with_encoder(
 }
 
 /// True after the first encoded snapshot is available and while the publisher
-/// owns its ETS table. The router can check this without an actor call.
+/// owns its ETS table. The check reads directly from ETS.
 pub fn is_ready(publisher: Publisher) -> Bool {
-  snapshot_store.read(publisher.readiness_store) == Ok(Some(Nil))
+  single_value_store.read(publisher.readiness_store) == Ok(Some(Nil))
 }
 
 /// Returns the publisher actor's PID so sockets can monitor its lifetime.
@@ -204,7 +204,7 @@ fn publish_entries(
   case state.publication {
     None -> {
       let snapshot = Frame(1, encode_text(wire.Snapshot(1, entries)))
-      snapshot_store.publish(state.readiness_store, Nil)
+      single_value_store.write(state.readiness_store, Nil)
       State(..state, publication: Some(Publication(snapshot, by_id)))
     }
     Some(previous) if previous.entries == by_id -> state

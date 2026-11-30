@@ -29,7 +29,7 @@ import server/integrations/kraken/client.{type KrakenClient} as kraken_client
 import server/integrations/kraken/price_store.{type PriceEntry}
 import server/integrations/kraken/symbol.{type KrakenSymbol} as kraken_symbol
 import server/utils/logger.{type Logger}
-import server/utils/snapshot_store.{type SnapshotStore}
+import server/utils/single_value_store.{type SingleValueStore}
 import server/utils/time
 import shared/currency.{type Currency, Crypto}
 import shared/numbers/positive_float.{type PositiveFloat}
@@ -58,7 +58,7 @@ pub opaque type MarketCatalog {
   MarketCatalog(
     pid: Pid,
     subject: Subject(Message),
-    store: SnapshotStore(List(Entry)),
+    store: SingleValueStore(List(Entry)),
   )
 }
 
@@ -241,7 +241,7 @@ pub fn start_with_dependencies(
 }
 
 fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
-  use store <- result.try(snapshot_store.new())
+  use store <- result.try(single_value_store.new())
   let catalog = MarketCatalog(process.self(), subject, store)
   let selector =
     process.new_selector()
@@ -273,7 +273,7 @@ pub fn snapshot(
   catalog: MarketCatalog,
 ) -> Result(Option(List(Entry)), SnapshotError) {
   catalog.store
-  |> snapshot_store.read
+  |> single_value_store.read
   |> result.replace_error(Stopped)
 }
 
@@ -494,7 +494,7 @@ fn refresh_snapshot(state: State, dependencies: Dependencies) -> Nil {
           }
         })
       dependencies.replace_ticker_interests(symbols)
-      snapshot_store.publish(state.catalog.store, entries)
+      single_value_store.write(state.catalog.store, entries)
       dependencies.on_publish(entries)
     }
   }

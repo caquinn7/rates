@@ -1,0 +1,16 @@
+-module(single_value_store_ffi).
+-export([create_table/0, insert_value/2, read_value/1]).
+
+create_table() ->
+    ets_table_ffi:create(single_value_store, [set, protected, {read_concurrency, true}]).
+
+insert_value(Table, Value) ->
+    ets:insert(Table, {value, Value}).
+
+read_value(Table) ->
+    try ets:lookup(Table, value) of
+        [] -> {ok, none};
+        [{value, Value}] -> {ok, {some, Value}}
+    catch
+        error:badarg -> {error, nil}
+    end.
