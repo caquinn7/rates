@@ -5,7 +5,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{Some}
 import server/market_catalog.{type Entry, Entry, Quote}
-import server/market_feed/publisher.{type Delivery, Close, Deliver, Frame}
+import server/market_feed/publisher.{type Delivery, Deliver, Frame}
 import server/market_feed/wire.{Delta, Snapshot}
 import server/support/market_feed_fixture
 
@@ -70,27 +70,41 @@ pub fn a_delayed_confirmation_keeps_two_consecutive_deltas_in_order_test() {
   let _ = expect_frame(socket, 3)
 }
 
-pub fn a_third_unconfirmed_delta_closes_the_socket_and_discards_its_queue_test() {
+pub fn a_third_unconfirmed_delta_terminates_the_socket_test() {
   use feed, encodes <- with_publisher
   let initial = market_feed_fixture.snapshot_entries()
-  let socket = process.new_subject()
   publisher.publish(feed, initial)
   let _ = receive(encodes)
-  publisher.attach(feed, socket)
-  let _ = expect_frame(socket, 1)
-  publisher.sent(feed, 1)
+
+  let confirmed_snapshot = process.new_subject()
+  let received_delta = process.new_subject()
+  let socket =
+    process.spawn_unlinked(fn() {
+      let delivery = process.new_subject()
+      publisher.attach(feed, delivery)
+      let _ = expect_frame(delivery, 1)
+      publisher.sent(feed, 1)
+      process.send(confirmed_snapshot, Nil)
+      let _ = expect_frame(delivery, 2)
+      process.send(received_delta, Nil)
+      process.sleep_forever()
+    })
+  use <- exception.defer(fn() { process.kill(socket) })
+  let monitor = process.monitor(socket)
+  let _ = receive(confirmed_snapshot)
 
   publisher.publish(feed, with_bitcoin_timestamp(initial, 2))
-  let _ = expect_frame(socket, 2)
+  let _ = receive(received_delta)
   publisher.publish(feed, with_bitcoin_timestamp(initial, 3))
   publisher.publish(feed, with_bitcoin_timestamp(initial, 4))
-  assert receive(socket) == Close
+  let assert Ok(process.ProcessDown(_, _, process.Killed)) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down })
+    |> process.selector_receive(1000)
 
-  publisher.sent(feed, 2)
   publisher.publish(feed, with_bitcoin_timestamp(initial, 5))
   let _ = list.repeat(Nil, 8) |> list.map(fn(_) { receive(encodes) })
   assert decode_revision(receive(connecting_socket(feed))) == 5
-  assert process.receive(socket, 0) == Error(Nil)
 }
 
 fn with_publisher(run) {

@@ -20,12 +20,13 @@ import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
 import server/market_catalog
-import server/market_feed
+import server/market_feed.{type MarketFeed}
 import server/market_feed/publisher.{type Publisher}
 import server/services.{Services}
 import server/support/cmc_listings
 import server/support/converter_websocket_fixture.{bitcoin_id, ethereum_id}
 import server/support/kraken_fixture
+import server/support/market_feed_fixture
 import server/support/market_socket_fixture
 import server/support/websocket_fixture
 import server/utils/logger
@@ -41,7 +42,7 @@ pub fn market_sockets_receive_shared_frames_without_additional_provider_work_tes
   // still pass if each connection made extra requests or ticker subscriptions.
   use kraken, requests <- kraken_fixture.with_kraken
   use feed <- with_market_fixture(kraken.data)
-  use url, _ <- with_market_application(kraken.data, Some(feed.publisher))
+  use url, _ <- with_market_application(kraken.data, Some(feed.service))
 
   let initial_reply = unwrap(process.receive(feed.fetches, 1000))
   assert market_upgrade_status(url) == 503
@@ -113,7 +114,7 @@ pub fn market_sockets_receive_shared_frames_without_additional_provider_work_tes
 pub fn market_socket_replies_to_ping_test() {
   use kraken, requests <- kraken_fixture.with_kraken
   use feed <- with_market_fixture(kraken.data)
-  use _, port <- with_market_application(kraken.data, Some(feed.publisher))
+  use _, port <- with_market_application(kraken.data, Some(feed.service))
 
   complete_market_fetch(
     unwrap(process.receive(feed.fetches, 1000)),
@@ -142,11 +143,11 @@ pub fn market_route_returns_503_when_disabled_test() {
   assert market_upgrade_status(url) == 503
 }
 
-pub fn catalog_exit_closes_an_idle_market_socket_but_preserves_the_converter_test() {
+pub fn catalog_exit_restarts_the_feed_and_preserves_the_converter_test() {
   assert_market_failure_preserves_converter(fn(feed) { feed.catalog })
 }
 
-pub fn publisher_exit_closes_an_idle_market_socket_but_preserves_the_converter_test() {
+pub fn publisher_exit_restarts_the_feed_and_preserves_the_converter_test() {
   assert_market_failure_preserves_converter(fn(feed) {
     publisher.process_id(feed.publisher)
   })
@@ -157,7 +158,7 @@ fn assert_market_failure_preserves_converter(
 ) {
   use kraken, requests <- kraken_fixture.with_kraken
   use feed <- with_market_fixture(kraken.data)
-  use url, _ <- with_market_application(kraken.data, Some(feed.publisher))
+  use url, _ <- with_market_application(kraken.data, Some(feed.service))
   use browser, converter_frames <- websocket_fixture.with_browser(url <> "/ws")
 
   converter_websocket_fixture.subscribe(browser, [#("before", bitcoin_id)])
@@ -181,9 +182,16 @@ fn assert_market_failure_preserves_converter(
   assert market_frame(unwrap(process.receive(market_frames, 1000)))
     == #("snapshot", 1, 1)
 
+  // Reach a higher revision so reconnection also checks the new baseline.
+  publisher.publish(feed.publisher, market_feed_fixture.snapshot_entries())
+  assert market_frame(unwrap(process.receive(market_frames, 1000)))
+    == #("delta", 1, 2)
+
   process.kill(failing_process(feed))
   websocket_fixture.await_dead(websocket_fixture.pid(market))
   assert market_upgrade_status(url) == 503
+  websocket_fixture.await_dead(feed.catalog)
+  websocket_fixture.await_dead(publisher.process_id(feed.publisher))
   assert kraken_fixture.await_ticker_request(requests)
     == kraken_fixture.TickerUnsubscribe(["ETH/USD"])
 
@@ -205,12 +213,74 @@ fn assert_market_failure_preserves_converter(
       0,
     )
   assert process.is_alive(websocket_fixture.pid(browser))
+
+  let restarted_catalog = unwrap(process.receive(feed.catalog_starts, 2000))
+  assert restarted_catalog != feed.catalog
+  let restarted_publisher = await_publisher(feed.service)
+  assert publisher.process_id(restarted_publisher)
+    != publisher.process_id(feed.publisher)
+  assert market_upgrade_status(url) == 503
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(restarted_publisher) })
+  let assert kraken_fixture.TickerSubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+  use _, reconnected_frames <- websocket_fixture.with_browser(
+    url <> "/ws/market",
+  )
+  assert market_frame(unwrap(process.receive(reconnected_frames, 1000)))
+    == #("snapshot", 1, 1)
+}
+
+pub fn overflowing_queue_disconnects_a_socket_that_cannot_handle_messages_test() {
+  use kraken, requests <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+  use url, _ <- with_market_application(kraken.data, Some(feed.service))
+
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+  assert_initial_market_tickers(requests)
+
+  use stalled, frames <- websocket_fixture.with_browser(url <> "/ws/market")
+  // A forced server-side disconnect can make Stratus exit abnormally.
+  process.unlink(websocket_fixture.pid(stalled))
+  assert market_frame(unwrap(process.receive(frames, 1000)))
+    == #("snapshot", 1, 1)
+  let assert [socket] =
+    monitored_processes(publisher.process_id(feed.publisher))
+  // Park the server process to model a writer that cannot receive a Close.
+  assert suspend_process(socket)
+  use <- exception.defer(fn() { process.kill(socket) })
+
+  let assert [market_catalog.Entry(quote: Some(quote), ..) as bitcoin, ..rest] =
+    market_feed_fixture.snapshot_entries()
+  [2, 3, 4]
+  |> list.each(fn(revision) {
+    let quote =
+      market_catalog.Quote(..quote, timestamp: quote.timestamp + revision)
+    let entries = [market_catalog.Entry(..bitcoin, quote: Some(quote)), ..rest]
+    publisher.publish(feed.publisher, entries)
+  })
+
+  websocket_fixture.await_dead(socket)
+  websocket_fixture.await_dead(websocket_fixture.pid(stalled))
+  use _, fresh_frames <- websocket_fixture.with_browser(url <> "/ws/market")
+  assert market_frame(unwrap(process.receive(fresh_frames, 1000)))
+    == #("snapshot", 1, 4)
+  assert_no_additional_provider_work(feed, requests)
 }
 
 type MarketFixture {
   MarketFixture(
+    service: MarketFeed,
     publisher: Publisher,
     catalog: Pid,
+    catalog_starts: Subject(Pid),
     fetches: Subject(
       Subject(
         Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError),
@@ -224,54 +294,78 @@ fn with_market_fixture(kraken: kraken_session.SessionHandle, run) {
   let started = process.new_subject()
   let fetches = process.new_subject()
   let listings_refreshes = process.new_subject()
-  let feed =
-    unwrap(
-      market_feed.start_with_catalog(logger.new(), fn(on_publish) {
-        let dependencies =
-          market_catalog.Dependencies(
-            fetch_listings: fn() {
-              let reply = process.new_subject()
-              process.send(fetches, reply)
-              process.new_selector()
-              |> process.select(reply)
-              |> process.selector_receive_forever
-            },
-            supports_symbol: pair_store.exists(kraken.pair_store, _),
-            get_price: price_store.get_price(kraken.price_store, _),
-            replace_ticker_interests: fn(symbols) {
-              process.send(
-                kraken.subject,
-                kraken_session.ReplaceTickerInterests(process.self(), symbols),
+  let startup = process.new_subject()
+  let application =
+    process.spawn(fn() {
+      let service =
+        unwrap(
+          market_feed.start_with_catalog(logger.new(), fn(on_publish) {
+            let dependencies =
+              market_catalog.Dependencies(
+                fetch_listings: fn() {
+                  let reply = process.new_subject()
+                  process.send(fetches, reply)
+                  process.new_selector()
+                  |> process.select(reply)
+                  |> process.selector_receive_forever
+                },
+                supports_symbol: pair_store.exists(kraken.pair_store, _),
+                get_price: price_store.get_price(kraken.price_store, _),
+                replace_ticker_interests: fn(symbols) {
+                  process.send(
+                    kraken.subject,
+                    kraken_session.ReplaceTickerInterests(
+                      process.self(),
+                      symbols,
+                    ),
+                  )
+                },
+                now_ms: time.system_time_ms,
+                on_publish:,
               )
-            },
-            now_ms: time.system_time_ms,
-            on_publish:,
-          )
-        let scheduler = fn(delay, callback) {
-          case delay == 300_000 {
-            True -> process.send(listings_refreshes, callback)
-            False -> Nil
-          }
-          fn() { Nil }
-        }
-        market_catalog.start_with_dependencies(
-          dependencies,
-          logger.new(),
-          None,
-          Some(scheduler),
+            let scheduler = fn(delay, callback) {
+              case delay == 300_000 {
+                True -> process.send(listings_refreshes, callback)
+                False -> Nil
+              }
+              fn() { Nil }
+            }
+            market_catalog.start_with_dependencies(
+              dependencies,
+              logger.new(),
+              None,
+              Some(scheduler),
+            )
+            |> result.map(fn(catalog) {
+              process.send(started, catalog.pid)
+              catalog
+            })
+          }),
         )
-        |> result.map(fn(catalog) {
-          process.send(started, catalog.pid)
-          catalog
-        })
-      }),
-    )
+      process.send(startup, service)
+      process.sleep_forever()
+    })
+  use <- exception.defer(fn() { websocket_fixture.stop_process(application) })
+  let service = unwrap(process.receive(startup, 1000))
   let catalog = unwrap(process.receive(started, 1000))
-  use <- exception.defer(fn() {
-    publisher.stop(feed)
-    websocket_fixture.await_dead(catalog)
-  })
-  run(MarketFixture(feed, catalog, fetches, listings_refreshes))
+  let publisher = await_publisher(service)
+  run(MarketFixture(
+    service,
+    publisher,
+    catalog,
+    started,
+    fetches,
+    listings_refreshes,
+  ))
+}
+
+fn await_publisher(service: MarketFeed) -> Publisher {
+  retry.attempt(
+    fn() { option.to_result(market_feed.current_publisher(service), Nil) },
+    100,
+    10,
+  )
+  |> unwrap
 }
 
 fn with_market_application(kraken, feed, run) {
@@ -380,3 +474,6 @@ fn unwrap(value: Result(a, b)) -> a {
   let assert Ok(value) = value
   value
 }
+
+@external(erlang, "erlang", "suspend_process")
+fn suspend_process(pid: Pid) -> Bool

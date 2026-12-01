@@ -9,8 +9,7 @@ import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
 import server/env_config.{type EnvConfig}
 import server/integrations/kraken/client.{type KrakenClient} as kraken_client
 import server/integrations/kraken/price_store
-import server/market_feed
-import server/market_feed/publisher.{type Publisher}
+import server/market_feed.{type MarketFeed}
 import server/rates/subscriber_factory.{type SubscriberFactory}
 import server/services.{type Services, Services}
 import server/utils/logger.{type Logger}
@@ -116,7 +115,7 @@ fn wait_for_kraken_symbols(client: KrakenClient, deadline_ms: Int) -> Nil {
   {
     True, _ -> Nil
     _, True -> panic as "Timeout waiting for Kraken symbols"
-    _, False -> {
+    _, _ -> {
       process.sleep(100)
       wait_for_kraken_symbols(client, deadline_ms)
     }
@@ -147,7 +146,7 @@ fn start_market_feed(
   kraken: KrakenClient,
   config: EnvConfig,
   logger: Logger,
-) -> Option(Publisher) {
+) -> Option(MarketFeed) {
   case config.market_feed_enabled {
     True ->
       case
@@ -165,9 +164,7 @@ fn start_market_feed(
           logger
           |> logger.with_source("market_feed")
           |> logger.with("reason", reason)
-          |> logger.error(
-            "Could not start market feed. Manual server restart required",
-          )
+          |> logger.error("Could not start market feed owner")
 
           None
         }

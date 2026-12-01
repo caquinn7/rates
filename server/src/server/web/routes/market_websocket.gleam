@@ -4,15 +4,16 @@ import gleam/http/request.{type Request}
 import gleam/http/response.{type Response}
 import gleam/option.{type Option, Some}
 import mist
+import server/market_feed.{type MarketFeed}
 import server/market_feed/publisher.{
   type Delivery, type Publisher, Close, Deliver,
 }
 
 pub fn handle(
   request: Request(mist.Connection),
-  feed: Option(Publisher),
+  feed: Option(MarketFeed),
 ) -> Response(mist.ResponseData) {
-  case feed {
+  case option.then(feed, market_feed.current_publisher) {
     Some(feed) -> {
       case publisher.is_ready(feed) {
         True ->

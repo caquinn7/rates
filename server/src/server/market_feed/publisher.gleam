@@ -248,8 +248,8 @@ fn attach_socket(state: State, pid: Pid, subject: Subject(Delivery)) -> State {
 }
 
 /// Sends a shared delta to idle sockets and queues it for sockets with one
-/// frame in flight. If both slots are occupied, requests that socket close
-/// and drops it from the returned registrations.
+/// frame in flight. If both slots are occupied, terminates the socket
+/// process and drops it from the returned registrations.
 fn broadcast(sockets: Dict(Pid, Socket), delta: Frame) -> Dict(Pid, Socket) {
   dict.fold(sockets, dict.new(), fn(next, pid, socket) {
     case socket.outgoing {
@@ -262,7 +262,9 @@ fn broadcast(sockets: Dict(Pid, Socket), delta: Frame) -> Dict(Pid, Socket) {
         )
       Sending(_, Some(_)) -> {
         process.demonitor_process(socket.monitor)
-        process.send(socket.subject, Close)
+        // Mist writes synchronously, so a stalled writer cannot handle a
+        // close message. Its TCP connection closes when the owner exits.
+        process.kill(pid)
         next
       }
     }
