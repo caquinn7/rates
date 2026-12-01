@@ -38,11 +38,7 @@ pub fn apply_changes(
   let PairStore(table) = store
   let rows = set.fold(added, [], fn(rows, symbol) { [#(symbol), ..rows] })
   let _ = insert_rows(table, rows)
-
-  set.fold(removed, Nil, fn(_, symbol) {
-    let _ = delete_row(table, symbol)
-    Nil
-  })
+  set.each(removed, delete_row(table, _))
 }
 
 pub fn exists(store: PairStore, symbol: String) -> Bool {

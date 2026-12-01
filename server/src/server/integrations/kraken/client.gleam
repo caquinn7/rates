@@ -20,8 +20,10 @@
 //// Cached prices retain their original timestamps until fresh data arrives
 //// or discovery and instrument updates remove the pair.
 
+import gleam/erlang/process
 import gleam/otp/actor.{type StartError}
 import gleam/result
+import gleam/set.{type Set}
 import server/integrations/kraken/internal/session.{type SessionHandle}
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store.{type PriceEntry, type PriceStore}
@@ -102,4 +104,18 @@ pub fn subscribe(client: KrakenClient, symbol: String) -> Nil {
 pub fn unsubscribe(client: KrakenClient, symbol: String) -> Nil {
   let KrakenClient(handle) = client
   actor.send(handle.subject, session.Unsubscribe(symbol))
+}
+
+/// Replaces the calling process's ticker interests asynchronously. Each symbol
+/// contributes one reference shared with other consumers of the session. An
+/// empty set releases the references, as does the calling process's exit.
+pub fn replace_ticker_interests(
+  client: KrakenClient,
+  symbols: Set(String),
+) -> Nil {
+  let KrakenClient(handle) = client
+  actor.send(
+    handle.subject,
+    session.ReplaceTickerInterests(process.self(), symbols),
+  )
 }

@@ -1,4 +1,6 @@
 import gleam/dict.{type Dict}
+import gleam/option.{None, Some}
+import gleam/result
 import server/env_config.{type EnvConfig, EnvConfig}
 
 const all_vars = [
@@ -7,6 +9,8 @@ const all_vars = [
   #("CRYPTO_LIMIT", "50"),
   #("SUPPORTED_FIAT_SYMBOLS", "USD,EUR,GBP"),
   #("LOG_LEVEL", "debug"),
+  #("MARKET_FEED_ENABLED", "true"),
+  #("MARKET_CATALOG_CMC_REFRESH_INTERVAL_MS", "60000"),
 ]
 
 pub fn load_returns_all_values_when_all_values_are_set_test() {
@@ -15,7 +19,15 @@ pub fn load_returns_all_values_when_all_values_are_set_test() {
     |> dict.from_list
     |> load_with_vars
 
-  assert EnvConfig("secret_key", "cmc_key", 50, ["USD", "EUR", "GBP"], "debug")
+  assert EnvConfig(
+      "secret_key",
+      "cmc_key",
+      50,
+      ["USD", "EUR", "GBP"],
+      "debug",
+      True,
+      Some(60_000),
+    )
     == config
 }
 
@@ -103,6 +115,27 @@ pub fn load_returns_default_log_level_when_not_set_test() {
   assert "info" == config.log_level
 }
 
+pub fn market_feed_is_disabled_by_default_test() {
+  let assert Ok(config) = load_without("MARKET_FEED_ENABLED")
+  assert !config.market_feed_enabled
+}
+
+pub fn market_feed_uses_the_catalog_interval_by_default_test() {
+  let assert Ok(config) = load_without("MARKET_CATALOG_CMC_REFRESH_INTERVAL_MS")
+  assert config.market_catalog_cmc_refresh_interval_ms == None
+}
+
+pub fn market_feed_config_rejects_invalid_values_test() {
+  assert load_with_override("MARKET_FEED_ENABLED", "yes")
+    == Error("MARKET_FEED_ENABLED must be true or false")
+  let key = "MARKET_CATALOG_CMC_REFRESH_INTERVAL_MS"
+  let error = Error(key <> " must be a positive integer")
+  assert load_with_override(key, "") == error
+  assert load_with_override(key, "0") == error
+  assert load_with_override(key, "-1") == error
+  assert load_with_override(key, "never") == error
+}
+
 fn load_without(key: String) -> Result(EnvConfig, String) {
   all_vars
   |> dict.from_list
@@ -118,5 +151,9 @@ fn load_with_override(key: String, value: String) -> Result(EnvConfig, String) {
 }
 
 fn load_with_vars(vars: Dict(String, String)) -> Result(EnvConfig, String) {
-  env_config.load_with(dict.get(vars, _))
+  env_config.load_with(fn(key) {
+    vars
+    |> dict.get(key)
+    |> result.replace_error("Environment variable is unset")
+  })
 }

@@ -13,8 +13,8 @@ import server/integrations/coin_market_cap/cmc_conversion.{
   CmcConversion, QuoteItem,
 }
 import server/integrations/kraken/price_store.{PriceEntry}
+import server/integrations/kraken/symbol as kraken_symbol
 import server/rates/internal/kraken_interface.{KrakenInterface}
-import server/rates/internal/kraken_symbol
 import server/rates/rate_error.{CmcError, CurrencyNotFound}
 import server/rates/subscriber.{type RateSubscriber, type SubscriptionResult}
 import server/rates/subscriber_config.{type SubscriberConfig}

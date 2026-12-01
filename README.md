@@ -35,6 +35,8 @@ them in your shell.
 | `CRYPTO_LIMIT` | `100` | Maximum results requested per CoinMarketCap cryptocurrency lookup. |
 | `SUPPORTED_FIAT_SYMBOLS` | `USD` | Comma-separated fiat symbols to include in the catalog. |
 | `LOG_LEVEL` | `info` | Minimum log level. Values are `error`, `warn`, `info`, and `debug`. |
+| `MARKET_FEED_ENABLED` | `false` | Set to `true` to start the shared USD catalog and serve `/ws/market`. |
+| `MARKET_CATALOG_CMC_REFRESH_INTERVAL_MS` | `300000` | Positive delay between CoinMarketCap listings attempts for the market feed. |
 
 Run from the repo root.
 

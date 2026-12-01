@@ -1,13 +1,12 @@
 import exception
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid, type Subject}
-import gleam/http/request
 import gleam/httpc
 import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
-import gleam/otp/actor.{type StartError, type Started, InitTimeout}
+import gleam/otp/actor.{InitTimeout}
 import gleam/result
 import gleam/string
 import glight
@@ -18,85 +17,175 @@ import server/integrations/coin_market_cap/client.{
 import server/integrations/coin_market_cap/cmc_conversion.{
   type CmcConversion, CmcConversion, QuoteItem,
 }
-import server/integrations/kraken/client_recovery_test as fixture
 import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
+import server/integrations/kraken/symbol as kraken_symbol
+import server/market_catalog
 import server/rates/internal/cmc_rate_handler.{type RequestCmcConversion}
-import server/rates/internal/kraken_interface.{
-  type KrakenInterface, KrakenInterface,
-}
-import server/rates/internal/kraken_symbol
+import server/rates/internal/kraken_interface.{KrakenInterface}
 import server/rates/subscriber.{type RateSubscriber, type SubscriptionResult}
 import server/rates/subscriber_config
 import server/rates/subscriber_factory.{type SubscriberFactory}
+import server/support/cmc_listings
+import server/support/converter_websocket_fixture.{
+  bitcoin_id, ethereum_id, usd_id,
+}
+import server/support/kraken_fixture
+import server/support/websocket_fixture.{type Browser}
 import server/utils/logger.{type LogEntry, type Logger, LogEntry}
-import server/utils/retry
 import server/utils/time
 import server/web/routes/websocket
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response.{CoinMarketCap, RateResponse}
-import shared/subscriptions/subscription_id.{type SubscriptionId}
-import shared/subscriptions/subscription_request.{SubscriptionRequest}
+import shared/subscriptions/subscription_id
 import shared/websocket_request
 import shared/websocket_response.{
   type WebsocketResponse, CurrencyNotFound, ProtocolError, RateUnavailable,
   SubscriptionFailed, SubscriptionUpdate,
 }
-import stratus
-
-type BrowserMessage {
-  Send(String)
-  Close
-}
-
-const bitcoin_id = 1
-
-const ethereum_id = 1027
-
-const usd_id = 2781
 
 pub fn closing_one_browser_preserves_shared_symbol_until_last_browser_closes_test() {
-  use kraken, requests <- fixture.with_kraken
+  use kraken, requests <- kraken_fixture.with_kraken
   use url, subscribers <- with_application(kraken.data)
-  use first, first_replies <- with_browser(url)
-  use second, second_replies <- with_browser(url)
+  use first, first_replies <- websocket_fixture.with_browser(url)
+  use second, second_replies <- websocket_fixture.with_browser(url)
 
-  browser_subscribe(first, [#("first", bitcoin_id)])
+  converter_websocket_fixture.subscribe(first, [#("first", bitcoin_id)])
   let first_subscriber = unwrap(process.receive(subscribers, 1000))
   let _ = unwrap(process.receive(first_replies, 1000))
 
-  let assert fixture.TickerSubscribe(["BTC/USD"], _) =
-    await_ticker_request(requests)
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
 
-  browser_subscribe(second, [#("second", bitcoin_id)])
+  // The second browser should share the upstream ticker started by the first.
+  converter_websocket_fixture.subscribe(second, [#("second", bitcoin_id)])
   let second_subscriber = unwrap(process.receive(subscribers, 1000))
   let _ = unwrap(process.receive(second_replies, 1000))
 
-  assert_no_ticker_request(requests, 100)
+  kraken_fixture.assert_no_ticker_request(requests, 100)
 
-  browser_close(first)
-  await_dead(first_subscriber)
+  // The second browser still needs BTC/USD after the first subscriber exits.
+  websocket_fixture.close(first)
+  websocket_fixture.await_dead(first_subscriber)
 
-  assert_no_ticker_request(requests, 150)
+  kraken_fixture.assert_no_ticker_request(requests, 150)
   assert process.is_alive(second_subscriber)
 
-  browser_close(second)
-  await_dead(second_subscriber)
+  websocket_fixture.close(second)
+  websocket_fixture.await_dead(second_subscriber)
 
-  assert await_ticker_request(requests)
-    == fixture.TickerUnsubscribe(["BTC/USD"])
+  assert kraken_fixture.await_ticker_request(requests)
+    == kraken_fixture.TickerUnsubscribe(["BTC/USD"])
+  assert process.is_alive(kraken.pid)
+}
+
+pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test() {
+  use kraken, requests <- kraken_fixture.with_kraken
+  use url, subscribers <- with_application(kraken.data)
+  use browser, replies <- websocket_fixture.with_browser(url)
+
+  // Let the converter establish the BTC/USD subscription before the catalog
+  // adds its own reference.
+  converter_websocket_fixture.subscribe(browser, [#("bitcoin", bitcoin_id)])
+  let subscriber = unwrap(process.receive(subscribers, 1000))
+  let _ = unwrap(process.receive(replies, 1000))
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  let dependencies =
+    market_catalog.Dependencies(
+      fetch_listings: fn() {
+        Ok(CmcApiSuccess(
+          CmcStatus(0, None),
+          cmc_listings.complete_listings([
+            cmc_listings.listing(bitcoin_id, 1, []),
+            cmc_listings.listing(ethereum_id, 2, []),
+          ]),
+        ))
+      },
+      supports_symbol: pair_store.exists(kraken.data.pair_store, _),
+      get_price: price_store.get_price(kraken.data.price_store, _),
+      replace_ticker_interests: fn(symbols) {
+        process.send(
+          kraken.data.subject,
+          kraken_session.ReplaceTickerInterests(process.self(), symbols),
+        )
+      },
+      now_ms: time.system_time_ms,
+      on_publish: fn(_) { Nil },
+    )
+
+  // Capture the periodic Kraken refresh so the test can trigger it on demand.
+  let refreshes = process.new_subject()
+  let scheduler = fn(delay, callback) {
+    case delay == 10_000 {
+      True -> process.send(refreshes, callback)
+      False -> Nil
+    }
+    fn() { Nil }
+  }
+  let start_catalog = fn() {
+    let catalog =
+      unwrap(market_catalog.start_with_dependencies(
+        dependencies,
+        logger.new(),
+        None,
+        Some(scheduler),
+      ))
+    // Only ETH/USD needs a new upstream subscription.
+    let assert kraken_fixture.TickerSubscribe(["ETH/USD"], _) =
+      kraken_fixture.await_ticker_request(requests)
+
+    // Reconcile the same pairs again to check that the catalog holds one
+    // reference per pair. The next timer marks the end of this refresh.
+    let refresh = unwrap(process.receive(refreshes, 1000))
+    refresh()
+    let _ = unwrap(process.receive(refreshes, 1000))
+    catalog
+  }
+
+  // Both a graceful stop and a forced exit should release the catalog-only
+  // ETH/USD ticker while the converter still uses BTC/USD.
+  let first = start_catalog()
+  market_catalog.stop(first.data)
+  assert kraken_fixture.await_ticker_request(requests)
+    == kraken_fixture.TickerUnsubscribe(["ETH/USD"])
+
+  let second = start_catalog()
+  websocket_fixture.stop_process(second.pid)
+  assert kraken_fixture.await_ticker_request(requests)
+    == kraken_fixture.TickerUnsubscribe(["ETH/USD"])
+
+  let third = start_catalog()
+  use <- exception.defer(fn() { market_catalog.stop(third.data) })
+  assert process.is_alive(subscriber)
+  assert market_catalog.snapshot(first.data) == Error(market_catalog.Stopped)
+  assert market_catalog.snapshot(second.data) == Error(market_catalog.Stopped)
+
+  // The restarted catalog now holds BTC/USD even after the browser closes.
+  websocket_fixture.close(browser)
+  websocket_fixture.await_dead(subscriber)
+  kraken_fixture.assert_no_ticker_request(requests, 100)
+
+  market_catalog.stop(third.data)
+  let releases = [
+    kraken_fixture.await_ticker_request(requests),
+    kraken_fixture.await_ticker_request(requests),
+  ]
+  assert list.contains(releases, kraken_fixture.TickerUnsubscribe(["BTC/USD"]))
+  assert list.contains(releases, kraken_fixture.TickerUnsubscribe(["ETH/USD"]))
   assert process.is_alive(kraken.pid)
 }
 
 pub fn abrupt_browser_tcp_disconnect_cancels_all_its_subscriptions_test() {
-  use kraken, requests <- fixture.with_kraken
+  use kraken, requests <- kraken_fixture.with_kraken
   use url, subscribers <- with_application(kraken.data)
-  use browser, replies <- with_browser(url)
+  use browser, replies <- websocket_fixture.with_browser(url)
 
-  browser_subscribe(browser, [
+  converter_websocket_fixture.subscribe(browser, [
     #("bitcoin", bitcoin_id),
     #("ethereum", ethereum_id),
   ])
@@ -106,24 +195,25 @@ pub fn abrupt_browser_tcp_disconnect_cancels_all_its_subscriptions_test() {
   let _ = unwrap(process.receive(replies, 1000))
   let _ = unwrap(process.receive(replies, 1000))
 
-  let assert fixture.TickerSubscribe([first_symbol], _) =
-    await_ticker_request(requests)
-  let assert fixture.TickerSubscribe([second_symbol], _) =
-    await_ticker_request(requests)
+  let assert kraken_fixture.TickerSubscribe([first_symbol], _) =
+    kraken_fixture.await_ticker_request(requests)
+  let assert kraken_fixture.TickerSubscribe([second_symbol], _) =
+    kraken_fixture.await_ticker_request(requests)
   assert list.sort([first_symbol, second_symbol], string.compare)
     == ["BTC/USD", "ETH/USD"]
 
   // No WebSocket close frame: killing the client closes the underlying TCP socket.
-  stop_process(browser.pid)
-  await_dead(first_subscriber)
-  await_dead(second_subscriber)
+  websocket_fixture.stop_process(websocket_fixture.pid(browser))
+  websocket_fixture.await_dead(first_subscriber)
+  websocket_fixture.await_dead(second_subscriber)
 
+  // The two subscriber processes can release their tickers in either order.
   let cancelled = [
-    await_ticker_request(requests),
-    await_ticker_request(requests),
+    kraken_fixture.await_ticker_request(requests),
+    kraken_fixture.await_ticker_request(requests),
   ]
-  assert list.contains(cancelled, fixture.TickerUnsubscribe(["BTC/USD"]))
-  assert list.contains(cancelled, fixture.TickerUnsubscribe(["ETH/USD"]))
+  assert list.contains(cancelled, kraken_fixture.TickerUnsubscribe(["BTC/USD"]))
+  assert list.contains(cancelled, kraken_fixture.TickerUnsubscribe(["ETH/USD"]))
   assert process.is_alive(kraken.pid)
 }
 
@@ -141,36 +231,43 @@ pub fn subscriber_start_failure_closes_socket_and_stops_partial_batch_test() {
       },
       check_for_price: fn(_) { Ok(price_store.PriceEntry(price, 100)) },
     )
+  // Fail the second subscriber's startup after the first has started.
   let failing_id = subscription_id.from_string_unsafe("unavailable")
   let factory = fn(id, reply_to) {
     case id == failing_id {
       True -> Error(InitTimeout)
-      False -> create_rate_subscriber(id, reply_to, kraken_interface)
+      False ->
+        converter_websocket_fixture.create_rate_subscriber(
+          id,
+          reply_to,
+          kraken_interface,
+        )
     }
   }
   use url <- with_application_factory(factory, logger.new())
-  use browser, _ <- with_browser(url)
+  use browser, _ <- websocket_fixture.with_browser(url)
 
-  browser_subscribe(browser, [
+  converter_websocket_fixture.subscribe(browser, [
     #("bitcoin", bitcoin_id),
     #("unavailable", ethereum_id),
   ])
 
-  await_dead(browser.pid)
+  websocket_fixture.await_dead(websocket_fixture.pid(browser))
+  // The first ticker was acquired, then released during partial-batch cleanup.
   assert process.receive(interest_changes, 1000) == Ok(#(True, "BTC/USD"))
   assert process.receive(interest_changes, 1000) == Ok(#(False, "BTC/USD"))
 }
 
 pub fn malformed_request_returns_json_and_keeps_socket_usable_test() {
   use url, _ <- with_failing_provider
-  use browser, replies <- with_browser(url)
+  use browser, replies <- websocket_fixture.with_browser(url)
 
-  Send("not JSON")
-  |> stratus.to_user_message
-  |> process.send(browser.data, _)
+  websocket_fixture.send(browser, "not JSON")
   assert receive_response(replies) == ProtocolError
 
-  browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
+  // The same socket can still process a valid subscription and report the
+  // provider failure configured by the fixture.
+  converter_websocket_fixture.subscribe(browser, [#("bitcoin", bitcoin_id)])
   assert receive_response(replies)
     == SubscriptionFailed(
       subscription_id.from_string_unsafe("bitcoin"),
@@ -181,9 +278,9 @@ pub fn malformed_request_returns_json_and_keeps_socket_usable_test() {
 
 pub fn missing_currency_error_preserves_subscription_and_pair_test() {
   use url, _ <- with_failing_provider
-  use browser, replies <- with_browser(url)
+  use browser, replies <- websocket_fixture.with_browser(url)
 
-  browser_subscribe(browser, [#("missing", 999)])
+  converter_websocket_fixture.subscribe(browser, [#("missing", 999)])
   assert receive_response(replies)
     == SubscriptionFailed(
       subscription_id.from_string_unsafe("missing"),
@@ -200,19 +297,20 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
   use url, lookup_started, reply_targets <- with_blocked_cmc_provider(
     socket_logger,
   )
-  use browser, replies <- with_browser(url)
+  use browser, replies <- websocket_fixture.with_browser(url)
 
   let initialized = receive_log(events, glight.Debug, "Socket initialized")
   let assert Ok(socket_pid) = dict.get(initialized, "pid")
   assert dict.get(initialized, "source") == Ok("websocket")
 
-  browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
+  converter_websocket_fixture.subscribe(browser, [#("bitcoin", bitcoin_id)])
   let request = receive_log(events, glight.Debug, "Received websocket message")
   let assert Ok(received) = dict.get(request, "received")
   assert string.starts_with(received, "Text(")
   assert string.contains(received, "bitcoin")
   assert dict.get(request, "pid") == Ok(socket_pid)
 
+  // Hold the lookup open to check that the request log precedes any rate outcome.
   let #(_, release_lookup) = unwrap(process.receive(lookup_started, 1000))
   assert process.receive(events, 0) == Error(Nil)
   assert process.receive(replies, 0) == Error(Nil)
@@ -231,6 +329,7 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
   assert receive_response(replies)
     == SubscriptionFailed(id, RateRequest(bitcoin_id, usd_id), RateUnavailable)
 
+  // Inject a successful result through the same subscriber's reply channel.
   let #(target, reply_to) = unwrap(process.receive(reply_targets, 1000))
   let rate =
     RateResponse(
@@ -253,47 +352,49 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
   assert dict.get(success, "pid") == Ok(socket_pid)
   assert receive_response(replies) == SubscriptionUpdate(id, rate)
 
-  browser_close(browser)
+  websocket_fixture.close(browser)
   let closed = receive_log(events, glight.Debug, "Socket closed")
   assert dict.get(closed, "pid") == Ok(socket_pid)
 }
 
 pub fn unsubscribe_drops_in_flight_rate_result_test() {
   use url, lookup_started, _ <- with_blocked_cmc_provider(logger.new())
-  use browser, replies <- with_browser(url)
+  use browser, replies <- websocket_fixture.with_browser(url)
 
-  browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
+  converter_websocket_fixture.subscribe(browser, [#("bitcoin", bitcoin_id)])
   let #(subscriber_pid, release_lookup) =
     unwrap(process.receive(lookup_started, 1000))
 
   browser_unsubscribe(browser, "bitcoin")
 
   // The response to the next frame confirms Unsubscribe has been processed.
-  Send("not JSON")
-  |> stratus.to_user_message
-  |> process.send(browser.data, _)
+  websocket_fixture.send(browser, "not JSON")
   assert receive_response(replies) == ProtocolError
 
+  // Finish the lookup after unsubscribe. The socket should discard its result.
   process.send(release_lookup, Error(HttpError(httpc.ResponseTimeout)))
-  await_dead(subscriber_pid)
+  websocket_fixture.await_dead(subscriber_pid)
   assert process.receive(replies, 200) == Error(Nil)
 }
 
 pub fn resubscribing_with_same_id_drops_in_flight_result_from_old_subscriber_test() {
   use url, lookup_started, _ <- with_blocked_cmc_provider(logger.new())
-  use browser, replies <- with_browser(url)
+  use browser, replies <- websocket_fixture.with_browser(url)
 
-  browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
+  converter_websocket_fixture.subscribe(browser, [#("bitcoin", bitcoin_id)])
   let #(old_pid, release_old) = unwrap(process.receive(lookup_started, 1000))
 
+  // Reuse the ID while the old lookup is still blocked. The replacement has
+  // its own subscriber and lookup.
   browser_unsubscribe(browser, "bitcoin")
-  browser_subscribe(browser, [#("bitcoin", bitcoin_id)])
+  converter_websocket_fixture.subscribe(browser, [#("bitcoin", bitcoin_id)])
   let #(new_pid, release_new) = unwrap(process.receive(lookup_started, 1000))
   assert new_pid != old_pid
 
   process.send(release_old, Error(HttpError(httpc.ResponseTimeout)))
-  await_dead(old_pid)
+  websocket_fixture.await_dead(old_pid)
 
+  // The browser should receive only the replacement subscriber's update.
   let price = Some(positive_float.from_float_unsafe(100.0))
   let conversion =
     CmcConversion(
@@ -316,8 +417,7 @@ fn receive_response(replies: Subject(String)) -> WebsocketResponse {
   replies
   |> process.receive(1000)
   |> unwrap
-  |> json.parse(websocket_response.decoder())
-  |> unwrap
+  |> converter_websocket_fixture.decode_response
 }
 
 fn receive_log(
@@ -407,10 +507,8 @@ fn with_application(
   run: fn(String, Subject(Pid)) -> a,
 ) -> a {
   let subscribers = process.new_subject()
-  let kraken_interface = create_kraken_interface(kraken, subscribers)
-  let factory = fn(id, reply_to) {
-    create_rate_subscriber(id, reply_to, kraken_interface)
-  }
+  let factory =
+    converter_websocket_fixture.kraken_subscriber_factory(kraken, subscribers)
 
   use url <- with_application_factory(factory, logger.new())
   run(url, subscribers)
@@ -421,7 +519,6 @@ fn with_application_factory(
   socket_logger: Logger,
   run: fn(String) -> a,
 ) -> a {
-  let ready = process.new_subject()
   let handler = fn(req) {
     mist.websocket(
       req,
@@ -433,225 +530,17 @@ fn with_application_factory(
     )
   }
 
-  let server =
-    handler
-    |> mist.new
-    |> mist.bind("127.0.0.1")
-    |> mist.port(0)
-    |> mist.after_start(fn(port, _, _) { process.send(ready, port) })
-    |> mist.start
-    |> unwrap
-  use <- exception.defer(fn() { stop_process(server.pid) })
-
-  let port = unwrap(process.receive(ready, 1000))
-  let url = "http://127.0.0.1:" <> int.to_string(port) <> "/ws"
-
-  run(url)
+  use root, _ <- websocket_fixture.with_http_application(handler)
+  run(root <> "/ws")
 }
 
-fn create_kraken_interface(
-  kraken: kraken_session.SessionHandle,
-  subscribers: Subject(Pid),
-) -> KrakenInterface {
-  KrakenInterface(
-    get_kraken_symbol: kraken_symbol.new(_, pair_store.exists(
-      kraken.pair_store,
-      _,
-    )),
-    subscribe: fn(symbol) {
-      process.send(subscribers, process.self())
-      process.send(
-        kraken.subject,
-        kraken_session.Subscribe(kraken_symbol.to_string(symbol)),
-      )
-    },
-    unsubscribe: fn(symbol) {
-      process.send(
-        kraken.subject,
-        kraken_session.Unsubscribe(kraken_symbol.to_string(symbol)),
-      )
-    },
-    check_for_price: fn(symbol) {
-      retry.attempt(
-        fn() {
-          price_store.get_price(
-            kraken.price_store,
-            kraken_symbol.to_string(symbol),
-          )
-        },
-        5,
-        50,
-      )
-    },
-  )
-}
-
-fn create_rate_subscriber(
-  id: SubscriptionId,
-  reply_to: Subject(SubscriptionResult),
-  kraken_interface: KrakenInterface,
-) -> Result(RateSubscriber, StartError) {
-  let currencies = [
-    Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),
-    Crypto(ethereum_id, "Ethereum", "ETH", Some(2)),
-    Fiat(usd_id, "United States Dollar", "USD", "$"),
-  ]
-  let assert Ok(config) =
-    subscriber_config.new(
-      fn(id) { list.find(currencies, fn(currency) { currency.id == id }) },
-      kraken_interface,
-      fn(_) { panic as "Kraken fixture must supply the price" },
-      1000,
-      logger.new(),
-    )
-
-  subscriber.new(id, reply_to, config)
-}
-
-fn with_browser(
-  url: String,
-  run: fn(
-    Started(Subject(stratus.InternalMessage(BrowserMessage))),
-    Subject(String),
-  ) -> a,
-) -> a {
-  let replies = process.new_subject()
-
-  let browser =
-    request.to(url)
-    |> unwrap
-    |> stratus.new(Nil)
-    |> stratus.on_message(fn(state, message, conn) {
-      handle_browser_message(state, message, conn, replies)
-    })
-    |> stratus.start
-    |> unwrap
-  use <- exception.defer(fn() { stop_process(browser.pid) })
-
-  run(browser, replies)
-}
-
-fn handle_browser_message(
-  state: a,
-  message: stratus.Message(BrowserMessage),
-  conn: stratus.Connection,
-  replies: Subject(String),
-) -> stratus.Next(a, b) {
-  case message {
-    stratus.Text(text) -> {
-      process.send(replies, text)
-      stratus.continue(state)
-    }
-
-    stratus.User(Send(text)) -> {
-      let _ = unwrap(stratus.send_text_message(conn, text))
-      stratus.continue(state)
-    }
-
-    stratus.User(Close) -> {
-      let _ = unwrap(stratus.close(conn, stratus.Normal(<<>>)))
-      stratus.stop()
-    }
-
-    stratus.Binary(_) -> stratus.continue(state)
-  }
-}
-
-fn browser_subscribe(
-  browser: Started(Subject(stratus.InternalMessage(BrowserMessage))),
-  subscriptions: List(#(String, Int)),
-) -> Nil {
-  let message =
-    subscriptions
-    |> list.map(fn(item) {
-      let #(id, currency_id) = item
-      SubscriptionRequest(
-        subscription_id.from_string_unsafe(id),
-        RateRequest(currency_id, usd_id),
-      )
-    })
-    |> websocket_request.Subscribe
-    |> websocket_request.encode
-    |> json.to_string
-
-  Send(message)
-  |> stratus.to_user_message
-  |> process.send(browser.data, _)
-}
-
-fn browser_close(
-  browser: Started(Subject(stratus.InternalMessage(BrowserMessage))),
-) -> Nil {
-  Close
-  |> stratus.to_user_message
-  |> process.send(browser.data, _)
-}
-
-fn browser_unsubscribe(
-  browser: Started(Subject(stratus.InternalMessage(BrowserMessage))),
-  id: String,
-) -> Nil {
+fn browser_unsubscribe(browser: Browser, id: String) -> Nil {
   id
   |> subscription_id.from_string_unsafe
   |> websocket_request.Unsubscribe
   |> websocket_request.encode
   |> json.to_string
-  |> Send
-  |> stratus.to_user_message
-  |> process.send(browser.data, _)
-}
-
-fn await_ticker_request(
-  requests: Subject(#(a, fixture.Request)),
-) -> fixture.Request {
-  let #(_, message) = unwrap(process.receive(requests, 1000))
-
-  case message {
-    fixture.TickerSubscribe(_, _) | fixture.TickerUnsubscribe(_) -> message
-    _ -> await_ticker_request(requests)
-  }
-}
-
-fn assert_no_ticker_request(
-  requests: Subject(#(a, fixture.Request)),
-  duration_ms: Int,
-) -> Nil {
-  let deadline = time.monotonic_time_ms() + duration_ms
-  assert_no_ticker_until(requests, deadline)
-}
-
-fn assert_no_ticker_until(
-  requests: Subject(#(a, fixture.Request)),
-  deadline: Int,
-) -> Nil {
-  let remaining = int.max(0, deadline - time.monotonic_time_ms())
-
-  case process.receive(requests, remaining) {
-    Ok(#(_, fixture.TickerSubscribe(_, _)))
-    | Ok(#(_, fixture.TickerUnsubscribe(_))) ->
-      panic as "Unexpected upstream subscription change"
-
-    Ok(_) -> assert_no_ticker_until(requests, deadline)
-    Error(_) -> Nil
-  }
-}
-
-fn await_dead(pid: Pid) -> Nil {
-  let monitor = process.monitor(pid)
-
-  let _ =
-    process.new_selector()
-    |> process.select_specific_monitor(monitor, fn(_) { Nil })
-    |> process.selector_receive(1000)
-    |> unwrap
-
-  Nil
-}
-
-fn stop_process(pid: Pid) -> Nil {
-  process.unlink(pid)
-  process.kill(pid)
-  await_dead(pid)
+  |> websocket_fixture.send(browser, _)
 }
 
 fn unwrap(value: Result(a, b)) -> a {

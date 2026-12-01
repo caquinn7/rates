@@ -1,4 +1,5 @@
 import gleam/erlang/process
+import gleam/option.{type Option, None, Some}
 import gleam/string
 import glight
 import mist
@@ -8,13 +9,12 @@ import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
 import server/env_config.{type EnvConfig}
 import server/integrations/kraken/client.{type KrakenClient} as kraken_client
 import server/integrations/kraken/price_store
+import server/market_feed.{type MarketFeed}
 import server/rates/subscriber_factory.{type SubscriberFactory}
 import server/services.{type Services, Services}
 import server/utils/logger.{type Logger}
 import server/utils/time
 import server/web/router
-
-const kraken_readiness_timeout_ms = 10_000
 
 pub fn main() {
   let env_config = load_env_config()
@@ -33,11 +33,14 @@ pub fn main() {
       logger,
     )
 
+  let market_feed = start_market_feed(kraken_client, env_config, logger)
+
   let services =
     Services(
       currency_repository:,
       currency_symbol_cache:,
       create_rate_subscriber:,
+      market_feed:,
       logger:,
     )
 
@@ -100,10 +103,7 @@ fn start_kraken(logger: Logger) -> KrakenClient {
       panic as { "Failed to start Kraken client: " <> string.inspect(error) }
   }
 
-  wait_for_kraken_symbols(
-    client,
-    time.monotonic_time_ms() + kraken_readiness_timeout_ms,
-  )
+  wait_for_kraken_symbols(client, time.monotonic_time_ms() + 10_000)
 
   client
 }
@@ -115,7 +115,7 @@ fn wait_for_kraken_symbols(client: KrakenClient, deadline_ms: Int) -> Nil {
   {
     True, _ -> Nil
     _, True -> panic as "Timeout waiting for Kraken symbols"
-    _, False -> {
+    _, _ -> {
       process.sleep(100)
       wait_for_kraken_symbols(client, deadline_ms)
     }
@@ -139,6 +139,38 @@ fn create_subscriber_factory(
     Ok(factory) -> factory
     Error(reason) ->
       panic as { "Failed to configure rate subscribers: " <> reason }
+  }
+}
+
+fn start_market_feed(
+  kraken: KrakenClient,
+  config: EnvConfig,
+  logger: Logger,
+) -> Option(MarketFeed) {
+  case config.market_feed_enabled {
+    True ->
+      case
+        market_feed.start(
+          kraken,
+          config.cmc_api_key,
+          logger,
+          config.market_catalog_cmc_refresh_interval_ms,
+        )
+      {
+        Ok(feed) -> Some(feed)
+        Error(reason) -> {
+          // The market feed is optional. Returning None lets the converter
+          // start while /ws/market reports that the feed is unavailable.
+          logger
+          |> logger.with_source("market_feed")
+          |> logger.with("reason", reason)
+          |> logger.error("Could not start market feed owner")
+
+          None
+        }
+      }
+
+    False -> None
   }
 }
 

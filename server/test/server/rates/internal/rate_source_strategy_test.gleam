@@ -8,7 +8,7 @@ import server/integrations/coin_market_cap/cmc_conversion.{
   CmcConversion, QuoteItem,
 }
 import server/integrations/kraken/price_store.{PriceEntry}
-import server/rates/internal/kraken_symbol
+import server/integrations/kraken/symbol as kraken_symbol
 import server/rates/internal/rate_source_strategy.{
   type KrakenFallbackReason, CmcStrategy, KrakenStrategy, PriceUnavailable,
   StrategyConfig,

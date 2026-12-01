@@ -89,10 +89,11 @@ pub type Message {
   /// when the last reference to a requested ticker is removed.
   Unsubscribe(String)
 
-  /// Confirms a monitored connection worker has exited so a retry can be
-  /// scheduled. Only notifications matching the current worker's PID and
-  /// monitor reference are handled.
-  WorkerDown(process.Down)
+  /// Replaces the ticker interests held by the given process.
+  ReplaceTickerInterests(owner: Pid, symbols: Set(String))
+
+  /// Reports the exit of a connection worker or an owner of ticker interest.
+  ProcessExited(process.Down)
 
   /// Wraps a connection or timer event with its connection attempt number.
   /// Events from a different connection attempt are ignored.
@@ -188,6 +189,16 @@ type TickerStatus {
   Confirmed
 }
 
+/// Tracks one process's contribution to the shared ticker subscriptions.
+type OwnedInterest {
+  OwnedInterest(
+    /// Identifies the owner's exit notification for this registration.
+    monitor: Monitor,
+    /// The ticker symbols for which this owner holds one reference each.
+    symbols: Set(String),
+  )
+}
+
 type State {
   State(
     /// Receives client commands, connection notifications, and timer events.
@@ -205,6 +216,8 @@ type State {
     supported_symbols: Option(Set(String)),
     /// Client interest and upstream status, keyed by symbol.
     subscriptions: Dict(String, TickerSubscription),
+    /// References released automatically when their owning process exits.
+    owned_interests: Dict(Pid, OwnedInterest),
     /// Snapshot deadline during discovery or backoff reset timer while ready.
     phase_timer: Option(Timer),
     /// Delay before the next reconnect attempt, in milliseconds before jitter.
@@ -243,7 +256,7 @@ pub fn start(
     let selector =
       process.new_selector()
       |> process.select(self)
-      |> process.select_monitors(WorkerDown)
+      |> process.select_monitors(ProcessExited)
 
     // Preserve the constructor's handshake/error contract and ETS ownership.
     use socket <- result.try(await_initial_connection(selector, config))
@@ -269,6 +282,7 @@ pub fn start(
         generation: 0,
         supported_symbols: None,
         subscriptions: dict.new(),
+        owned_interests: dict.new(),
         phase_timer: None,
         retry_delay_ms: config.retry_base_ms,
         next_request_id: 0,
@@ -294,23 +308,25 @@ fn await_initial_connection(selector, config: Config) {
       Ok(socket)
     Ok(GenerationEvent(0, ConnectionEvent(connection.Failed(reason)))) ->
       Error(reason)
-    Ok(WorkerDown(down)) -> Error(string.inspect(down))
+    Ok(ProcessExited(down)) -> Error(string.inspect(down))
     Ok(_) -> await_initial_connection(selector, config)
     Error(_) -> Error("Timed out waiting for Kraken handshake")
   }
 }
 
-/// Handles subscription commands, worker exits, and connection or timer events.
-/// Updates client interest across reconnects and schedules recovery when the
-/// current worker exits. Ignores unrelated worker notifications and events from
-/// a different connection attempt before dispatching accepted events to `handle_event`.
+/// Handles subscription commands, monitored exits, and connection or timer
+/// events for the current attempt. Releases references when their owner exits
+/// and schedules recovery when the current connection worker exits.
 fn handle_message(context: Context, state: State, message: Message) -> State {
   case message {
     Subscribe(symbol) -> add_interest(state, symbol)
 
     Unsubscribe(symbol) -> remove_interest(state, symbol)
 
-    WorkerDown(process.ProcessDown(monitor, pid, reason)) ->
+    ReplaceTickerInterests(owner, symbols) ->
+      replace_ticker_interests(state, owner, symbols)
+
+    ProcessExited(process.ProcessDown(monitor, pid, reason)) ->
       case state.phase {
         Connecting(worker)
           | Discovering(worker, _)
@@ -322,10 +338,15 @@ fn handle_message(context: Context, state: State, message: Message) -> State {
           schedule_reconnect(context, state)
         }
 
-        _ -> state
+        _ ->
+          case dict.get(state.owned_interests, pid) {
+            Ok(OwnedInterest(owner_monitor, _)) if monitor == owner_monitor ->
+              replace_ticker_interests(state, pid, set.new())
+            _ -> state
+          }
       }
 
-    WorkerDown(_) -> state
+    ProcessExited(_) -> state
 
     GenerationEvent(generation, event) -> {
       use <- bool.guard(generation != state.generation, state)
@@ -642,6 +663,47 @@ fn supports(state: State, symbol: String) -> Bool {
     Some(symbols) -> set.contains(symbols, symbol)
     None -> False
   }
+}
+
+/// Applies the difference between an owner's old and new ticker sets to the
+/// shared subscription counts. An empty set releases the owner's remaining
+/// references and removes its process monitor.
+fn replace_ticker_interests(
+  state: State,
+  owner: Pid,
+  symbols: Set(String),
+) -> State {
+  let previous = dict.get(state.owned_interests, owner)
+  let previous_symbols = case previous {
+    Ok(interest) -> interest.symbols
+    Error(Nil) -> set.new()
+  }
+  use <- bool.guard(previous_symbols == symbols, state)
+
+  let owned_interests = case previous, set.is_empty(symbols) {
+    Ok(interest), True -> {
+      process.demonitor_process(interest.monitor)
+      dict.delete(state.owned_interests, owner)
+    }
+    Ok(interest), False ->
+      dict.insert(
+        state.owned_interests,
+        owner,
+        OwnedInterest(..interest, symbols:),
+      )
+    Error(Nil), True -> state.owned_interests
+    Error(Nil), False ->
+      dict.insert(
+        state.owned_interests,
+        owner,
+        OwnedInterest(process.monitor(owner), symbols),
+      )
+  }
+
+  let state = State(..state, owned_interests:)
+  let state =
+    set.fold(set.difference(symbols, previous_symbols), state, add_interest)
+  set.fold(set.difference(previous_symbols, symbols), state, remove_interest)
 }
 
 /// Counts a subscriber's interest even if the pair was delisted between lookup

@@ -96,6 +96,25 @@ pub fn successful_listings_allow_empty_lists_test() {
     == Ok(CmcApiSuccess(successful_status, []))
 }
 
+pub fn response_envelopes_decode_string_status_codes_test() {
+  let decoder = client.cmc_response_decoder(decode.int)
+  assert json.parse(
+      "{\"status\":{\"error_code\":\"0\",\"error_message\":\"\"},\"data\":1}",
+      decoder,
+    )
+    == Ok(CmcApiSuccess(CmcStatus(0, Some("")), 1))
+
+  assert json.parse(
+      "{\"status\":{\"error_code\":\"400\",\"error_message\":\"Invalid request\"}}",
+      decoder,
+    )
+    == Ok(CmcApiError(failed_status, None))
+
+  let assert Error(json.UnableToDecode([error, ..])) =
+    json.parse("{\"status\":{\"error_code\":\"invalid\"},\"data\":1}", decoder)
+  assert error.path == ["status", "error_code"]
+}
+
 pub fn provider_errors_allow_missing_or_null_data_test() {
   assert_provider_error_without_data(
     client.cmc_response_decoder(decode.list(cmc_crypto_currency.decoder())),
