@@ -8,6 +8,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
+import glight
 import server/currencies/currency_repository.{CurrencyRepository}
 import server/currencies/currency_symbol_cache
 import server/integrations/coin_market_cap/client.{
@@ -29,7 +30,7 @@ import server/support/kraken_fixture
 import server/support/market_feed_fixture
 import server/support/market_socket_fixture
 import server/support/websocket_fixture
-import server/utils/logger
+import server/utils/logger.{LogEntry}
 import server/utils/retry
 import server/utils/time
 import server/web/router
@@ -151,6 +152,33 @@ pub fn publisher_exit_restarts_the_feed_and_preserves_the_converter_test() {
   assert_market_failure_preserves_converter(fn(feed) {
     publisher.process_id(feed.publisher)
   })
+}
+
+pub fn feed_recovers_after_exhausting_supervisor_restarts_test() {
+  let failures = process.new_subject()
+  let feed_logger =
+    logger.new_with_sink(glight.Error, process.send(failures, _))
+  use kraken, _ <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture_logger(kraken.data, feed_logger)
+
+  process.kill(feed.catalog)
+  let first_restart = unwrap(process.receive(feed.catalog_starts, 1000))
+  process.kill(first_restart)
+  let second_restart = unwrap(process.receive(feed.catalog_starts, 1000))
+  process.kill(second_restart)
+
+  let assert Ok(LogEntry(message: "Market feed supervisor failed. Retrying", ..)) =
+    process.receive(failures, 1000)
+  let restarted_catalog = unwrap(process.receive(feed.catalog_starts, 2000))
+  let restarted_publisher = await_publisher(feed.service)
+  assert publisher.process_id(restarted_publisher)
+    != publisher.process_id(feed.publisher)
+  assert process.is_alive(feed.application)
+
+  websocket_fixture.stop_process(feed.application)
+  websocket_fixture.await_dead(restarted_catalog)
+  websocket_fixture.await_dead(publisher.process_id(restarted_publisher))
+  assert market_feed.current_publisher(feed.service) == None
 }
 
 fn assert_market_failure_preserves_converter(
@@ -277,6 +305,7 @@ pub fn overflowing_queue_disconnects_a_socket_that_cannot_handle_messages_test()
 
 type MarketFixture {
   MarketFixture(
+    application: Pid,
     service: MarketFeed,
     publisher: Publisher,
     catalog: Pid,
@@ -291,6 +320,14 @@ type MarketFixture {
 }
 
 fn with_market_fixture(kraken: kraken_session.SessionHandle, run) {
+  with_market_fixture_logger(kraken, logger.new(), run)
+}
+
+fn with_market_fixture_logger(
+  kraken: kraken_session.SessionHandle,
+  feed_logger,
+  run,
+) {
   let started = process.new_subject()
   let fetches = process.new_subject()
   let listings_refreshes = process.new_subject()
@@ -299,7 +336,7 @@ fn with_market_fixture(kraken: kraken_session.SessionHandle, run) {
     process.spawn(fn() {
       let service =
         unwrap(
-          market_feed.start_with_catalog(logger.new(), fn(on_publish) {
+          market_feed.start_with_catalog(feed_logger, fn(on_publish) {
             let dependencies =
               market_catalog.Dependencies(
                 fetch_listings: fn() {
@@ -350,6 +387,7 @@ fn with_market_fixture(kraken: kraken_session.SessionHandle, run) {
   let catalog = unwrap(process.receive(started, 1000))
   let publisher = await_publisher(service)
   run(MarketFixture(
+    application,
     service,
     publisher,
     catalog,

@@ -1,4 +1,4 @@
-//// Stores a single value in a protected ETS table.
+//// Stores a single value in an unnamed ETS table.
 
 import gleam/option.{type Option}
 import gleam/result
@@ -6,20 +6,27 @@ import gleam/result
 /// Identifier of an unnamed ETS table holding a value of the given type.
 type TableId(a)
 
+pub type Access {
+  /// Any process can read. Only the owner can write.
+  Protected
+  /// Any process can read or write.
+  Public
+}
+
 /// Shareable handle to a process-owned store for one value.
 pub opaque type SingleValueStore(a) {
   SingleValueStore(TableId(a))
 }
 
-/// Creates an empty store owned by the calling process. The table is deleted
-/// when that process exits. Returns an ETS diagnostic if creation fails.
-pub fn new() -> Result(SingleValueStore(a), String) {
-  result.map(create_table(), SingleValueStore)
+/// Creates an empty store owned by the calling process. Its exit deletes the table.
+/// Returns an ETS diagnostic if creation fails.
+pub fn new(access: Access) -> Result(SingleValueStore(a), String) {
+  result.map(create_table(access), SingleValueStore)
 }
 
 /// Stores a value in one write, replacing any previous value.
-/// Raises Erlang `badarg` if called by a process other than the owner or with
-/// a stale handle after the table has been deleted.
+/// Raises Erlang `badarg` when a protected store is written by a non-owner or
+/// when a handle refers to a deleted table.
 pub fn write(store: SingleValueStore(a), value: a) -> Nil {
   let SingleValueStore(table) = store
   let _ = insert_value(table, value)
@@ -34,7 +41,7 @@ pub fn read(store: SingleValueStore(a)) -> Result(Option(a), Nil) {
 }
 
 @external(erlang, "single_value_store_ffi", "create_table")
-fn create_table() -> Result(TableId(a), String)
+fn create_table(access: Access) -> Result(TableId(a), String)
 
 @external(erlang, "single_value_store_ffi", "insert_value")
 fn insert_value(table: TableId(a), value: a) -> Bool

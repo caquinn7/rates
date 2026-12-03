@@ -11,7 +11,7 @@ import gleam/otp/actor
 import gleam/result
 import server/market_catalog.{type Entry}
 import server/market_feed/wire
-import server/utils/single_value_store.{type SingleValueStore}
+import server/utils/single_value_store.{type SingleValueStore, Protected}
 
 /// A shareable handle to one market feed publisher. Callers use it to publish
 /// catalog updates, manage socket subscriptions, and check feed readiness.
@@ -109,7 +109,7 @@ pub fn start_with_encoder(
     |> json.to_string
   }
   actor.new_with_initialiser(1000, fn(subject) {
-    use readiness_store <- result.try(single_value_store.new())
+    use readiness_store <- result.try(single_value_store.new(Protected))
     let publisher = Publisher(process.self(), subject, readiness_store)
     let selector =
       process.new_selector()

@@ -29,7 +29,7 @@ import server/integrations/kraken/client.{type KrakenClient} as kraken_client
 import server/integrations/kraken/price_store.{type PriceEntry}
 import server/integrations/kraken/symbol.{type KrakenSymbol} as kraken_symbol
 import server/utils/logger.{type Logger}
-import server/utils/single_value_store.{type SingleValueStore}
+import server/utils/single_value_store.{type SingleValueStore, Protected}
 import server/utils/time
 import shared/currency.{type Currency, Crypto}
 import shared/numbers/positive_float.{type PositiveFloat}
@@ -241,7 +241,7 @@ pub fn start_with_dependencies(
 }
 
 fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
-  use store <- result.try(single_value_store.new())
+  use store <- result.try(single_value_store.new(Protected))
   let catalog = MarketCatalog(process.self(), subject, store)
   let selector =
     process.new_selector()
