@@ -1,7 +1,7 @@
 //// Owns the optional market feed outside the converter's process tree.
 
 import gleam/erlang/atom
-import gleam/erlang/process.{type Pid, type Subject}
+import gleam/erlang/process.{type Pid, type Selector, type Subject, ExitMessage}
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -203,7 +203,7 @@ fn pair_supervisor(
 /// backoff before the next attempt. Caller exit shuts down the supervisor.
 fn supervise(
   supervisor: static_supervisor.Builder,
-  caller_exit: process.Selector(Exit),
+  caller_exit: Selector(Exit),
   logger: Logger,
   retry_delay_ms: Int,
 ) -> Nil {
@@ -213,16 +213,18 @@ fn supervise(
       let supervisor_exit =
         process.new_selector()
         |> process.select_trapped_exits(SupervisorExited)
-      case
+
+      let exit =
         caller_exit
         |> process.merge_selector(supervisor_exit)
-        |> process.selector_receive_forever
-      {
+        |> await_exit(started.pid)
+
+      case exit {
         CallerExited -> {
           // Keep the publisher store alive until any in-progress start and
           // the supervisor's shutdown have finished.
           process.send_abnormal_exit(started.pid, atom.create("shutdown"))
-          let _ = process.selector_receive_forever(supervisor_exit)
+          let _ = await_exit(supervisor_exit, started.pid)
           None
         }
         SupervisorExited(exit) -> Some(string.inspect(exit.reason))
@@ -255,5 +257,13 @@ fn supervise(
       }
     }
     None -> Nil
+  }
+}
+
+fn await_exit(exits: Selector(Exit), supervisor_pid: Pid) -> Exit {
+  case process.selector_receive_forever(exits) {
+    SupervisorExited(ExitMessage(pid, _)) if pid != supervisor_pid ->
+      await_exit(exits, supervisor_pid)
+    exit -> exit
   }
 }

@@ -2,26 +2,33 @@ import exception
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/otp/actor
 import glight
 import server/integrations/coin_market_cap/client.{CmcApiSuccess, CmcStatus}
 import server/market_catalog
 import server/market_feed.{type MarketFeed}
-import server/market_feed/publisher
+import server/market_feed/publisher.{type Publisher}
 import server/support/cmc_listings
 import server/utils/logger
 import server/utils/retry
 
-type CatalogDecision {
-  FailStartup
-  StartCatalog
-}
+type CatalogStarter =
+  fn(fn(List(market_catalog.Entry)) -> Nil) ->
+    Result(
+      actor.Started(market_catalog.MarketCatalog),
+      market_catalog.StartError,
+    )
 
 type CatalogAttempt {
-  CatalogAttempt(links: List(Pid), reply: Subject(CatalogDecision))
+  CatalogAttempt(
+    supervisor: Pid,
+    links: List(Pid),
+    reply: Subject(CatalogStarter),
+  )
 }
 
 type PendingRetry {
-  PendingRetry(owner: Pid, resume: Subject(Nil))
+  PendingRetry(owner: Pid, resume: Subject(fn() -> Nil))
 }
 
 type Fixture {
@@ -37,24 +44,13 @@ type Fixture {
 pub fn catalog_startup_failure_cleans_up_the_publisher_and_retries_test() {
   use fixture <- with_feed
   let #(first_publisher, pending) = fail_first_catalog_attempt(fixture)
-  process.send(pending.resume, Nil)
+  process.send(pending.resume, fn() { Nil })
 
   let next_attempt = receive(fixture.attempts, 3000)
   assert market_feed.current_publisher(fixture.feed) == None
-  process.send(next_attempt.reply, StartCatalog)
+  process.send(next_attempt.reply, start_catalog)
 
-  let assert Ok(replacement) =
-    fn() {
-      case market_feed.current_publisher(fixture.feed) {
-        Some(current) ->
-          case publisher.is_ready(current) {
-            True -> Ok(current)
-            False -> Error(Nil)
-          }
-        None -> Error(Nil)
-      }
-    }
-    |> retry.attempt(100, 10)
+  let replacement = await_ready_publisher(fixture.feed)
   assert publisher.process_id(replacement) != first_publisher
 }
 
@@ -66,16 +62,76 @@ pub fn caller_exit_cancels_a_pending_feed_retry_test() {
 
   process.send(fixture.stop_caller, Nil)
   assert process.selector_receive(caller_exit, 1000) == Ok(process.Normal)
-  process.send(pending.resume, Nil)
+  process.send(pending.resume, fn() { Nil })
 
   assert process.selector_receive(owner_exit, 1000) == Ok(process.Normal)
   assert process.receive(fixture.attempts, 0) == Error(Nil)
 }
 
+pub fn unrelated_linked_exit_keeps_the_running_feed_pair_test() {
+  use fixture <- with_feed
+  let #(_, pending) = fail_first_catalog_attempt(fixture)
+  let helper = resume_with_linked_helper(pending)
+  use <- exception.defer(fn() { process.kill(helper) })
+
+  let attempt = receive(fixture.attempts, 3000)
+  process.send(attempt.reply, start_catalog)
+  let current = await_ready_publisher(fixture.feed)
+
+  stop_linked_helper(helper)
+  assert process.receive(fixture.retries, 250) == Error(Nil)
+  assert process.is_alive(attempt.supervisor)
+  assert market_feed.current_publisher(fixture.feed) == Some(current)
+}
+
+pub fn unrelated_linked_exit_keeps_the_owner_waiting_for_shutdown_test() {
+  use fixture <- with_feed
+  let #(_, pending) = fail_first_catalog_attempt(fixture)
+  let helper = resume_with_linked_helper(pending)
+  use <- exception.defer(fn() { process.kill(helper) })
+
+  let attempt = receive(fixture.attempts, 3000)
+  let fetches = process.new_subject()
+  let cleanup = process.new_subject()
+  process.send(attempt.reply, fn(on_publish) {
+    start_catalog_with(
+      on_publish,
+      fn() {
+        let reply = process.new_subject()
+        process.send(fetches, reply)
+        receive(reply, 3000)
+      },
+      fn(_) {
+        let resume = process.new_subject()
+        process.send(cleanup, resume)
+        let _ = process.receive(resume, 3000)
+        Nil
+      },
+    )
+  })
+  let _ = receive(fetches, 1000)
+
+  let owner_exit = observe_exit(pending.owner)
+  let supervisor_exit = observe_exit(attempt.supervisor)
+  process.send(fixture.stop_caller, Nil)
+  let resume_cleanup = receive(cleanup, 1000)
+  use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
+
+  stop_linked_helper(helper)
+  assert process.selector_receive(owner_exit, 250) == Error(Nil)
+  assert process.is_alive(attempt.supervisor)
+
+  process.send(resume_cleanup, Nil)
+  let assert Ok(_) = process.selector_receive(supervisor_exit, 1000)
+  assert process.selector_receive(owner_exit, 1000) == Ok(process.Normal)
+}
+
 fn fail_first_catalog_attempt(fixture: Fixture) -> #(Pid, PendingRetry) {
   let first_attempt = receive(fixture.attempts, 1000)
   assert market_feed.current_publisher(fixture.feed) == None
-  process.send(first_attempt.reply, FailStartup)
+  process.send(first_attempt.reply, fn(_) {
+    Error(market_catalog.InvalidRefreshInterval)
+  })
 
   let pending = receive(fixture.retries, 1000)
   // The supervisor links to its owner and the publisher it has started.
@@ -84,6 +140,22 @@ fn fail_first_catalog_attempt(fixture: Fixture) -> #(Pid, PendingRetry) {
   assert !process.is_alive(first_publisher)
   assert market_feed.current_publisher(fixture.feed) == None
   #(first_publisher, pending)
+}
+
+fn resume_with_linked_helper(pending: PendingRetry) -> Pid {
+  let started = process.new_subject()
+  // The retry callback runs in the feed owner, so this process links to it.
+  process.send(pending.resume, fn() {
+    let helper = process.spawn(process.sleep_forever)
+    process.send(started, helper)
+  })
+  receive(started, 1000)
+}
+
+fn stop_linked_helper(helper: Pid) -> Nil {
+  let helper_exit = observe_exit(helper)
+  process.kill(helper)
+  assert process.selector_receive(helper_exit, 1000) == Ok(process.Killed)
 }
 
 fn with_feed(run: fn(Fixture) -> a) -> a {
@@ -95,8 +167,10 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
       let resume = process.new_subject()
       process.send(retries, PendingRetry(process.self(), resume))
       // The sink runs in the feed owner, just before it waits for retry.
-      let _ = process.receive(resume, 3000)
-      Nil
+      case process.receive(resume, 3000) {
+        Ok(resume) -> resume()
+        Error(Nil) -> Nil
+      }
     })
 
   let caller =
@@ -104,15 +178,19 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
       let stop = process.new_subject()
       let assert Ok(feed) =
         market_feed.start_with_catalog(feed_logger, fn(on_publish) {
+          let supervisor = process.self()
           let reply = process.new_subject()
           process.send(
             attempts,
-            CatalogAttempt(linked_processes(process.self()), reply),
+            CatalogAttempt(
+              supervisor:,
+              links: linked_processes(supervisor),
+              reply:,
+            ),
           )
           case process.receive(reply, 3000) {
-            Ok(StartCatalog) -> start_catalog(on_publish)
-            Ok(FailStartup) | Error(Nil) ->
-              Error(market_catalog.InvalidRefreshInterval)
+            Ok(start) -> start(on_publish)
+            Error(Nil) -> Error(market_catalog.InvalidRefreshInterval)
           }
         })
       process.send(started, #(feed, stop))
@@ -126,14 +204,22 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
 }
 
 fn start_catalog(on_publish) {
+  start_catalog_with(
+    on_publish,
+    fn() {
+      Ok(CmcApiSuccess(CmcStatus(0, None), cmc_listings.complete_listings([])))
+    },
+    fn(_) { Nil },
+  )
+}
+
+fn start_catalog_with(on_publish, fetch_listings, replace_ticker_interests) {
   market_catalog.start_with_dependencies(
     market_catalog.Dependencies(
-      fetch_listings: fn() {
-        Ok(CmcApiSuccess(CmcStatus(0, None), cmc_listings.complete_listings([])))
-      },
+      fetch_listings:,
       supports_symbol: fn(_) { False },
       get_price: fn(_) { Error(Nil) },
-      replace_ticker_interests: fn(_) { Nil },
+      replace_ticker_interests:,
       now_ms: fn() { 0 },
       on_publish:,
     ),
@@ -141,6 +227,22 @@ fn start_catalog(on_publish) {
     None,
     None,
   )
+}
+
+fn await_ready_publisher(feed: MarketFeed) -> Publisher {
+  let assert Ok(current) =
+    fn() {
+      case market_feed.current_publisher(feed) {
+        Some(current) ->
+          case publisher.is_ready(current) {
+            True -> Ok(current)
+            False -> Error(Nil)
+          }
+        None -> Error(Nil)
+      }
+    }
+    |> retry.attempt(100, 10)
+  current
 }
 
 fn observe_exit(pid: Pid) -> process.Selector(process.ExitReason) {
