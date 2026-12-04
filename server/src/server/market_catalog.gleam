@@ -10,6 +10,7 @@
 //// fallback quotes. A separate monitored worker fetches the listings so the
 //// catalog can keep publishing while a request is pending.
 
+import gleam/erlang/atom
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
 import gleam/list
@@ -132,6 +133,9 @@ type Message {
   /// Requests graceful shutdown. The actor cancels timers, stops any active
   /// fetch worker, and asks Kraken to release the catalog's ticker interests.
   Stop
+
+  /// Carries a trapped exit reason, including OTP supervisor shutdown.
+  LinkedExit(process.ExitReason)
 }
 
 /// Tracks the CoinMarketCap listings fetch from scheduling through worker exit.
@@ -243,10 +247,12 @@ pub fn start_with_dependencies(
 fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
   use store <- result.try(single_value_store.new(Protected))
   let catalog = MarketCatalog(process.self(), subject, store)
+  process.trap_exits(True)
   let selector =
     process.new_selector()
     |> process.select(subject)
     |> process.select_monitors(WorkerExited)
+    |> process.select_trapped_exits(fn(exit) { LinkedExit(exit.reason) })
 
   process.send(subject, FetchListings)
 
@@ -295,22 +301,9 @@ fn handle_message(
   scheduler: Option(Scheduler),
 ) -> actor.Next(State, Message) {
   case message, state.listings_fetch {
-    Stop, listings_fetch -> {
-      state.cancel_kraken_refresh()
-
-      case listings_fetch {
-        Waiting(Some(cancel)) -> cancel()
-        Waiting(None) -> Nil
-        Fetching(pid, monitor, _) -> {
-          process.kill(pid)
-          await_exit(monitor)
-        }
-      }
-
-      dependencies.replace_ticker_interests(set.new())
-      actor.stop()
-    }
-
+    Stop, _ -> shutdown(state, dependencies, process.Normal)
+    LinkedExit(process.Normal), _ -> actor.continue(state)
+    LinkedExit(reason), _ -> shutdown(state, dependencies, reason)
     RefreshKraken, _ -> {
       refresh_snapshot(state, dependencies)
       let cancel =
@@ -372,6 +365,30 @@ fn handle_message(
     }
 
     _, _ -> actor.continue(state)
+  }
+}
+
+fn shutdown(
+  state: State,
+  dependencies: Dependencies,
+  reason: process.ExitReason,
+) -> actor.Next(State, Message) {
+  state.cancel_kraken_refresh()
+
+  case state.listings_fetch {
+    Waiting(Some(cancel)) -> cancel()
+    Waiting(None) -> Nil
+    Fetching(pid, monitor, _) -> {
+      process.kill(pid)
+      await_exit(monitor)
+    }
+  }
+
+  dependencies.replace_ticker_interests(set.new())
+  case reason {
+    process.Normal -> actor.stop()
+    process.Killed -> exit(atom.create("killed"))
+    process.Abnormal(reason) -> exit(reason)
   }
 }
 
@@ -578,3 +595,7 @@ fn log_fetch_failure(logger: Logger, reason: String) -> Nil {
 
 @external(erlang, "erlang", "spawn_monitor")
 fn spawn_monitor(run: fn() -> Nil) -> #(Pid, Monitor)
+
+// Preserve the exit reason while the actor is trapping exits.
+@external(erlang, "erlang", "exit")
+fn exit(reason: reason) -> actor.Next(State, Message)

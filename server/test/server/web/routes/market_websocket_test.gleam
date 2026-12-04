@@ -153,6 +153,39 @@ pub fn publisher_exit_restarts_the_feed_and_preserves_the_converter_test() {
   })
 }
 
+pub fn publisher_exit_waits_for_the_blocked_listings_worker_test() {
+  use kraken, _ <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+
+  let fetch = unwrap(process.receive(feed.fetches, 1000))
+  let worker = unwrap(process.subject_owner(fetch))
+  use <- exception.defer(fn() { process.kill(worker) })
+
+  // Delay the watcher so the test observes cleanup by the catalog itself.
+  let watcher =
+    fn() {
+      case
+        list.filter(monitoring_processes(worker), fn(pid) {
+          pid != feed.catalog
+        })
+      {
+        [watcher] -> Ok(watcher)
+        _ -> Error(Nil)
+      }
+    }
+    |> retry.attempt(100, 10)
+    |> unwrap
+  assert suspend_process(watcher)
+  use <- exception.defer(fn() { process.kill(watcher) })
+
+  process.kill(publisher.process_id(feed.publisher))
+  websocket_fixture.await_dead(feed.catalog)
+  assert !process.is_alive(worker)
+
+  let replacement_fetch = unwrap(process.receive(feed.fetches, 2000))
+  assert unwrap(process.subject_owner(replacement_fetch)) != worker
+}
+
 pub fn feed_backs_off_after_each_worker_exit_test() {
   use kraken, _ <- kraken_fixture.with_kraken
   use feed <- with_market_fixture(kraken.data)
@@ -499,6 +532,9 @@ fn await_condition(condition: fn() -> Bool) -> Nil {
 
 @external(erlang, "process_test_ffi", "monitored_processes")
 fn monitored_processes(pid: Pid) -> List(Pid)
+
+@external(erlang, "process_test_ffi", "monitoring_processes")
+fn monitoring_processes(pid: Pid) -> List(Pid)
 
 fn unwrap(value: Result(a, b)) -> a {
   let assert Ok(value) = value
