@@ -6,7 +6,7 @@ import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/otp/static_supervisor
-import gleam/otp/supervision
+import gleam/otp/supervision.{Temporary}
 import gleam/result
 import gleam/string
 import server/integrations/kraken/client.{type KrakenClient}
@@ -56,7 +56,7 @@ type CatalogStarter =
 
 /// Starts one publisher and catalog using the application's Kraken session.
 /// Returns a feed handle while the owner starts the pair in the background.
-/// An OTP supervisor restarts both children together if either exits.
+/// If either worker exits, the owner restarts the pair with backoff.
 /// The feed shuts down when the calling process exits.
 pub fn start(
   kraken: KrakenClient,
@@ -167,6 +167,9 @@ fn pair_supervisor(
       single_value_store.write(feed.publisher_store, Starting(started.data))
       Ok(started)
     })
+    |> supervision.restart(Temporary)
+    |> supervision.significant(True)
+
   let catalog_child =
     supervision.worker(fn() {
       case single_value_store.read(feed.publisher_store) {
@@ -185,17 +188,19 @@ fn pair_supervisor(
         _ -> Error(actor.InitFailed("Market publisher unavailable"))
       }
     })
+    |> supervision.restart(Temporary)
+    |> supervision.significant(True)
 
-  // Start the publisher first so each catalog callback captures that same
-  // publisher instance. Both workers use the permanent restart policy.
-  static_supervisor.new(static_supervisor.OneForAll)
-  |> static_supervisor.restart_tolerance(intensity: 2, period: 5)
+  // Start the publisher first so the catalog captures its handle. Either
+  // worker exiting shuts down the pair so the owner can apply backoff.
+  static_supervisor.new(static_supervisor.OneForOne)
+  |> static_supervisor.auto_shutdown(static_supervisor.AnySignificant)
   |> static_supervisor.add(publisher_child)
   |> static_supervisor.add(catalog_child)
 }
 
-/// OTP restarts the workers. The owner retries failed supervisors with backoff
-/// and shuts down the supervisor when the caller exits.
+/// Runs one supervisor per pair. Startup failures and supervisor exits trigger
+/// backoff before the next attempt. Caller exit shuts down the supervisor.
 fn supervise(
   supervisor: static_supervisor.Builder,
   caller_exit: process.Selector(Exit),
