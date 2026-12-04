@@ -33,6 +33,8 @@ type PublisherState {
   Starting(Publisher)
   /// Available for new WebSocket connections once the catalog has started.
   Running(Publisher)
+  /// Withdrawn while the supervisor shuts down the pair.
+  ShuttingDown
 }
 
 /// Events the caller waits for while the feed owner initializes its store.
@@ -118,8 +120,8 @@ pub fn start_with_catalog(
   result
 }
 
-/// Looks up the current publisher. During startup or a restart there may be
-/// no publisher. A returned publisher still needs its first snapshot to serve.
+/// Looks up the current publisher. During startup, restart, or shutdown there
+/// may be no publisher. A returned publisher needs a snapshot to serve.
 pub fn current_publisher(feed: MarketFeed) -> Option(Publisher) {
   case single_value_store.read(feed.publisher_store) {
     Ok(Some(Running(current))) ->
@@ -149,6 +151,7 @@ fn run(
   let supervisor = pair_supervisor(feed, start_catalog)
   process.send(startup_reply, Ok(feed))
   supervise(
+    feed,
     supervisor,
     caller_exit,
     logger.with_source(logger, "market_feed"),
@@ -202,6 +205,7 @@ fn pair_supervisor(
 /// Runs one supervisor per pair. Startup failures and supervisor exits trigger
 /// backoff before the next attempt. Caller exit shuts down the supervisor.
 fn supervise(
+  feed: MarketFeed,
   supervisor: static_supervisor.Builder,
   caller_exit: Selector(Exit),
   logger: Logger,
@@ -221,8 +225,8 @@ fn supervise(
 
       case exit {
         CallerExited -> {
-          // Keep the publisher store alive until any in-progress start and
-          // the supervisor's shutdown have finished.
+          // Reject new upgrades while the catalog shuts down ahead of the publisher.
+          single_value_store.write(feed.publisher_store, ShuttingDown)
           process.send_abnormal_exit(started.pid, atom.create("shutdown"))
           let _ = await_exit(supervisor_exit, started.pid)
           None
@@ -249,6 +253,7 @@ fn supervise(
         Ok(_) -> Nil
         Error(Nil) ->
           supervise(
+            feed,
             supervisor,
             caller_exit,
             logger,

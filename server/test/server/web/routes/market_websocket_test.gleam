@@ -143,6 +143,38 @@ pub fn market_route_returns_503_when_disabled_test() {
   assert market_upgrade_status(url) == 503
 }
 
+pub fn market_route_returns_503_while_catalog_cleanup_is_pending_test() {
+  use kraken, _ <- kraken_fixture.with_kraken
+  let cleanup = process.new_subject()
+  let hold_cleanup = fn() {
+    let resume = process.new_subject()
+    process.send(cleanup, resume)
+    let _ = process.receive(resume, 3000)
+    Nil
+  }
+  use feed <- with_market_fixture_on_shutdown(kraken.data, hold_cleanup)
+  use _, port <- with_market_application(kraken.data, Some(feed.service))
+
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+
+  websocket_fixture.stop_process(feed.application)
+  let resume_cleanup = unwrap(process.receive(cleanup, 1000))
+  use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
+
+  let headers = market_socket_fixture.upgrade_headers(port)
+  let assert [_, status, ..] = string.split(headers, " ")
+  assert status == "503"
+  assert process.is_alive(feed.catalog)
+
+  process.send(resume_cleanup, Nil)
+  websocket_fixture.await_dead(feed.catalog)
+  websocket_fixture.await_dead(publisher.process_id(feed.publisher))
+}
+
 pub fn catalog_exit_restarts_the_feed_and_preserves_the_converter_test() {
   assert_market_failure_preserves_converter(fn(feed) { feed.catalog })
 }
@@ -355,6 +387,14 @@ type MarketFixture {
 }
 
 fn with_market_fixture(kraken: kraken_session.SessionHandle, run) {
+  with_market_fixture_on_shutdown(kraken, fn() { Nil }, run)
+}
+
+fn with_market_fixture_on_shutdown(
+  kraken: kraken_session.SessionHandle,
+  cancel_kraken_refresh: fn() -> Nil,
+  run,
+) {
   let started = process.new_subject()
   let fetches = process.new_subject()
   let listings_refreshes = process.new_subject()
@@ -386,10 +426,12 @@ fn with_market_fixture(kraken: kraken_session.SessionHandle, run) {
             )
           let scheduler = fn(delay, callback) {
             case delay == 300_000 {
-              True -> process.send(listings_refreshes, callback)
-              False -> Nil
+              True -> {
+                process.send(listings_refreshes, callback)
+                fn() { Nil }
+              }
+              False -> cancel_kraken_refresh
             }
-            fn() { Nil }
           }
           market_catalog.start_with_dependencies(
             dependencies,
