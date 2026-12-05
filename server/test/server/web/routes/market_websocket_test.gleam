@@ -6,6 +6,7 @@ import gleam/httpc
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/otp/system
 import gleam/result
 import gleam/string
 import server/currencies/currency_repository.{CurrencyRepository}
@@ -349,7 +350,7 @@ pub fn overflowing_queue_disconnects_a_socket_that_cannot_handle_messages_test()
   let assert [socket] =
     monitored_processes(publisher.process_id(feed.publisher))
   // Park the server process to model a writer that cannot receive a Close.
-  assert suspend_process(socket)
+  system.suspend(socket)
   use <- exception.defer(fn() { process.kill(socket) })
 
   let assert [market_catalog.Entry(quote: Some(quote), ..) as bitcoin, ..rest] =

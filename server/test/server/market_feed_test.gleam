@@ -3,6 +3,8 @@ import gleam/erlang/process.{type Pid, type Subject}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/otp/actor
+import gleam/otp/system
+import gleam/result
 import glight
 import server/integrations/coin_market_cap/client.{CmcApiSuccess, CmcStatus}
 import server/market_catalog
@@ -66,6 +68,30 @@ pub fn caller_exit_cancels_a_pending_feed_retry_test() {
 
   assert process.selector_receive(owner_exit, 1000) == Ok(process.Normal)
   assert process.receive(fixture.attempts, 0) == Error(Nil)
+}
+
+pub fn catalog_exit_makes_the_live_publisher_unavailable_test() {
+  use fixture <- with_feed
+  let attempt = receive(fixture.attempts, 1000)
+  let catalog_started = process.new_subject()
+  process.send(attempt.reply, fn(on_publish) {
+    use started <- result.try(start_catalog(on_publish))
+    process.send(catalog_started, started.pid)
+    Ok(started)
+  })
+  let catalog = receive(catalog_started, 1000)
+  let old_publisher = await_ready_publisher(fixture.feed)
+  let catalog_exit = observe_exit(catalog)
+
+  // Keep the publisher alive while the catalog exits.
+  system.suspend(attempt.supervisor)
+  use <- exception.defer(fn() { system.resume(attempt.supervisor) })
+  process.kill(catalog)
+
+  assert process.selector_receive(catalog_exit, 1000) == Ok(process.Killed)
+  assert process.is_alive(publisher.process_id(old_publisher))
+  assert publisher.is_ready(old_publisher)
+  assert market_feed.current_publisher(fixture.feed) == None
 }
 
 pub fn unrelated_linked_exit_keeps_the_running_feed_pair_test() {

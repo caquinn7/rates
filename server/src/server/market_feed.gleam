@@ -31,8 +31,8 @@ pub opaque type MarketFeed {
 type PublisherState {
   /// Available to the catalog starter while the supervisor starts the pair.
   Starting(Publisher)
-  /// Available for new WebSocket connections once the catalog has started.
-  Running(Publisher)
+  /// The pair to check when admitting new WebSocket connections.
+  Running(publisher: Publisher, catalog_pid: Pid)
   /// Withdrawn while the supervisor shuts down the pair.
   ShuttingDown
 }
@@ -120,12 +120,15 @@ pub fn start_with_catalog(
   result
 }
 
-/// Looks up the current publisher. During startup, restart, or shutdown there
-/// may be no publisher. A returned publisher needs a snapshot to serve.
+/// Looks up the current publisher while both workers are alive. A returned
+/// publisher still needs a snapshot to serve.
 pub fn current_publisher(feed: MarketFeed) -> Option(Publisher) {
   case single_value_store.read(feed.publisher_store) {
-    Ok(Some(Running(current))) ->
-      case process.is_alive(publisher.process_id(current)) {
+    Ok(Some(Running(current, catalog_pid))) ->
+      case
+        process.is_alive(publisher.process_id(current))
+        && process.is_alive(catalog_pid)
+      {
         True -> Some(current)
         False -> None
       }
@@ -185,7 +188,10 @@ fn pair_supervisor(
               )
             }),
           )
-          single_value_store.write(feed.publisher_store, Running(current))
+          single_value_store.write(
+            feed.publisher_store,
+            Running(publisher: current, catalog_pid: started.pid),
+          )
           Ok(started)
         }
         _ -> Error(actor.InitFailed("Market publisher unavailable"))
