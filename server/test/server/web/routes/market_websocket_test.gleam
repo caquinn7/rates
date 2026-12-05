@@ -6,6 +6,7 @@ import gleam/httpc
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/otp/system
 import gleam/result
 import gleam/string
 import server/currencies/currency_repository.{CurrencyRepository}
@@ -143,6 +144,38 @@ pub fn market_route_returns_503_when_disabled_test() {
   assert market_upgrade_status(url) == 503
 }
 
+pub fn market_route_returns_503_while_catalog_cleanup_is_pending_test() {
+  use kraken, _ <- kraken_fixture.with_kraken
+  let cleanup = process.new_subject()
+  let hold_cleanup = fn() {
+    let resume = process.new_subject()
+    process.send(cleanup, resume)
+    let _ = process.receive(resume, 3000)
+    Nil
+  }
+  use feed <- with_market_fixture_on_shutdown(kraken.data, hold_cleanup)
+  use _, port <- with_market_application(kraken.data, Some(feed.service))
+
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+
+  websocket_fixture.stop_process(feed.application)
+  let resume_cleanup = unwrap(process.receive(cleanup, 1000))
+  use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
+
+  let headers = market_socket_fixture.upgrade_headers(port)
+  let assert [_, status, ..] = string.split(headers, " ")
+  assert status == "503"
+  assert process.is_alive(feed.catalog)
+
+  process.send(resume_cleanup, Nil)
+  websocket_fixture.await_dead(feed.catalog)
+  websocket_fixture.await_dead(publisher.process_id(feed.publisher))
+}
+
 pub fn catalog_exit_restarts_the_feed_and_preserves_the_converter_test() {
   assert_market_failure_preserves_converter(fn(feed) { feed.catalog })
 }
@@ -151,6 +184,68 @@ pub fn publisher_exit_restarts_the_feed_and_preserves_the_converter_test() {
   assert_market_failure_preserves_converter(fn(feed) {
     publisher.process_id(feed.publisher)
   })
+}
+
+pub fn publisher_exit_waits_for_the_blocked_listings_worker_test() {
+  use kraken, _ <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+
+  let fetch = unwrap(process.receive(feed.fetches, 1000))
+  let worker = unwrap(process.subject_owner(fetch))
+  use <- exception.defer(fn() { process.kill(worker) })
+
+  // Delay the watcher so the test observes cleanup by the catalog itself.
+  let watcher =
+    fn() {
+      case
+        list.filter(monitoring_processes(worker), fn(pid) {
+          pid != feed.catalog
+        })
+      {
+        [watcher] -> Ok(watcher)
+        _ -> Error(Nil)
+      }
+    }
+    |> retry.attempt(100, 10)
+    |> unwrap
+  assert suspend_process(watcher)
+  use <- exception.defer(fn() { process.kill(watcher) })
+
+  process.kill(publisher.process_id(feed.publisher))
+  websocket_fixture.await_dead(feed.catalog)
+  assert !process.is_alive(worker)
+
+  let replacement_fetch = unwrap(process.receive(feed.fetches, 2000))
+  assert unwrap(process.subject_owner(replacement_fetch)) != worker
+}
+
+pub fn feed_backs_off_after_each_worker_exit_test() {
+  use kraken, _ <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+
+  let first_failure_at = time.monotonic_time_ms()
+  process.kill(feed.catalog)
+  let #(first_catalog, first_started_at) =
+    unwrap(process.receive(feed.catalog_starts, 3000))
+  assert first_started_at - first_failure_at >= 1000
+  assert first_catalog != feed.catalog
+  let first_publisher = await_publisher(feed.service)
+
+  let second_failure_at = time.monotonic_time_ms()
+  process.kill(publisher.process_id(first_publisher))
+  let #(restarted_catalog, second_started_at) =
+    unwrap(process.receive(feed.catalog_starts, 4000))
+  assert second_started_at - second_failure_at >= 2000
+  assert restarted_catalog != first_catalog
+  let restarted_publisher = await_publisher(feed.service)
+  assert publisher.process_id(restarted_publisher)
+    != publisher.process_id(first_publisher)
+  assert process.is_alive(feed.application)
+
+  websocket_fixture.stop_process(feed.application)
+  websocket_fixture.await_dead(restarted_catalog)
+  websocket_fixture.await_dead(publisher.process_id(restarted_publisher))
+  assert market_feed.current_publisher(feed.service) == None
 }
 
 fn assert_market_failure_preserves_converter(
@@ -214,7 +309,8 @@ fn assert_market_failure_preserves_converter(
     )
   assert process.is_alive(websocket_fixture.pid(browser))
 
-  let restarted_catalog = unwrap(process.receive(feed.catalog_starts, 2000))
+  let #(restarted_catalog, _) =
+    unwrap(process.receive(feed.catalog_starts, 2000))
   assert restarted_catalog != feed.catalog
   let restarted_publisher = await_publisher(feed.service)
   assert publisher.process_id(restarted_publisher)
@@ -254,7 +350,7 @@ pub fn overflowing_queue_disconnects_a_socket_that_cannot_handle_messages_test()
   let assert [socket] =
     monitored_processes(publisher.process_id(feed.publisher))
   // Park the server process to model a writer that cannot receive a Close.
-  assert suspend_process(socket)
+  system.suspend(socket)
   use <- exception.defer(fn() { process.kill(socket) })
 
   let assert [market_catalog.Entry(quote: Some(quote), ..) as bitcoin, ..rest] =
@@ -277,10 +373,11 @@ pub fn overflowing_queue_disconnects_a_socket_that_cannot_handle_messages_test()
 
 type MarketFixture {
   MarketFixture(
+    application: Pid,
     service: MarketFeed,
     publisher: Publisher,
     catalog: Pid,
-    catalog_starts: Subject(Pid),
+    catalog_starts: Subject(#(Pid, Int)),
     fetches: Subject(
       Subject(
         Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError),
@@ -291,6 +388,14 @@ type MarketFixture {
 }
 
 fn with_market_fixture(kraken: kraken_session.SessionHandle, run) {
+  with_market_fixture_on_shutdown(kraken, fn() { Nil }, run)
+}
+
+fn with_market_fixture_on_shutdown(
+  kraken: kraken_session.SessionHandle,
+  cancel_kraken_refresh: fn() -> Nil,
+  run,
+) {
   let started = process.new_subject()
   let fetches = process.new_subject()
   let listings_refreshes = process.new_subject()
@@ -298,58 +403,59 @@ fn with_market_fixture(kraken: kraken_session.SessionHandle, run) {
   let application =
     process.spawn(fn() {
       let service =
-        unwrap(
-          market_feed.start_with_catalog(logger.new(), fn(on_publish) {
-            let dependencies =
-              market_catalog.Dependencies(
-                fetch_listings: fn() {
-                  let reply = process.new_subject()
-                  process.send(fetches, reply)
-                  process.new_selector()
-                  |> process.select(reply)
-                  |> process.selector_receive_forever
-                },
-                supports_symbol: pair_store.exists(kraken.pair_store, _),
-                get_price: price_store.get_price(kraken.price_store, _),
-                replace_ticker_interests: fn(symbols) {
-                  process.send(
-                    kraken.subject,
-                    kraken_session.ReplaceTickerInterests(
-                      process.self(),
-                      symbols,
-                    ),
-                  )
-                },
-                now_ms: time.system_time_ms,
-                on_publish:,
-              )
-            let scheduler = fn(delay, callback) {
-              case delay == 300_000 {
-                True -> process.send(listings_refreshes, callback)
-                False -> Nil
-              }
-              fn() { Nil }
-            }
-            market_catalog.start_with_dependencies(
-              dependencies,
-              logger.new(),
-              None,
-              Some(scheduler),
+        market_feed.start_with_catalog(logger.new(), fn(on_publish) {
+          let started_at = time.monotonic_time_ms()
+          let dependencies =
+            market_catalog.Dependencies(
+              fetch_listings: fn() {
+                let reply = process.new_subject()
+                process.send(fetches, reply)
+                process.new_selector()
+                |> process.select(reply)
+                |> process.selector_receive_forever
+              },
+              supports_symbol: pair_store.exists(kraken.pair_store, _),
+              get_price: price_store.get_price(kraken.price_store, _),
+              replace_ticker_interests: fn(symbols) {
+                process.send(
+                  kraken.subject,
+                  kraken_session.ReplaceTickerInterests(process.self(), symbols),
+                )
+              },
+              now_ms: time.system_time_ms,
+              on_publish:,
             )
-            |> result.map(fn(catalog) {
-              process.send(started, catalog.pid)
-              catalog
-            })
-          }),
-        )
+          let scheduler = fn(delay, callback) {
+            case delay == 300_000 {
+              True -> {
+                process.send(listings_refreshes, callback)
+                fn() { Nil }
+              }
+              False -> cancel_kraken_refresh
+            }
+          }
+          market_catalog.start_with_dependencies(
+            dependencies,
+            logger.new(),
+            None,
+            Some(scheduler),
+          )
+          |> result.map(fn(catalog) {
+            process.send(started, #(catalog.pid, started_at))
+            catalog
+          })
+        })
+        |> unwrap
+
       process.send(startup, service)
       process.sleep_forever()
     })
   use <- exception.defer(fn() { websocket_fixture.stop_process(application) })
   let service = unwrap(process.receive(startup, 1000))
-  let catalog = unwrap(process.receive(started, 1000))
+  let #(catalog, _) = unwrap(process.receive(started, 1000))
   let publisher = await_publisher(service)
   run(MarketFixture(
+    application,
     service,
     publisher,
     catalog,
@@ -469,6 +575,9 @@ fn await_condition(condition: fn() -> Bool) -> Nil {
 
 @external(erlang, "process_test_ffi", "monitored_processes")
 fn monitored_processes(pid: Pid) -> List(Pid)
+
+@external(erlang, "process_test_ffi", "monitoring_processes")
+fn monitoring_processes(pid: Pid) -> List(Pid)
 
 fn unwrap(value: Result(a, b)) -> a {
   let assert Ok(value) = value

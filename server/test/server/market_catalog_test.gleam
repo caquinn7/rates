@@ -1,6 +1,7 @@
 import exception
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/httpc
 import gleam/json
@@ -330,6 +331,79 @@ pub fn stop_waits_for_blocked_worker_and_invalidates_snapshot_handle_test() {
   assert snapshot_during_stop == Ok(None)
     || snapshot_during_stop == Error(market_catalog.Stopped)
   assert market_catalog.snapshot(catalog.data) == Error(market_catalog.Stopped)
+}
+
+pub fn normal_linked_exit_leaves_the_catalog_running_test() {
+  use catalog, fixture <- with_catalog(None)
+  let refresh_kraken = await_timer(fixture, kraken_refresh_ms)
+  let blocked_fetch = receive(fixture.fetches)
+
+  let _ =
+    process.spawn_unlinked(fn() {
+      let assert True = process.link(catalog.pid)
+      process.send_exit(catalog.pid)
+      // The catalog receives both signals from the same process in order.
+      refresh_kraken()
+    })
+
+  let _ = await_timer(fixture, kraken_refresh_ms)
+  assert process.is_alive(blocked_fetch.worker)
+}
+
+pub fn abnormal_linked_exit_cleans_up_and_preserves_the_reason_test() {
+  let reason = atom.create("linked_peer_failed")
+  let assert process.Abnormal(actual) =
+    catalog_exit_after_linked_peer_exits(fn(peer) {
+      process.send_abnormal_exit(peer, reason)
+    })
+  assert decode.run(actual, atom.decoder()) == Ok(reason)
+}
+
+pub fn killed_linked_peer_cleans_up_and_preserves_the_reason_test() {
+  assert catalog_exit_after_linked_peer_exits(process.kill) == process.Killed
+}
+
+fn catalog_exit_after_linked_peer_exits(
+  exit_peer: fn(Pid) -> Nil,
+) -> process.ExitReason {
+  use catalog, fixture <- with_catalog(None)
+  let _ = await_timer(fixture, kraken_refresh_ms)
+  let initial_fetch = receive(fixture.fetches)
+  set_market(fixture, 160_000, [#("BTC/USD", None)])
+  process.send(
+    initial_fetch.reply,
+    success(complete_listings([listing(bitcoin_id, 1, [])])),
+  )
+  let refresh_listings = await_timer(fixture, default_cmc_refresh_ms)
+  assert receive(fixture.interests)
+    == #(catalog.pid, set.from_list(["BTC/USD"]))
+
+  refresh_listings()
+  let blocked_fetch = receive(fixture.fetches)
+  use <- exception.defer(fn() { process.kill(blocked_fetch.worker) })
+
+  process.unlink(catalog.pid)
+  let catalog_exit =
+    process.new_selector()
+    |> process.select_specific_monitor(process.monitor(catalog.pid), fn(down) {
+      down.reason
+    })
+  let linked = process.new_subject()
+  let peer =
+    process.spawn_unlinked(fn() {
+      let assert True = process.link(catalog.pid)
+      process.send(linked, Nil)
+      process.sleep_forever()
+    })
+  use <- exception.defer(fn() { process.kill(peer) })
+  let Nil = receive(linked)
+
+  exit_peer(peer)
+  let assert Ok(reason) = process.selector_receive(catalog_exit, 1000)
+  assert !process.is_alive(blocked_fetch.worker)
+  assert receive(fixture.cancellations) == kraken_refresh_ms
+  assert receive(fixture.interests) == #(catalog.pid, set.new())
+  reason
 }
 
 pub fn catalog_death_terminates_its_blocked_fetch_before_restart_test() {

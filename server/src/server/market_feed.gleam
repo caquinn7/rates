@@ -1,29 +1,40 @@
 //// Owns the optional market feed outside the converter's process tree.
 
-import gleam/bool
-import gleam/erlang/process.{type Pid, type Subject}
+import gleam/erlang/atom
+import gleam/erlang/process.{type Pid, type Selector, type Subject, ExitMessage}
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
+import gleam/otp/static_supervisor
+import gleam/otp/supervision.{Temporary}
 import gleam/result
 import gleam/string
 import server/integrations/kraken/client.{type KrakenClient}
 import server/market_catalog.{type Entry, type MarketCatalog}
 import server/market_feed/publisher.{type Publisher}
 import server/utils/logger.{type Logger}
-import server/utils/single_value_store.{type SingleValueStore}
+import server/utils/single_value_store.{type SingleValueStore, Public}
 import server/utils/time
 
-/// Wait before the first retry or after the backoff resets.
+/// Wait before the first supervisor retry or after the backoff resets.
 const initial_retry_delay_ms = 1000
 
-/// Caps exponential backoff. An attempt lasting at least this long resets
-/// the backoff to `initial_retry_delay_ms`.
+/// Caps exponential backoff. A supervisor that runs for at least this long
+/// resets the backoff to `initial_retry_delay_ms`.
 const max_retry_delay_ms = 30_000
 
 /// A handle to the feed owner that outlives each catalog and publisher pair.
 pub opaque type MarketFeed {
-  MarketFeed(publisher_store: SingleValueStore(Option(Publisher)))
+  MarketFeed(publisher_store: SingleValueStore(PublisherState))
+}
+
+type PublisherState {
+  /// Available to the catalog starter while the supervisor starts the pair.
+  Starting(Publisher)
+  /// The pair to check when admitting new WebSocket connections.
+  Running(publisher: Publisher, catalog_pid: Pid)
+  /// Withdrawn while the supervisor shuts down the pair.
+  ShuttingDown
 }
 
 /// Events the caller waits for while the feed owner initializes its store.
@@ -37,8 +48,8 @@ type Startup {
 }
 
 type Exit {
-  ApplicationExited
-  ChildExited(process.ExitMessage)
+  CallerExited
+  SupervisorExited(process.ExitMessage)
 }
 
 type CatalogStarter =
@@ -47,7 +58,8 @@ type CatalogStarter =
 
 /// Starts one publisher and catalog using the application's Kraken session.
 /// Returns a feed handle while the owner starts the pair in the background.
-/// The owner restarts both children together if either exits.
+/// If either worker exits, the owner restarts the pair with backoff.
+/// The feed shuts down when the calling process exits.
 pub fn start(
   kraken: KrakenClient,
   api_key: String,
@@ -71,11 +83,11 @@ pub fn start_with_catalog(
   logger: Logger,
   start_catalog: CatalogStarter,
 ) -> Result(MarketFeed, String) {
-  let application = process.self()
+  let caller = process.self()
   let startup_reply = process.new_subject()
   let owner =
     process.spawn_unlinked(fn() {
-      case run(application, startup_reply, logger, start_catalog) {
+      case run(caller, startup_reply, logger, start_catalog) {
         Ok(Nil) -> Nil
         Error(reason) -> process.send(startup_reply, Error(reason))
       }
@@ -108,154 +120,161 @@ pub fn start_with_catalog(
   result
 }
 
-/// Looks up the current publisher. During startup or a restart there may be
-/// no publisher. A returned publisher still needs its first snapshot to serve.
+/// Looks up the current publisher while both workers are alive. A returned
+/// publisher still needs a snapshot to serve.
 pub fn current_publisher(feed: MarketFeed) -> Option(Publisher) {
-  feed.publisher_store
-  |> single_value_store.read
-  |> result.unwrap(None)
-  |> option.flatten
+  case single_value_store.read(feed.publisher_store) {
+    Ok(Some(Running(current, catalog_pid))) ->
+      case
+        process.is_alive(publisher.process_id(current))
+        && process.is_alive(catalog_pid)
+      {
+        True -> Some(current)
+        False -> None
+      }
+    _ -> None
+  }
 }
 
 fn run(
-  application: Pid,
+  caller: Pid,
   startup_reply: Subject(Result(MarketFeed, String)),
   logger: Logger,
   start_catalog: CatalogStarter,
 ) -> Result(Nil, String) {
   process.trap_exits(True)
-  let application_monitor = process.monitor(application)
-  let exits =
+  let caller_monitor = process.monitor(caller)
+  let caller_exit =
     process.new_selector()
-    |> process.select_specific_monitor(application_monitor, fn(_) {
-      ApplicationExited
-    })
-    |> process.select_trapped_exits(ChildExited)
-  use publisher_store <- result.try(single_value_store.new())
+    |> process.select_specific_monitor(caller_monitor, fn(_) { CallerExited })
+  // Child start callbacks write from the supervisor process. The feed owner
+  // keeps the store alive across supervisor restarts.
+  use publisher_store <- result.try(single_value_store.new(Public))
   let feed = MarketFeed(publisher_store)
+  let supervisor = pair_supervisor(feed, start_catalog)
   process.send(startup_reply, Ok(feed))
-  supervise(feed, exits, logger, start_catalog, initial_retry_delay_ms)
+  supervise(
+    feed,
+    supervisor,
+    caller_exit,
+    logger.with_source(logger, "market_feed"),
+    initial_retry_delay_ms,
+  )
   Ok(Nil)
 }
 
-/// Runs the catalog and publisher as a pair. Retries startup failures and
-/// restarts both after either child exits, using bounded exponential backoff.
-/// The loop ends when the application exits, including during backoff.
+fn pair_supervisor(
+  feed: MarketFeed,
+  start_catalog: CatalogStarter,
+) -> static_supervisor.Builder {
+  let publisher_child =
+    supervision.worker(fn() {
+      use started <- result.try(publisher.start())
+      single_value_store.write(feed.publisher_store, Starting(started.data))
+      Ok(started)
+    })
+    |> supervision.restart(Temporary)
+    |> supervision.significant(True)
+
+  let catalog_child =
+    supervision.worker(fn() {
+      case single_value_store.read(feed.publisher_store) {
+        Ok(Some(Starting(current))) -> {
+          use started <- result.try(
+            start_catalog(publisher.publish(current, _))
+            |> result.map_error(fn(error) {
+              actor.InitFailed(
+                "Market catalog startup failed\n" <> string.inspect(error),
+              )
+            }),
+          )
+          single_value_store.write(
+            feed.publisher_store,
+            Running(publisher: current, catalog_pid: started.pid),
+          )
+          Ok(started)
+        }
+        _ -> Error(actor.InitFailed("Market publisher unavailable"))
+      }
+    })
+    |> supervision.restart(Temporary)
+    |> supervision.significant(True)
+
+  // Start the publisher first so the catalog captures its handle. Either
+  // worker exiting shuts down the pair so the owner can apply backoff.
+  static_supervisor.new(static_supervisor.OneForOne)
+  |> static_supervisor.auto_shutdown(static_supervisor.AnySignificant)
+  |> static_supervisor.add(publisher_child)
+  |> static_supervisor.add(catalog_child)
+}
+
+/// Runs one supervisor per pair. Startup failures and supervisor exits trigger
+/// backoff before the next attempt. Caller exit shuts down the supervisor.
 fn supervise(
   feed: MarketFeed,
-  exits: process.Selector(Exit),
+  supervisor: static_supervisor.Builder,
+  caller_exit: Selector(Exit),
   logger: Logger,
-  start_catalog: CatalogStarter,
   retry_delay_ms: Int,
 ) -> Nil {
   let started_at = time.monotonic_time_ms()
-  let should_restart = case run_pair(feed, exits, logger, start_catalog) {
-    Ok(ApplicationExited) -> False
-    Ok(ChildExited(_)) -> True
-    Error(reason) -> {
-      logger
-      |> logger.with_source("market_feed")
-      |> logger.with("reason", reason)
-      |> logger.error("Market feed startup failed. Retrying")
-      True
+  let failure = case static_supervisor.start(supervisor) {
+    Ok(started) -> {
+      let supervisor_exit =
+        process.new_selector()
+        |> process.select_trapped_exits(SupervisorExited)
+
+      let exit =
+        caller_exit
+        |> process.merge_selector(supervisor_exit)
+        |> await_exit(started.pid)
+
+      case exit {
+        CallerExited -> {
+          // Reject new upgrades while the catalog shuts down ahead of the publisher.
+          single_value_store.write(feed.publisher_store, ShuttingDown)
+          process.send_abnormal_exit(started.pid, atom.create("shutdown"))
+          let _ = await_exit(supervisor_exit, started.pid)
+          None
+        }
+        SupervisorExited(exit) -> Some(string.inspect(exit.reason))
+      }
     }
+    Error(error) -> Some(string.inspect(error))
   }
-  use <- bool.guard(!should_restart, Nil)
 
-  let delay = case time.monotonic_time_ms() - started_at >= max_retry_delay_ms {
-    True -> initial_retry_delay_ms
-    False -> retry_delay_ms
-  }
-  case wait_to_restart(exits, time.monotonic_time_ms() + delay) {
-    True ->
-      supervise(
-        feed,
-        exits,
-        logger,
-        start_catalog,
-        int.min(delay * 2, max_retry_delay_ms),
-      )
-    False -> Nil
+  case failure {
+    Some(reason) -> {
+      logger
+      |> logger.with("reason", reason)
+      |> logger.error("Market feed supervisor failed. Retrying")
+
+      let delay = case
+        time.monotonic_time_ms() - started_at >= max_retry_delay_ms
+      {
+        True -> initial_retry_delay_ms
+        False -> retry_delay_ms
+      }
+      case process.selector_receive(caller_exit, delay) {
+        Ok(_) -> Nil
+        Error(Nil) ->
+          supervise(
+            feed,
+            supervisor,
+            caller_exit,
+            logger,
+            int.min(delay * 2, max_retry_delay_ms),
+          )
+      }
+    }
+    None -> Nil
   }
 }
 
-/// Starts the publisher and catalog, then registers the publisher for lookup.
-/// If the catalog fails to start, stops the publisher before returning the error.
-/// On an application or child exit, clears the publisher handle, stops the
-/// pair, and returns the exit that triggered shutdown.
-fn run_pair(
-  feed: MarketFeed,
-  exits: process.Selector(Exit),
-  logger: Logger,
-  start_catalog: CatalogStarter,
-) -> Result(Exit, String) {
-  use publisher <- result.try(
-    publisher.start()
-    |> result.map_error(fn(error) {
-      "Could not start market publisher: " <> string.inspect(error)
-    }),
-  )
-  use catalog <- result.try(
-    publisher.publish(publisher.data, _)
-    |> start_catalog
-    |> result.map_error(fn(error) {
-      publisher.stop(publisher.data)
-      "Could not start market catalog: " <> string.inspect(error)
-    }),
-  )
-  single_value_store.write(feed.publisher_store, Some(publisher.data))
-  let exit = await_pair_exit(exits, publisher.pid, catalog.pid)
-  single_value_store.write(feed.publisher_store, None)
-
-  case exit {
-    ChildExited(process.ExitMessage(pid, reason)) if pid == catalog.pid ->
-      log_market_feed_stopped(logger, "catalog", reason)
-    ChildExited(process.ExitMessage(_, reason)) ->
-      log_market_feed_stopped(logger, "publisher", reason)
-    ApplicationExited -> Nil
-  }
-
-  // Stop the publisher first so readiness disappears and all sockets
-  // close even if the catalog still has an active provider fetch.
-  publisher.stop(publisher.data)
-  market_catalog.stop(catalog.data)
-  Ok(exit)
-}
-
-/// Both children link to the owner. A delayed exit from an earlier pair has
-/// a different PID and cannot bring down their replacement.
-fn await_pair_exit(
-  exits: process.Selector(Exit),
-  publisher: Pid,
-  catalog: Pid,
-) -> Exit {
+fn await_exit(exits: Selector(Exit), supervisor_pid: Pid) -> Exit {
   case process.selector_receive_forever(exits) {
-    ChildExited(process.ExitMessage(pid, _))
-      if pid != publisher && pid != catalog
-    -> await_pair_exit(exits, publisher, catalog)
+    SupervisorExited(ExitMessage(pid, _)) if pid != supervisor_pid ->
+      await_exit(exits, supervisor_pid)
     exit -> exit
   }
-}
-
-/// Allows the application to shut down during backoff and drains exit signals
-/// from stopped children without extending the retry deadline.
-fn wait_to_restart(exits: process.Selector(Exit), deadline: Int) -> Bool {
-  let remaining = int.max(0, deadline - time.monotonic_time_ms())
-  case process.selector_receive(exits, remaining) {
-    Ok(ApplicationExited) -> False
-    Ok(ChildExited(_)) -> wait_to_restart(exits, deadline)
-    Error(Nil) -> True
-  }
-}
-
-fn log_market_feed_stopped(
-  logger: Logger,
-  child: String,
-  reason: process.ExitReason,
-) -> Nil {
-  logger
-  |> logger.with_source("market_feed")
-  |> logger.with("process", child)
-  |> logger.with("reason", string.inspect(reason))
-  |> logger.error("Market feed process exited. Restarting the feed pair")
 }

@@ -1,9 +1,13 @@
 -module(process_test_ffi).
--export([monitored_processes/1, linked_processes/1, mailbox_size/1, owned_ets_tables/0]).
+-export([monitored_processes/1, monitoring_processes/1, linked_processes/1, mailbox_size/1, owned_ets_tables/0]).
 
 monitored_processes(Pid) ->
     {monitors, Monitors} = process_info(Pid, monitors),
     [Target || {process, Target} <- Monitors, is_pid(Target)].
+
+monitoring_processes(Pid) ->
+    {monitored_by, Monitors} = process_info(Pid, monitored_by),
+    [Monitor || Monitor <- Monitors, is_pid(Monitor)].
 
 linked_processes(Pid) ->
     {links, Links} = process_info(Pid, links),
