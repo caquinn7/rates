@@ -38,7 +38,7 @@ pub type Delivery {
 type Message {
   /// Carries the complete entry list after a catalog write. The publisher
   /// compares it with the previous publication to determine what changed.
-  Published(List(Entry))
+  Publish(List(Entry))
 
   /// Registers a socket by PID and delivery subject. Its first delivery is
   /// the current snapshot, or a close request if the feed is warming up.
@@ -46,7 +46,7 @@ type Message {
 
   /// Confirms that the socket's local transport accepted a frame. A matching
   /// PID and revision allow the publisher to send the queued delta, if any.
-  Sent(Pid, Int)
+  FrameSent(Pid, Int)
 
   /// Removes the subscription and monitor for a socket that has closed.
   Detach(Pid)
@@ -140,7 +140,7 @@ pub fn process_id(publisher: Publisher) -> Pid {
 /// Queues a complete catalog snapshot ordered by rank, then CoinMarketCap ID.
 /// The first publication makes the feed ready. Later changes produce a delta.
 pub fn publish(publisher: Publisher, entries: List(Entry)) -> Nil {
-  process.send(publisher.subject, Published(entries))
+  process.send(publisher.subject, Publish(entries))
 }
 
 /// Attach from the Mist socket process that owns the delivery subject.
@@ -150,7 +150,7 @@ pub fn attach(publisher: Publisher, socket: Subject(Delivery)) -> Nil {
 
 /// Confirm that the local socket transport accepted this frame.
 pub fn sent(publisher: Publisher, revision: Int) -> Nil {
-  process.send(publisher.subject, Sent(process.self(), revision))
+  process.send(publisher.subject, FrameSent(process.self(), revision))
 }
 
 /// Queues removal of the calling socket's registration and process monitor.
@@ -174,10 +174,11 @@ fn handle_msg(
   encode_text: fn(wire.Message) -> String,
 ) -> actor.Next(State, Message) {
   case message {
-    Published(entries) ->
+    Publish(entries) ->
       actor.continue(publish_entries(state, entries, encode_text))
     Attach(pid, subject) -> actor.continue(attach_socket(state, pid, subject))
-    Sent(pid, revision) -> actor.continue(advance_socket(state, pid, revision))
+    FrameSent(pid, revision) ->
+      actor.continue(advance_socket(state, pid, revision))
     Detach(pid) -> actor.continue(remove_socket(state, pid))
     SocketExited(process.ProcessDown(monitor, pid, _)) -> {
       let state = case dict.get(state.sockets, pid) {
