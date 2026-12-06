@@ -311,13 +311,26 @@ pub fn owner_crashes_keep_retrying_at_the_backoff_cap_test() {
 
 pub fn caller_exit_cancels_a_pending_owner_retry_test() {
   use fixture <- with_feed
-  let retry = fail_owner_during_startup(fixture)
-  let coordinator_exit = observe_exit(retry.coordinator)
+  let pending = fail_owner_during_startup(fixture)
+  let coordinator_exit = observe_exit(pending.coordinator)
+  // The caller's exit can reach the coordinator before the monitor does.
+  let assert Ok(Nil) =
+    retry.attempt(
+      fn() {
+        let monitors = monitoring_processes(pending.coordinator)
+        case list.contains(monitors, process.self()) {
+          True -> Ok(Nil)
+          False -> Error(Nil)
+        }
+      },
+      100,
+      10,
+    )
   process.send(fixture.stop_caller, Nil)
 
   receive(fixture.retry_cancelled, 1000)
   assert process.selector_receive(coordinator_exit, 1000) == Ok(process.Normal)
-  process.send(retry.resume, Nil)
+  process.send(pending.resume, Nil)
   assert process.receive(fixture.attempts, 0) == Error(Nil)
 }
 
