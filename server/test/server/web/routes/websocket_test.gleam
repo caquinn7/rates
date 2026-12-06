@@ -77,8 +77,8 @@ pub fn closing_one_browser_preserves_shared_symbol_until_last_browser_closes_tes
   websocket_fixture.close(second)
   websocket_fixture.await_dead(second_subscriber)
 
-  assert kraken_fixture.await_ticker_request(requests)
-    == kraken_fixture.TickerUnsubscribe(["BTC/USD"])
+  let assert kraken_fixture.TickerUnsubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
   assert process.is_alive(kraken.pid)
 }
 
@@ -151,13 +151,13 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
   // ETH/USD ticker while the converter still uses BTC/USD.
   let first = start_catalog()
   market_catalog.stop(first.data)
-  assert kraken_fixture.await_ticker_request(requests)
-    == kraken_fixture.TickerUnsubscribe(["ETH/USD"])
+  let assert kraken_fixture.TickerUnsubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
 
   let second = start_catalog()
   websocket_fixture.stop_process(second.pid)
-  assert kraken_fixture.await_ticker_request(requests)
-    == kraken_fixture.TickerUnsubscribe(["ETH/USD"])
+  let assert kraken_fixture.TickerUnsubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
 
   let third = start_catalog()
   use <- exception.defer(fn() { market_catalog.stop(third.data) })
@@ -171,12 +171,8 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
   kraken_fixture.assert_no_ticker_request(requests, 100)
 
   market_catalog.stop(third.data)
-  let releases = [
-    kraken_fixture.await_ticker_request(requests),
-    kraken_fixture.await_ticker_request(requests),
-  ]
-  assert list.contains(releases, kraken_fixture.TickerUnsubscribe(["BTC/USD"]))
-  assert list.contains(releases, kraken_fixture.TickerUnsubscribe(["ETH/USD"]))
+  let assert kraken_fixture.TickerUnsubscribe(["BTC/USD", "ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
   assert process.is_alive(kraken.pid)
 }
 
@@ -207,13 +203,18 @@ pub fn abrupt_browser_tcp_disconnect_cancels_all_its_subscriptions_test() {
   websocket_fixture.await_dead(first_subscriber)
   websocket_fixture.await_dead(second_subscriber)
 
-  // The two subscriber processes can release their tickers in either order.
-  let cancelled = [
-    kraken_fixture.await_ticker_request(requests),
-    kraken_fixture.await_ticker_request(requests),
-  ]
-  assert list.contains(cancelled, kraken_fixture.TickerUnsubscribe(["BTC/USD"]))
-  assert list.contains(cancelled, kraken_fixture.TickerUnsubscribe(["ETH/USD"]))
+  // Releases from separate processes can be sent together or separately.
+  let assert kraken_fixture.TickerUnsubscribe(first, _) =
+    kraken_fixture.await_ticker_request(requests)
+  let cancelled = case first {
+    [symbol] -> {
+      let assert kraken_fixture.TickerUnsubscribe([other], _) =
+        kraken_fixture.await_ticker_request(requests)
+      [symbol, other]
+    }
+    _ -> first
+  }
+  assert list.sort(cancelled, string.compare) == ["BTC/USD", "ETH/USD"]
   assert process.is_alive(kraken.pid)
 }
 

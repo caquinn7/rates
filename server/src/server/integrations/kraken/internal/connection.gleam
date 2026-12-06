@@ -3,7 +3,6 @@
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/http/request as http_request
 import gleam/json
-import gleam/option.{None, Some}
 import gleam/otp/actor
 import gleam/result
 import gleam/string
@@ -55,9 +54,8 @@ pub type Event {
   /// requests; instrument discovery is still the session's responsibility.
   Connected(Socket)
 
-  /// A WebSocket text message was decoded as a Kraken response.
-  /// Unrecognized messages are ignored; malformed responses are logged and
-  /// produce no event.
+  /// A decoded Kraken response for the session. Other messages and zero-price
+  /// tickers are skipped. Malformed responses are logged.
   Received(KrakenResponse)
 
   /// Connection setup failed or the socket exited. Carries a reason description
@@ -222,8 +220,8 @@ fn handle_message(
         SocketState(..state, last_inbound_ms: time.monotonic_time_ms())
 
       case json.parse(text, response.decoder()) {
-        Ok(Some(message)) -> notify(Received(message))
-        Ok(None) -> Nil
+        Ok(response.OtherMessage) | Ok(response.TickerWithoutPrice(_, _)) -> Nil
+        Ok(message) -> notify(Received(message))
         Error(error) ->
           logger
           |> logger.with("reason", string.inspect(error))

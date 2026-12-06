@@ -1,10 +1,11 @@
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
-import gleeunit/should
+import server/integrations/kraken/internal/request.{Subscribe, Unsubscribe}
 import server/integrations/kraken/internal/response.{
-  InstrumentPair, InstrumentSnapshot, InstrumentUpdate, TickerResponse,
-  TickerSubscribeConfirmation,
+  InstrumentPair, InstrumentSnapshot, InstrumentUpdate, OtherMessage,
+  OtherRejection, RateLimited, SubscriptionRejected, TickerAcknowledged,
+  TickerResponse, TickerWithoutPrice,
 }
 import shared/numbers/positive_float
 
@@ -31,8 +32,7 @@ pub fn decode_asset_only_instrument_updates_test() {
     }",
   ]
   |> list.each(fn(text) {
-    assert json.parse(text, response.decoder())
-      == Ok(Some(InstrumentUpdate([])))
+    assert json.parse(text, response.decoder()) == Ok(InstrumentUpdate([]))
   })
 }
 
@@ -48,11 +48,8 @@ pub fn decode_instrument_pair_update_test() {
       }
     }"
 
-  json_str
-  |> json.parse(response.decoder())
-  |> should.equal(
-    Ok(Some(InstrumentUpdate([InstrumentPair("BTC/USD", "delisted")]))),
-  )
+  assert json.parse(json_str, response.decoder())
+    == Ok(InstrumentUpdate([InstrumentPair("BTC/USD", "delisted")]))
 }
 
 pub fn decode_ticker_subscribe_confirmation_test() {
@@ -71,13 +68,11 @@ pub fn decode_ticker_subscribe_confirmation_test() {
       \"time_out\": \"2025-04-27T15:38:26.540489Z\"
     }"
 
-  json_str
-  |> json.parse(response.decoder())
-  |> should.be_ok
-  |> should.equal(Some(TickerSubscribeConfirmation("BTC/USD", 69)))
+  assert json.parse(json_str, response.decoder())
+    == Ok(TickerAcknowledged(Subscribe, "BTC/USD", 69))
 }
 
-pub fn decode_ticker_unsubscribe_confirmation_should_not_be_mistaken_for_subscribe_confirmation_test() {
+pub fn decode_ticker_unsubscribe_confirmation_test() {
   let json_str =
     "{
       \"method\": \"unsubscribe\",
@@ -92,12 +87,11 @@ pub fn decode_ticker_unsubscribe_confirmation_should_not_be_mistaken_for_subscri
       \"time_out\": \"2025-05-08T00:56:06.967223Z\"
     }"
 
-  json_str
-  |> json.parse(response.decoder())
-  |> should.equal(Ok(None))
+  assert json.parse(json_str, response.decoder())
+    == Ok(TickerAcknowledged(Unsubscribe, "BTC/USD", 79))
 }
 
-pub fn decode_ticker_subscribe_confirmation_when_success_is_false_test() {
+pub fn decode_symbol_rejection_without_result_test() {
   let json_str =
     "{
       \"error\": \"Currency pair not supported xxx/USD\",
@@ -109,9 +103,86 @@ pub fn decode_ticker_subscribe_confirmation_when_success_is_false_test() {
       \"time_out\": \"2025-04-27T15:37:48.652337Z\"
     }"
 
-  json_str
-  |> json.parse(response.decoder())
-  |> should.be_error
+  assert json.parse(json_str, response.decoder())
+    == Ok(SubscriptionRejected(
+      Subscribe,
+      Some(69),
+      Some("xxx/USD"),
+      OtherRejection("Currency pair not supported xxx/USD"),
+    ))
+}
+
+pub fn decode_rate_limit_rejection_without_result_or_symbol_test() {
+  let subscribe =
+    "{
+      \"error\": \"Exceeded msg rate\",
+      \"method\": \"subscribe\",
+      \"req_id\": 50,
+      \"success\": false
+    }"
+  let unsubscribe =
+    "{
+      \"error\": \"Exceeded msg rate\",
+      \"method\": \"unsubscribe\",
+      \"req_id\": 51,
+      \"success\": false
+    }"
+
+  assert json.parse(subscribe, response.decoder())
+    == Ok(SubscriptionRejected(Subscribe, Some(50), None, RateLimited))
+  assert json.parse(unsubscribe, response.decoder())
+    == Ok(SubscriptionRejected(Unsubscribe, Some(51), None, RateLimited))
+}
+
+pub fn decode_rejection_with_a_symbol_in_result_test() {
+  let text =
+    "{
+      \"method\": \"unsubscribe\",
+      \"success\": false,
+      \"req_id\": 80,
+      \"error\": \"Rejected\",
+      \"result\": {
+        \"symbol\": \"BTC/USD\"
+      }
+    }"
+
+  assert json.parse(text, response.decoder())
+    == Ok(SubscriptionRejected(
+      Unsubscribe,
+      Some(80),
+      Some("BTC/USD"),
+      OtherRejection("Rejected"),
+    ))
+}
+
+pub fn decode_ticker_snapshots_with_zero_last_prices_test() {
+  ["0.00000", "0"]
+  |> list.each(fn(price) {
+    let snapshot = "{
+        \"channel\": \"ticker\",
+        \"type\": \"snapshot\",
+        \"data\": [
+          {
+            \"symbol\": \"M/USD\",
+            \"last\": " <> price <> ",
+            \"timestamp\": \"2026-08-26T21:50:41.501691Z\"
+          }
+        ]
+      }"
+    assert json.parse(snapshot, response.decoder())
+      == Ok(TickerWithoutPrice("M/USD", 1_787_781_041_501))
+  })
+}
+
+pub fn decode_malformed_subscription_replies_test() {
+  [
+    "{\"method\":\"subscribe\",\"success\":true}",
+    "{\"method\":\"subscribe\",\"success\":false,\"req_id\":50}",
+    "{\"method\":\"unsubscribe\",\"success\":false,\"error\":\"Exceeded msg rate\",\"req_id\":\"50\"}",
+  ]
+  |> list.each(fn(text) {
+    let assert Error(_) = json.parse(text, response.decoder())
+  })
 }
 
 pub fn decode_ticker_response_test() {
@@ -138,16 +209,12 @@ pub fn decode_ticker_response_test() {
       ]
     }"
 
-  json_str
-  |> json.parse(response.decoder())
-  |> should.be_ok
-  |> should.equal(
-    Some(TickerResponse(
+  assert json.parse(json_str, response.decoder())
+    == Ok(TickerResponse(
       "BTC/USD",
       positive_float.from_float_unsafe(84_393.1),
       1_794_146_160_550,
-    )),
-  )
+    ))
 }
 
 pub fn decode_instrument_response_test() {
@@ -191,17 +258,10 @@ pub fn decode_instrument_response_test() {
       }
     }"
 
-  let response =
-    json_str
-    |> json.parse(response.decoder())
-    |> should.be_ok
+  let assert Ok(InstrumentSnapshot(pairs)) =
+    json.parse(json_str, response.decoder())
 
-  let assert Some(InstrumentSnapshot(pairs)) = response
-
-  pairs
-  |> list.first
-  |> should.be_ok
-  |> should.equal(InstrumentPair("BTC/USD", "online"))
+  assert list.first(pairs) == Ok(InstrumentPair("BTC/USD", "online"))
 }
 
 pub fn malformed_responses_preserve_the_selected_decoders_field_errors_test() {
@@ -239,7 +299,7 @@ pub fn malformed_responses_preserve_the_selected_decoders_field_errors_test() {
   )
 }
 
-pub fn unhandled_message_kinds_are_ignored_without_decoding_their_payloads_test() {
+pub fn decode_other_messages_without_reading_their_payloads_test() {
   list.each(
     [
       "{\"channel\":\"heartbeat\"}",
@@ -250,9 +310,7 @@ pub fn unhandled_message_kinds_are_ignored_without_decoding_their_payloads_test(
       "{\"channel\":\"ticker\",\"type\":\"future\"}",
     ],
     fn(text) {
-      text
-      |> json.parse(response.decoder())
-      |> should.equal(Ok(None))
+      assert json.parse(text, response.decoder()) == Ok(OtherMessage)
     },
   )
 }
@@ -282,17 +340,12 @@ pub fn decode_ticker_update_test() {
       ]
     }"
 
-  json_str
-  |> json.parse(response.decoder())
-  |> should.equal(
-    Ok(
-      Some(TickerResponse(
-        "BTC/USD",
-        positive_float.from_float_unsafe(75_804.6),
-        1_794_146_160_550,
-      )),
-    ),
-  )
+  assert json.parse(json_str, response.decoder())
+    == Ok(TickerResponse(
+      "BTC/USD",
+      positive_float.from_float_unsafe(75_804.6),
+      1_794_146_160_550,
+    ))
 }
 
 pub fn reject_missing_null_or_invalid_ticker_timestamps_test() {
