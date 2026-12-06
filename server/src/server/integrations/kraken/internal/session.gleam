@@ -707,11 +707,12 @@ fn replace_pairs(state: State, symbols: Set(String)) -> State {
   let previous = option.unwrap(state.supported_symbols, set.new())
   let added = set.difference(symbols, previous)
   let removed = set.difference(previous, symbols)
-  let state =
-    set.fold(removed, state, fn(state, symbol) {
-      // Readers can still see this symbol until membership is updated.
-      price_store.delete_price(state.price_store, symbol)
 
+  // Readers can still see removed symbols until membership is updated.
+  set.each(removed, price_store.delete_price(state.price_store, _))
+
+  let state =
+    set.fold(added, state, fn(state, symbol) {
       case dict.get(state.subscriptions, symbol) {
         Ok(TickerSubscription(count, Declined)) ->
           put_subscription(state, symbol, TickerSubscription(count, Idle))

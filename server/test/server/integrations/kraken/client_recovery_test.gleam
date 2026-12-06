@@ -183,15 +183,16 @@ pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
 
   process.send(
     subject,
-    GenerationEvent(0, TickerAcknowledgmentDeadline(original_id)),
-  )
-  process.send(
-    subject,
     ReplaceTickerInterests(owner, set.delete(catalog, "XRP/USD")),
   )
   process.send(subject, Subscribe("SOL/USD"))
   send_fixture_text(opened, kraken_fixture.ticker_json("BTC/USD", 101))
   let _ = await_price(client.data.price_store, 101.0, 100)
+  // The BTC price confirms that the socket's earlier rejection replies settled.
+  process.send(
+    subject,
+    GenerationEvent(0, TickerAcknowledgmentDeadline(original_id)),
+  )
   kraken_fixture.assert_no_ticker_request(fixture.requests, 50)
 
   // Both retries use the current socket and increase the delay only up to the cap.
@@ -880,6 +881,53 @@ pub fn releasing_pending_ticker_requires_fresh_confirmation_on_resubscribe_test(
     kraken_fixture.Send(kraken_fixture.ticker_json("BTC/USD", 101)),
   )
   let _ = await_price(store, 101.0, 100)
+}
+
+pub fn relisting_retries_a_subscription_declined_while_delisted_test() {
+  use fixture, url <- kraken_fixture.with_server([kraken_fixture.ManualTickers])
+  use client, opened, _ <- kraken_fixture.with_client(
+    fixture,
+    url,
+    kraken_fixture.config(),
+  )
+  assert next_request(fixture, 0) == kraken_fixture.InstrumentSubscribe
+
+  process.send(client.data.subject, Subscribe("BTC/USD"))
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], original_id) =
+    next_request(fixture, 0)
+
+  // The socket delivers the delisting, rejection, and relisting in this order.
+  send_fixture_text(
+    opened,
+    kraken_fixture.instrument_json("update", [
+      #("BTC/USD", "delisted"),
+    ]),
+  )
+  send_fixture_text(
+    opened,
+    kraken_fixture.ticker_rejection_json(
+      "subscribe",
+      original_id,
+      Some("BTC/USD"),
+      "Currency pair not supported BTC/USD",
+    ),
+  )
+  send_fixture_text(
+    opened,
+    kraken_fixture.instrument_json("update", [
+      #("BTC/USD", "online"),
+    ]),
+  )
+
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], retry_id) =
+    next_request(fixture, 0)
+  assert retry_id > original_id
+  send_fixture_text(
+    opened,
+    kraken_fixture.ticker_confirmation_json("BTC/USD", retry_id),
+  )
+  send_fixture_text(opened, kraken_fixture.ticker_json("BTC/USD", 100))
+  let _ = await_price(client.data.price_store, 100.0, 100)
 }
 
 pub fn relisting_restores_shared_interest_and_requires_fresh_confirmation_test() {
