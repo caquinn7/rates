@@ -591,7 +591,7 @@ pub fn stale_deadline_cannot_end_new_instrument_discovery_test() {
     client.data.subject,
     GenerationEvent(0, DiscoveryDeadlineReached),
   )
-  let assert Some(snapshot) =
+  let snapshot =
     unwrap(json.parse(kraken_fixture.instrument_snapshot(), response.decoder()))
 
   // Send both events from this process so the stale deadline is handled first.
@@ -1411,6 +1411,7 @@ pub fn malformed_and_ignored_messages_do_not_interrupt_connection_test() {
       "{\"channel\":\"status\",\"type\":\"update\"}",
       "{\"method\":\"unsubscribe\",\"success\":true,\"result\":{\"channel\":\"instrument\"}}",
       "{\"method\":\"subscribe\",\"success\":true,\"result\":{\"channel\":\"instrument\"}}",
+      kraken_fixture.ticker_json("BTC/USD", 0),
       invalid_json,
       invalid_snapshot,
       kraken_fixture.instrument_snapshot(),

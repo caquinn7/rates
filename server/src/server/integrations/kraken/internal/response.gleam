@@ -29,6 +29,13 @@ pub type KrakenResponse {
   /// A symbol, its positive last traded price, and the provider's ticker timestamp
   /// in Unix milliseconds. The decoder uses the first data entry in the message.
   TickerResponse(symbol: String, price: PositiveFloat, timestamp: Int)
+
+  /// A ticker with a zero last price. Kraken can send this before any trade.
+  TickerWithoutPrice(symbol: String, timestamp: Int)
+
+  /// A message without a payload decoder, such as a heartbeat, status message,
+  /// or successful instrument subscription reply.
+  OtherMessage
 }
 
 /// Describes why Kraken rejected a subscription operation.
@@ -52,22 +59,19 @@ pub type InstrumentPair {
 }
 
 /// Selects a response decoder using the message's method, channel, and type.
-/// Returns `None` for message kinds the session does not consume, including
-/// heartbeats, status messages, instrument confirmations, and zero-price tickers.
+/// Returns `OtherMessage` for message kinds without a payload decoder.
 /// Supported messages with invalid fields retain their specific decoding errors.
-pub fn decoder() -> Decoder(Option(KrakenResponse)) {
+pub fn decoder() -> Decoder(KrakenResponse) {
   use method <- decode.optional_field("method", "", decode.string)
-
   case method {
     "subscribe" -> subscription_decoder(request.Subscribe)
     "unsubscribe" -> subscription_decoder(request.Unsubscribe)
     "" -> channel_decoder()
-
-    _ -> decode.success(None)
+    _ -> decode.success(OtherMessage)
   }
 }
 
-fn subscription_decoder(method: Method) -> Decoder(Option(KrakenResponse)) {
+fn subscription_decoder(method: Method) -> Decoder(KrakenResponse) {
   use success <- decode.field("success", decode.bool)
   case success {
     True -> successful_subscription_decoder(method)
@@ -75,23 +79,21 @@ fn subscription_decoder(method: Method) -> Decoder(Option(KrakenResponse)) {
   }
 }
 
-fn successful_subscription_decoder(
-  method: Method,
-) -> Decoder(Option(KrakenResponse)) {
+fn successful_subscription_decoder(method: Method) -> Decoder(KrakenResponse) {
   use channel <- decode.subfield(["result", "channel"], decode.string)
   case channel {
     "ticker" -> {
       use symbol <- decode.subfield(["result", "symbol"], decode.string)
       use req_id <- decode.field("req_id", decode.int)
-      decode.success(Some(TickerAcknowledged(method:, symbol:, req_id:)))
+      decode.success(TickerAcknowledged(method:, symbol:, req_id:))
     }
-    _ -> decode.success(None)
+    _ -> decode.success(OtherMessage)
   }
 }
 
 fn unsuccessful_subscription_decoder(
   method: Method,
-) -> Decoder(Option(KrakenResponse)) {
+) -> Decoder(KrakenResponse) {
   use error <- decode.field("error", decode.string)
   use req_id <- decode.optional_field(
     "req_id",
@@ -105,7 +107,7 @@ fn unsuccessful_subscription_decoder(
       AlreadyUnsubscribed
     _, _, _ -> OtherRejection(error)
   }
-  decode.success(Some(SubscriptionRejected(method:, req_id:, symbol:, reason:)))
+  decode.success(SubscriptionRejected(method:, req_id:, symbol:, reason:))
 }
 
 fn rejected_symbol_decoder() -> Decoder(Option(String)) {
@@ -132,22 +134,21 @@ fn rejected_symbol_decoder() -> Decoder(Option(String)) {
   }
 }
 
-fn channel_decoder() -> Decoder(Option(KrakenResponse)) {
+fn channel_decoder() -> Decoder(KrakenResponse) {
   use channel <- decode.optional_field("channel", "", decode.string)
   case channel {
     "instrument" | "ticker" -> {
       use type_ <- decode.field("type", decode.string)
 
       case channel, type_ {
-        "instrument", "snapshot" ->
-          decode.map(instrument_snapshot_decoder(), Some)
-        "instrument", "update" -> decode.map(instrument_update_decoder(), Some)
+        "instrument", "snapshot" -> instrument_snapshot_decoder()
+        "instrument", "update" -> instrument_update_decoder()
         "ticker", "snapshot" | "ticker", "update" -> ticker_data_decoder()
-        _, _ -> decode.success(None)
+        _, _ -> decode.success(OtherMessage)
       }
     }
 
-    _ -> decode.success(None)
+    _ -> decode.success(OtherMessage)
   }
 }
 
@@ -172,37 +173,40 @@ fn pair_decoder() -> Decoder(InstrumentPair) {
   decode.success(InstrumentPair(symbol:, status:))
 }
 
-fn ticker_data_decoder() -> Decoder(Option(KrakenResponse)) {
-  let zero_price_decoder = {
-    use is_zero <- decode.then(
-      decode.float
-      |> decode.map(fn(price) { price == 0.0 })
-      |> decode.one_of(or: [
-        decode.map(decode.int, fn(price) { price == 0 }),
-      ]),
-    )
-    case is_zero {
-      True -> decode.success(None)
-      False -> decode.failure(None, "Option of PositiveFloat")
-    }
-  }
-
-  let ticker_decoder = fn() {
-    use symbol <- decode.field("symbol", decode.string)
-    use last <- decode.field(
-      "last",
-      decode.one_of(decode.map(positive_float.decoder(), Some), or: [
-        zero_price_decoder,
-      ]),
-    )
-    use timestamp <- decode.field("timestamp", time.rfc3339_ms_decoder())
-    // Kraken can send a snapshot with zero as the last price before any trade.
-    decode.success(option.map(last, TickerResponse(symbol, _, timestamp)))
-  }
-
+fn ticker_data_decoder() -> Decoder(KrakenResponse) {
   use data <- decode.field("data", decode.list(ticker_decoder()))
   case list.first(data) {
     Ok(ticker) -> decode.success(ticker)
-    Error(_) -> decode.failure(None, "TickerResponse")
+    Error(_) -> decode.failure(OtherMessage, "TickerResponse")
   }
+}
+
+fn ticker_decoder() -> Decoder(KrakenResponse) {
+  use symbol <- decode.field("symbol", decode.string)
+  use last <- decode.field("last", price_decoder())
+  use timestamp <- decode.field("timestamp", time.rfc3339_ms_decoder())
+  case last {
+    Some(price) -> decode.success(TickerResponse(symbol:, price:, timestamp:))
+    None -> decode.success(TickerWithoutPrice(symbol:, timestamp:))
+  }
+}
+
+fn price_decoder() -> Decoder(Option(PositiveFloat)) {
+  positive_float.decoder()
+  |> decode.map(Some)
+  |> decode.one_of(or: [
+    {
+      use is_zero <- decode.then(
+        decode.float
+        |> decode.map(fn(price) { price == 0.0 })
+        |> decode.one_of(or: [
+          decode.map(decode.int, fn(price) { price == 0 }),
+        ]),
+      )
+      case is_zero {
+        True -> decode.success(None)
+        False -> decode.failure(None, "Option(PositiveFloat)")
+      }
+    },
+  ])
 }
