@@ -102,6 +102,30 @@ pub fn catalog_ticker_changes_use_one_request_per_operation_test() {
   assert actual == retained
 }
 
+pub fn ignores_ticker_interests_from_an_exited_owner_test() {
+  use client, requests <- kraken_fixture.with_kraken
+  let dead_owner = process.spawn_unlinked(process.sleep_forever)
+  kraken_fixture.stop_process(dead_owner)
+
+  let subject = client.data.subject
+  let live_owner = process.self()
+  let live_symbols = set.from_list(["BTC/USD"])
+  process.send(
+    subject,
+    ReplaceTickerInterests(dead_owner, set.insert(live_symbols, "ETH/USD")),
+  )
+  process.send(subject, ReplaceTickerInterests(live_owner, live_symbols))
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  process.send(subject, ReplaceTickerInterests(dead_owner, set.new()))
+  kraken_fixture.assert_no_ticker_request(requests, 30)
+
+  process.send(subject, ReplaceTickerInterests(live_owner, set.new()))
+  let assert kraken_fixture.TickerUnsubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+}
+
 pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
   let logs = process.new_subject()
   let client_logger = logger.new_with_sink(glight.Info, process.send(logs, _))
