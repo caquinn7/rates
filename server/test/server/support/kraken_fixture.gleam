@@ -3,20 +3,21 @@
 import exception
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
-import gleam/dynamic/decode
+import gleam/dynamic/decode.{type Decoder}
 import gleam/erlang/process.{type Pid, type Subject}
+import gleam/http/request
 import gleam/http/response as http_response
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/string
 import glight
 import mist
 import server/integrations/kraken/internal/session
 import server/integrations/kraken/price_store
-import server/utils/logger.{type LogEntry, LogEntry}
+import server/utils/logger.{type LogEntry, type Logger, LogEntry}
 import server/utils/time
 
 /// Scripts the fixture's response to a WebSocket connection attempt.
@@ -51,7 +52,7 @@ pub type Request {
   InstrumentSubscribe
   InstrumentUnsubscribe
   TickerSubscribe(List(String), Int)
-  TickerUnsubscribe(List(String))
+  TickerUnsubscribe(List(String), Int)
   UnexpectedMethod(String)
 }
 
@@ -89,7 +90,7 @@ type NextAttempt {
 }
 
 /// Default timeouts and deterministic backoff for the fixture client.
-pub fn config() {
+pub fn config() -> session.Config {
   session.Config(
     ..session.default_config(),
     connect_timeout_ms: 500,
@@ -98,11 +99,14 @@ pub fn config() {
     retry_base_ms: 30,
     retry_max_ms: 120,
     jitter_ms: fn() { 0 },
+    ticker_send_interval_ms: 5,
   )
 }
 
 /// Runs a test with a ready Kraken client and the fixture's request stream.
-pub fn with_kraken(run) {
+pub fn with_kraken(
+  run: fn(actor.Started(session.SessionHandle), Subject(#(Int, Request))) -> a,
+) -> a {
   use fixture, url <- with_server([])
   use client, _, _ <- with_client(fixture, url, config())
   run(client, fixture.requests)
@@ -110,7 +114,7 @@ pub fn with_kraken(run) {
 
 /// Runs a test with a loopback server using the given connection plans.
 /// Attempts beyond the supplied plans are accepted with automatic replies.
-pub fn with_server(plans, run) {
+pub fn with_server(plans: List(Plan), run: fn(Fixture, String) -> a) -> a {
   let fixture =
     Fixture(
       opened: process.new_subject(),
@@ -142,7 +146,9 @@ pub fn with_server(plans, run) {
   run(fixture, url)
 }
 
-fn start_connection_sequence(plans) {
+fn start_connection_sequence(
+  plans: List(Plan),
+) -> actor.Started(Subject(NextAttempt)) {
   let assert Ok(sequence) =
     actor.new(#(0, plans))
     |> actor.on_message(fn(state, message) {
@@ -161,7 +167,11 @@ fn start_connection_sequence(plans) {
   sequence
 }
 
-fn handle_connection_attempt(req, sequence, fixture: Fixture) {
+fn handle_connection_attempt(
+  req: request.Request(mist.Connection),
+  sequence: Subject(NextAttempt),
+  fixture: Fixture,
+) -> http_response.Response(mist.ResponseData) {
   let #(attempt, plan) = process.call(sequence, 1000, NextAttempt)
   process.send(fixture.attempts, #(attempt, time.monotonic_time_ms()))
 
@@ -181,7 +191,13 @@ fn handle_connection_attempt(req, sequence, fixture: Fixture) {
   }
 }
 
-fn accept_connection(req, fixture: Fixture, attempt, snapshot, auto_tickers) {
+fn accept_connection(
+  req: request.Request(mist.Connection),
+  fixture: Fixture,
+  attempt: Int,
+  snapshot: Bool,
+  auto_tickers: Bool,
+) -> http_response.Response(mist.ResponseData) {
   mist.websocket(
     req,
     on_init: fn(_) {
@@ -218,7 +234,13 @@ fn accept_connection(req, fixture: Fixture, attempt, snapshot, auto_tickers) {
   )
 }
 
-fn respond_to_request(socket, request, attempt, snapshot, auto_tickers) {
+fn respond_to_request(
+  socket: mist.WebsocketConnection,
+  request: Request,
+  attempt: Int,
+  snapshot: Bool,
+  auto_tickers: Bool,
+) -> Nil {
   case request {
     InstrumentSubscribe if snapshot -> send_frame(socket, instrument_snapshot())
 
@@ -233,15 +255,29 @@ fn respond_to_request(socket, request, attempt, snapshot, auto_tickers) {
         }
       })
 
+    TickerUnsubscribe(symbols, id) if auto_tickers ->
+      list.each(symbols, fn(symbol) {
+        send_frame(socket, ticker_unsubscribe_confirmation_json(symbol, id))
+      })
+
     _ -> Nil
   }
 }
 
-pub fn start_client(url, cfg, run) {
+pub fn start_client(
+  url: String,
+  cfg: session.Config,
+  run: fn(actor.Started(session.SessionHandle)) -> a,
+) -> a {
   start_client_with_logger(url, cfg, logger.new(), run)
 }
 
-pub fn start_client_with_logger(url, cfg, client_logger, run) {
+pub fn start_client_with_logger(
+  url: String,
+  cfg: session.Config,
+  client_logger: Logger,
+  run: fn(actor.Started(session.SessionHandle)) -> a,
+) -> a {
   let assert Ok(client) =
     session.start(client_logger, price_store.new, url, cfg)
   use <- exception.defer(fn() { stop_process(client.pid) })
@@ -249,7 +285,12 @@ pub fn start_client_with_logger(url, cfg, client_logger, run) {
 }
 
 /// Starts the client and waits for its first connection and discovery.
-pub fn with_client(fixture, url, cfg, run) {
+pub fn with_client(
+  fixture: Fixture,
+  url: String,
+  cfg: session.Config,
+  run: fn(actor.Started(session.SessionHandle), Opened, Subject(LogEntry)) -> a,
+) -> a {
   let ready = process.new_subject()
   let client_logger =
     logger.new_with_sink(glight.Info, fn(entry) {
@@ -265,7 +306,11 @@ pub fn with_client(fixture, url, cfg, run) {
   run(client, opened, ready)
 }
 
-pub fn await_ready(ready, pid, generation) {
+pub fn await_ready(
+  ready: Subject(LogEntry),
+  pid: Pid,
+  generation: Int,
+) -> Dict(String, String) {
   await_session_log(
     ready,
     string.inspect(pid),
@@ -275,7 +320,7 @@ pub fn await_ready(ready, pid, generation) {
   )
 }
 
-fn request_decoder() {
+fn request_decoder() -> Decoder(Request) {
   use method <- decode.field("method", decode.string)
   case method {
     "subscribe" | "unsubscribe" -> {
@@ -288,12 +333,10 @@ fn request_decoder() {
             ["params", "symbol"],
             decode.list(decode.string),
           )
+          use id <- decode.field("req_id", decode.int)
           case method {
-            "subscribe" -> {
-              use id <- decode.field("req_id", decode.int)
-              decode.success(TickerSubscribe(symbols, id))
-            }
-            _ -> decode.success(TickerUnsubscribe(symbols))
+            "subscribe" -> decode.success(TickerSubscribe(symbols, id))
+            _ -> decode.success(TickerUnsubscribe(symbols, id))
           }
         }
       }
@@ -303,7 +346,7 @@ fn request_decoder() {
   }
 }
 
-pub fn await_open(fixture: Fixture, attempt) {
+pub fn await_open(fixture: Fixture, attempt: Int) -> Opened {
   let assert Ok(opened) = process.receive(fixture.opened, 2000)
   case opened.attempt == attempt {
     True -> opened
@@ -315,8 +358,15 @@ pub fn await_open(fixture: Fixture, attempt) {
 pub fn await_ticker_request(requests: Subject(#(a, Request))) -> Request {
   let assert Ok(#(_, message)) = process.receive(requests, 1000)
   case message {
-    TickerSubscribe(_, _) | TickerUnsubscribe(_) -> message
+    TickerSubscribe(_, _) | TickerUnsubscribe(_, _) -> message
     _ -> await_ticker_request(requests)
+  }
+}
+
+pub fn is_unsubscribe(request: Request, symbols: List(String)) -> Bool {
+  case request {
+    TickerUnsubscribe(actual, _) -> actual == symbols
+    _ -> False
   }
 }
 
@@ -336,7 +386,7 @@ fn assert_no_ticker_until(
   let remaining = int.max(0, deadline - time.monotonic_time_ms())
 
   case process.receive(requests, remaining) {
-    Ok(#(_, TickerSubscribe(_, _))) | Ok(#(_, TickerUnsubscribe(_))) ->
+    Ok(#(_, TickerSubscribe(_, _))) | Ok(#(_, TickerUnsubscribe(_, _))) ->
       panic as "Unexpected upstream subscription change"
     Ok(_) -> assert_no_ticker_until(requests, deadline)
     Error(_) -> Nil
@@ -376,7 +426,7 @@ pub fn receive_session_log(
   }
 }
 
-pub fn stop_process(pid) {
+pub fn stop_process(pid: Pid) -> Nil {
   process.unlink(pid)
   let monitor = process.monitor(pid)
   process.kill(pid)
@@ -392,19 +442,57 @@ fn send_frame(socket, text) {
   Nil
 }
 
-pub fn ticker_confirmation_json(symbol, id) {
-  "{\"method\":\"subscribe\",\"success\":true,\"req_id\":"
+pub fn ticker_confirmation_json(symbol: String, id: Int) -> String {
+  ticker_acknowledgment_json("subscribe", symbol, id)
+}
+
+pub fn ticker_unsubscribe_confirmation_json(symbol: String, id: Int) -> String {
+  ticker_acknowledgment_json("unsubscribe", symbol, id)
+}
+
+fn ticker_acknowledgment_json(
+  method: String,
+  symbol: String,
+  id: Int,
+) -> String {
+  "{\"method\":\""
+  <> method
+  <> "\",\"success\":true,\"req_id\":"
   <> int.to_string(id)
   <> ",\"result\":{\"channel\":\"ticker\",\"symbol\":\""
   <> symbol
   <> "\"}}"
 }
 
-pub fn ticker_json(symbol, price) {
+pub fn ticker_rejection_json(
+  method: String,
+  id: Int,
+  symbol: Option(String),
+  reason: String,
+) -> String {
+  let fields = [
+    #("method", json.string(method)),
+    #("success", json.bool(False)),
+    #("req_id", json.int(id)),
+    #("error", json.string(reason)),
+  ]
+  case symbol {
+    Some(symbol) -> [#("symbol", json.string(symbol)), ..fields]
+    None -> fields
+  }
+  |> json.object
+  |> json.to_string
+}
+
+pub fn ticker_json(symbol: String, price: Int) -> String {
   ticker_json_with_timestamp(symbol, price, "2026-11-08T13:56:00.550875Z")
 }
 
-pub fn ticker_json_with_timestamp(symbol, price, timestamp) {
+pub fn ticker_json_with_timestamp(
+  symbol: String,
+  price: Int,
+  timestamp: String,
+) -> String {
   "{\"channel\":\"ticker\",\"type\":\"update\",\"data\":[{\"symbol\":\""
   <> symbol
   <> "\",\"last\":"
@@ -414,7 +502,10 @@ pub fn ticker_json_with_timestamp(symbol, price, timestamp) {
   <> "\"}]}"
 }
 
-pub fn instrument_json(kind, instruments) {
+pub fn instrument_json(
+  kind: String,
+  instruments: List(#(String, String)),
+) -> String {
   json.object([
     #("channel", json.string("instrument")),
     #("type", json.string(kind)),
@@ -437,6 +528,6 @@ pub fn instrument_json(kind, instruments) {
   |> json.to_string
 }
 
-pub fn instrument_snapshot() {
+pub fn instrument_snapshot() -> String {
   instrument_json("snapshot", [#("BTC/USD", "online"), #("ETH/USD", "online")])
 }

@@ -2,9 +2,10 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleeunit/should
+import server/integrations/kraken/internal/request.{Subscribe, Unsubscribe}
 import server/integrations/kraken/internal/response.{
-  InstrumentPair, InstrumentSnapshot, InstrumentUpdate, TickerResponse,
-  TickerSubscribeConfirmation,
+  InstrumentPair, InstrumentSnapshot, InstrumentUpdate, OtherRejection,
+  RateLimited, SubscriptionRejected, TickerAcknowledged, TickerResponse,
 }
 import shared/numbers/positive_float
 
@@ -74,10 +75,10 @@ pub fn decode_ticker_subscribe_confirmation_test() {
   json_str
   |> json.parse(response.decoder())
   |> should.be_ok
-  |> should.equal(Some(TickerSubscribeConfirmation("BTC/USD", 69)))
+  |> should.equal(Some(TickerAcknowledged(Subscribe, "BTC/USD", 69)))
 }
 
-pub fn decode_ticker_unsubscribe_confirmation_should_not_be_mistaken_for_subscribe_confirmation_test() {
+pub fn decode_ticker_unsubscribe_confirmation_test() {
   let json_str =
     "{
       \"method\": \"unsubscribe\",
@@ -94,10 +95,10 @@ pub fn decode_ticker_unsubscribe_confirmation_should_not_be_mistaken_for_subscri
 
   json_str
   |> json.parse(response.decoder())
-  |> should.equal(Ok(None))
+  |> should.equal(Ok(Some(TickerAcknowledged(Unsubscribe, "BTC/USD", 79))))
 }
 
-pub fn decode_ticker_subscribe_confirmation_when_success_is_false_test() {
+pub fn decode_symbol_rejection_without_result_test() {
   let json_str =
     "{
       \"error\": \"Currency pair not supported xxx/USD\",
@@ -111,7 +112,92 @@ pub fn decode_ticker_subscribe_confirmation_when_success_is_false_test() {
 
   json_str
   |> json.parse(response.decoder())
-  |> should.be_error
+  |> should.equal(
+    Ok(
+      Some(SubscriptionRejected(
+        Subscribe,
+        Some(69),
+        Some("xxx/USD"),
+        OtherRejection("Currency pair not supported xxx/USD"),
+      )),
+    ),
+  )
+}
+
+pub fn decode_rate_limit_rejection_without_result_or_symbol_test() {
+  let subscribe =
+    "{
+      \"error\": \"Exceeded msg rate\",
+      \"method\": \"subscribe\",
+      \"req_id\": 50,
+      \"success\": false
+    }"
+  let unsubscribe =
+    "{
+      \"error\": \"Exceeded msg rate\",
+      \"method\": \"unsubscribe\",
+      \"req_id\": 51,
+      \"success\": false
+    }"
+
+  assert json.parse(subscribe, response.decoder())
+    == Ok(Some(SubscriptionRejected(Subscribe, Some(50), None, RateLimited)))
+  assert json.parse(unsubscribe, response.decoder())
+    == Ok(Some(SubscriptionRejected(Unsubscribe, Some(51), None, RateLimited)))
+}
+
+pub fn decode_rejection_with_a_symbol_in_result_test() {
+  let text =
+    "{
+      \"method\": \"unsubscribe\",
+      \"success\": false,
+      \"req_id\": 80,
+      \"error\": \"Rejected\",
+      \"result\": {
+        \"symbol\": \"BTC/USD\"
+      }
+    }"
+
+  assert json.parse(text, response.decoder())
+    == Ok(
+      Some(SubscriptionRejected(
+        Unsubscribe,
+        Some(80),
+        Some("BTC/USD"),
+        OtherRejection("Rejected"),
+      )),
+    )
+}
+
+pub fn ignore_zero_last_prices_in_ticker_snapshots_test() {
+  ["0.00000", "0"]
+  |> list.each(fn(price) {
+    let snapshot = "{
+        \"channel\": \"ticker\",
+        \"type\": \"snapshot\",
+        \"data\": [
+          {
+            \"symbol\": \"M/USD\",
+            \"last\": " <> price <> ",
+            \"timestamp\": \"2026-08-26T21:50:41.501691Z\"
+          }
+        ]
+      }"
+    assert json.parse(snapshot, response.decoder()) == Ok(None)
+  })
+}
+
+pub fn decode_malformed_subscription_replies_test() {
+  [
+    "{\"method\":\"subscribe\",\"success\":true}",
+    "{\"method\":\"subscribe\",\"success\":false,\"req_id\":50}",
+    "{\"method\":\"unsubscribe\",\"success\":false,\"error\":\"Exceeded msg rate\",\"req_id\":\"50\"}",
+  ]
+  |> list.each(fn(text) {
+    text
+    |> json.parse(response.decoder())
+    |> should.be_error
+  })
 }
 
 pub fn decode_ticker_response_test() {
