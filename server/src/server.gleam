@@ -164,7 +164,7 @@ fn start_market_feed(
           logger
           |> logger.with_source("market_feed")
           |> logger.with("reason", reason)
-          |> logger.error("Could not start market feed owner")
+          |> logger.error("Could not start market feed")
 
           None
         }
