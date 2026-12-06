@@ -88,6 +88,10 @@ pub fn catalog_ticker_changes_use_one_request_per_operation_test() {
   assert replay_id > first_id
   assert replayed == list.sort(set.to_list(refreshed), string.compare)
 
+  // The fixture sends this quote after all replay acknowledgments.
+  send_fixture_text(second, kraken_fixture.ticker_json(retained, 101))
+  let _ = await_symbol_price(client.data.price_store, retained, 101.0, 100)
+
   process.send(subject, ReplaceTickerInterests(process.self(), set.new()))
   let assert kraken_fixture.TickerUnsubscribe(removed, _) =
     next_request(fixture, 1)
@@ -884,6 +888,16 @@ pub fn releasing_pending_ticker_requires_fresh_confirmation_on_resubscribe_test(
 }
 
 pub fn relisting_retries_a_subscription_declined_while_delisted_test() {
+  assert_subscribe_retried_on_relisting(rejection_before_relisting: True)
+}
+
+pub fn subscription_rejected_after_relisting_is_retried_test() {
+  assert_subscribe_retried_on_relisting(rejection_before_relisting: False)
+}
+
+fn assert_subscribe_retried_on_relisting(
+  rejection_before_relisting reject_first: Bool,
+) -> Nil {
   use fixture, url <- kraken_fixture.with_server([kraken_fixture.ManualTickers])
   use client, opened, _ <- kraken_fixture.with_client(
     fixture,
@@ -896,28 +910,28 @@ pub fn relisting_retries_a_subscription_declined_while_delisted_test() {
   let assert kraken_fixture.TickerSubscribe(["BTC/USD"], original_id) =
     next_request(fixture, 0)
 
-  // The socket delivers the delisting, rejection, and relisting in this order.
   send_fixture_text(
     opened,
     kraken_fixture.instrument_json("update", [
       #("BTC/USD", "delisted"),
     ]),
   )
-  send_fixture_text(
-    opened,
+  let rejection =
     kraken_fixture.ticker_rejection_json(
       "subscribe",
       original_id,
       Some("BTC/USD"),
       "Currency pair not supported BTC/USD",
-    ),
-  )
-  send_fixture_text(
-    opened,
+    )
+  let relisting =
     kraken_fixture.instrument_json("update", [
       #("BTC/USD", "online"),
-    ]),
-  )
+    ])
+  let frames = case reject_first {
+    True -> [rejection, relisting]
+    False -> [relisting, rejection]
+  }
+  list.each(frames, send_fixture_text(opened, _))
 
   let assert kraken_fixture.TickerSubscribe(["BTC/USD"], retry_id) =
     next_request(fixture, 0)
@@ -928,6 +942,7 @@ pub fn relisting_retries_a_subscription_declined_while_delisted_test() {
   )
   send_fixture_text(opened, kraken_fixture.ticker_json("BTC/USD", 100))
   let _ = await_price(client.data.price_store, 100.0, 100)
+  Nil
 }
 
 pub fn relisting_restores_shared_interest_and_requires_fresh_confirmation_test() {

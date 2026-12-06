@@ -204,8 +204,9 @@ type TickerSubscription {
 type TickerStatus {
   /// The symbol has no upstream subscription or outstanding request.
   Idle
-  /// The current subscribe request awaits a reply.
-  Subscribing
+  /// The subscribe request awaits a reply. If the pair relisted after the
+  /// request was sent, a rejection lets the session try again.
+  Subscribing(relisted: Bool)
   /// Kraken has acknowledged the subscription.
   Confirmed
   /// The ticker still exists upstream while its removal awaits a reply.
@@ -712,11 +713,11 @@ fn replace_pairs(state: State, symbols: Set(String)) -> State {
   set.each(removed, price_store.delete_price(state.price_store, _))
 
   let state =
-    set.fold(added, state, fn(state, symbol) {
-      case dict.get(state.subscriptions, symbol) {
-        Ok(TickerSubscription(count, Declined)) ->
-          put_subscription(state, symbol, TickerSubscription(count, Idle))
-        _ -> state
+    update_ticker_status(state, added, fn(status) {
+      case status {
+        Declined -> Idle
+        Subscribing(_) -> Subscribing(relisted: True)
+        _ -> status
       }
     })
 
@@ -876,11 +877,11 @@ fn send_ticker_batch(
       TickerAcknowledgmentDeadline(req_id),
     )
   let status = case method {
-    request.Subscribe -> Subscribing
+    request.Subscribe -> Subscribing(relisted: False)
     request.Unsubscribe -> Unsubscribing
   }
   let awaiting = set.from_list(symbols)
-  let state = update_ticker_status(state, awaiting, status)
+  let state = update_ticker_status(state, awaiting, fn(_) { status })
   let requests = state.ticker_requests
 
   State(
@@ -901,7 +902,7 @@ fn send_ticker_batch(
 fn update_ticker_status(
   state: State,
   symbols: Set(String),
-  status: TickerStatus,
+  update: fn(TickerStatus) -> TickerStatus,
 ) -> State {
   set.fold(symbols, state, fn(state, symbol) {
     case dict.get(state.subscriptions, symbol) {
@@ -909,7 +910,10 @@ fn update_ticker_status(
         put_subscription(
           state,
           symbol,
-          TickerSubscription(..subscription, status:),
+          TickerSubscription(
+            ..subscription,
+            status: update(subscription.status),
+          ),
         )
       Error(Nil) -> state
     }
@@ -941,16 +945,6 @@ fn settle_ticker_reply(
         _ -> batch.failed
       }
 
-      let status = case method, reply {
-        request.Subscribe, Ok(Nil) -> Confirmed
-        request.Subscribe, Error(RateLimited) -> Idle
-        request.Subscribe, Error(_) -> Declined
-        request.Unsubscribe, Ok(Nil)
-        | request.Unsubscribe, Error(AlreadyUnsubscribed)
-        -> Idle
-        request.Unsubscribe, Error(_) -> Confirmed
-      }
-
       let state =
         record_ticker_reply(
           context.config,
@@ -962,7 +956,20 @@ fn settle_ticker_reply(
             failed:,
           ),
         )
-      let state = update_ticker_status(state, affected, status)
+      let state =
+        update_ticker_status(state, affected, fn(status) {
+          case method, reply, status {
+            request.Subscribe, Ok(Nil), _ -> Confirmed
+            request.Subscribe, Error(RateLimited), _
+            | request.Subscribe, Error(_), Subscribing(relisted: True)
+            -> Idle
+            request.Subscribe, Error(_), _ -> Declined
+            request.Unsubscribe, Ok(Nil), _
+            | request.Unsubscribe, Error(AlreadyUnsubscribed), _
+            -> Idle
+            request.Unsubscribe, Error(_), _ -> Confirmed
+          }
+        })
 
       case reply {
         Ok(Nil) | Error(AlreadyUnsubscribed) ->
