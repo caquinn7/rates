@@ -70,6 +70,66 @@ pub fn caller_exit_cancels_a_pending_feed_retry_test() {
   assert process.receive(fixture.attempts, 0) == Error(Nil)
 }
 
+pub fn caller_exit_during_startup_never_advertises_the_pair_test() {
+  use fixture <- with_feed
+  let attempt = receive(fixture.attempts, 1000)
+  let owner = stop_caller_during_startup(fixture)
+  let owner_exit = observe_exit(owner)
+  let supervisor_exit = observe_exit(attempt.supervisor)
+  let catalog_started = process.new_subject()
+  let cleanup = process.new_subject()
+
+  {
+    // Let the child callbacks finish before the owner can handle the caller's exit.
+    assert suspend_process(owner)
+    use <- exception.defer(fn() {
+      let _ = resume_process(owner)
+      Nil
+    })
+
+    process.send(attempt.reply, fn(on_publish) {
+      use started <- result.try(
+        start_catalog_with(on_publish, blocked_fetch, fn(_) {
+          let resume = process.new_subject()
+          process.send(cleanup, resume)
+          let _ = process.receive(resume, 3000)
+          Nil
+        }),
+      )
+      process.send(catalog_started, started.pid)
+      Ok(started)
+    })
+    let _ = system.get_state(attempt.supervisor)
+    assert market_feed.current_publisher(fixture.feed) == None
+  }
+
+  let catalog = receive(catalog_started, 1000)
+  let resume_cleanup = receive(cleanup, 1000)
+  use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
+  assert process.is_alive(catalog)
+  assert market_feed.current_publisher(fixture.feed) == None
+
+  process.send(resume_cleanup, Nil)
+  let assert Ok(_) = process.selector_receive(supervisor_exit, 1000)
+  assert process.selector_receive(owner_exit, 1000) == Ok(process.Normal)
+  assert process.receive(fixture.retries, 0) == Error(Nil)
+  assert process.receive(fixture.attempts, 0) == Error(Nil)
+}
+
+pub fn caller_exit_during_failed_startup_does_not_retry_test() {
+  use fixture <- with_feed
+  let attempt = receive(fixture.attempts, 1000)
+  let owner = stop_caller_during_startup(fixture)
+  let owner_exit = observe_exit(owner)
+  process.send(attempt.reply, fn(_) {
+    Error(market_catalog.InvalidRefreshInterval)
+  })
+
+  assert process.receive(fixture.retries, 250) == Error(Nil)
+  assert process.selector_receive(owner_exit, 1000) == Ok(process.Normal)
+  assert process.receive(fixture.attempts, 0) == Error(Nil)
+}
+
 pub fn catalog_exit_makes_the_live_publisher_unavailable_test() {
   use fixture <- with_feed
   let attempt = receive(fixture.attempts, 1000)
@@ -150,6 +210,25 @@ pub fn unrelated_linked_exit_keeps_the_owner_waiting_for_shutdown_test() {
   process.send(resume_cleanup, Nil)
   let assert Ok(_) = process.selector_receive(supervisor_exit, 1000)
   assert process.selector_receive(owner_exit, 1000) == Ok(process.Normal)
+}
+
+fn stop_caller_during_startup(fixture: Fixture) -> Pid {
+  let assert [owner] = monitoring_processes(fixture.caller)
+  let caller_exit = observe_exit(fixture.caller)
+  process.send(fixture.stop_caller, Nil)
+  assert process.selector_receive(caller_exit, 1000) == Ok(process.Normal)
+  let assert Ok(Nil) =
+    retry.attempt(
+      fn() {
+        case has_process_down(owner, fixture.caller) {
+          True -> Ok(Nil)
+          False -> Error(Nil)
+        }
+      },
+      100,
+      10,
+    )
+  owner
 }
 
 fn fail_first_catalog_attempt(fixture: Fixture) -> #(Pid, PendingRetry) {
@@ -239,6 +318,10 @@ fn start_catalog(on_publish) {
   )
 }
 
+fn blocked_fetch() {
+  process.receive_forever(process.new_subject())
+}
+
 fn start_catalog_with(on_publish, fetch_listings, replace_ticker_interests) {
   market_catalog.start_with_dependencies(
     market_catalog.Dependencies(
@@ -285,3 +368,15 @@ fn receive(subject: Subject(a), timeout: Int) -> a {
 
 @external(erlang, "process_test_ffi", "linked_processes")
 fn linked_processes(pid: Pid) -> List(Pid)
+
+@external(erlang, "process_test_ffi", "monitoring_processes")
+fn monitoring_processes(pid: Pid) -> List(Pid)
+
+@external(erlang, "process_test_ffi", "has_process_down")
+fn has_process_down(pid: Pid, target: Pid) -> Bool
+
+@external(erlang, "erlang", "suspend_process")
+fn suspend_process(pid: Pid) -> Bool
+
+@external(erlang, "erlang", "resume_process")
+fn resume_process(pid: Pid) -> Bool

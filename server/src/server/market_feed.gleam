@@ -1,5 +1,6 @@
 //// Owns the optional market feed outside the converter's process tree.
 
+import gleam/bool
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Selector, type Subject, ExitMessage}
 import gleam/int
@@ -147,15 +148,14 @@ fn run(
   let caller_exit =
     process.new_selector()
     |> process.select_specific_monitor(caller_monitor, fn(_) { CallerExited })
-  // Child start callbacks write from the supervisor process. The feed owner
+  // The publisher starter writes from the supervisor process. The feed owner
   // keeps the store alive across supervisor restarts.
   use publisher_store <- result.try(single_value_store.new(Public))
   let feed = MarketFeed(publisher_store)
-  let supervisor = pair_supervisor(feed, start_catalog)
   process.send(startup_reply, Ok(feed))
   supervise(
     feed,
-    supervisor,
+    start_catalog,
     caller_exit,
     logger.with_source(logger, "market_feed"),
     initial_retry_delay_ms,
@@ -163,9 +163,91 @@ fn run(
   Ok(Nil)
 }
 
+/// Runs one supervisor per pair. Startup failures and supervisor exits trigger
+/// backoff before the next attempt. Caller exit shuts down the supervisor.
+fn supervise(
+  feed: MarketFeed,
+  start_catalog: CatalogStarter,
+  caller_exit: Selector(Exit),
+  logger: Logger,
+  retry_delay_ms: Int,
+) -> Nil {
+  use <- bool.guard(result.is_ok(process.selector_receive(caller_exit, 0)), Nil)
+
+  let pair_started = process.new_subject()
+  let supervisor = pair_supervisor(feed, start_catalog, pair_started)
+  let started_at = time.monotonic_time_ms()
+  let failure = case static_supervisor.start(supervisor) {
+    Ok(started) -> {
+      // A successful supervisor start has completed both child callbacks.
+      let #(current, catalog_pid) = process.receive_forever(pair_started)
+      let supervisor_exit =
+        process.new_selector()
+        |> process.select_trapped_exits(SupervisorExited)
+
+      let exit = case process.selector_receive(caller_exit, 0) {
+        Ok(exit) -> exit
+        Error(Nil) -> {
+          single_value_store.write(
+            feed.publisher_store,
+            Running(publisher: current, catalog_pid:),
+          )
+          caller_exit
+          |> process.merge_selector(supervisor_exit)
+          |> await_exit(started.pid)
+        }
+      }
+
+      case exit {
+        CallerExited -> {
+          // Reject new upgrades while the catalog shuts down ahead of the publisher.
+          single_value_store.write(feed.publisher_store, ShuttingDown)
+          process.send_abnormal_exit(started.pid, atom.create("shutdown"))
+          let _ = await_exit(supervisor_exit, started.pid)
+          None
+        }
+        SupervisorExited(exit) -> Some(string.inspect(exit.reason))
+      }
+    }
+    Error(error) -> Some(string.inspect(error))
+  }
+
+  case failure {
+    Some(reason) -> {
+      use <- bool.guard(
+        result.is_ok(process.selector_receive(caller_exit, 0)),
+        Nil,
+      )
+      logger
+      |> logger.with("reason", reason)
+      |> logger.error("Market feed supervisor failed. Retrying")
+
+      let delay = case
+        time.monotonic_time_ms() - started_at >= max_retry_delay_ms
+      {
+        True -> initial_retry_delay_ms
+        False -> retry_delay_ms
+      }
+      case process.selector_receive(caller_exit, delay) {
+        Ok(_) -> Nil
+        Error(Nil) ->
+          supervise(
+            feed,
+            start_catalog,
+            caller_exit,
+            logger,
+            int.min(delay * 2, max_retry_delay_ms),
+          )
+      }
+    }
+    None -> Nil
+  }
+}
+
 fn pair_supervisor(
   feed: MarketFeed,
   start_catalog: CatalogStarter,
+  pair_started: Subject(#(Publisher, Pid)),
 ) -> static_supervisor.Builder {
   let publisher_child =
     supervision.worker(fn() {
@@ -188,10 +270,7 @@ fn pair_supervisor(
               )
             }),
           )
-          single_value_store.write(
-            feed.publisher_store,
-            Running(publisher: current, catalog_pid: started.pid),
-          )
+          process.send(pair_started, #(current, started.pid))
           Ok(started)
         }
         _ -> Error(actor.InitFailed("Market publisher unavailable"))
@@ -206,69 +285,6 @@ fn pair_supervisor(
   |> static_supervisor.auto_shutdown(static_supervisor.AnySignificant)
   |> static_supervisor.add(publisher_child)
   |> static_supervisor.add(catalog_child)
-}
-
-/// Runs one supervisor per pair. Startup failures and supervisor exits trigger
-/// backoff before the next attempt. Caller exit shuts down the supervisor.
-fn supervise(
-  feed: MarketFeed,
-  supervisor: static_supervisor.Builder,
-  caller_exit: Selector(Exit),
-  logger: Logger,
-  retry_delay_ms: Int,
-) -> Nil {
-  let started_at = time.monotonic_time_ms()
-  let failure = case static_supervisor.start(supervisor) {
-    Ok(started) -> {
-      let supervisor_exit =
-        process.new_selector()
-        |> process.select_trapped_exits(SupervisorExited)
-
-      let exit =
-        caller_exit
-        |> process.merge_selector(supervisor_exit)
-        |> await_exit(started.pid)
-
-      case exit {
-        CallerExited -> {
-          // Reject new upgrades while the catalog shuts down ahead of the publisher.
-          single_value_store.write(feed.publisher_store, ShuttingDown)
-          process.send_abnormal_exit(started.pid, atom.create("shutdown"))
-          let _ = await_exit(supervisor_exit, started.pid)
-          None
-        }
-        SupervisorExited(exit) -> Some(string.inspect(exit.reason))
-      }
-    }
-    Error(error) -> Some(string.inspect(error))
-  }
-
-  case failure {
-    Some(reason) -> {
-      logger
-      |> logger.with("reason", reason)
-      |> logger.error("Market feed supervisor failed. Retrying")
-
-      let delay = case
-        time.monotonic_time_ms() - started_at >= max_retry_delay_ms
-      {
-        True -> initial_retry_delay_ms
-        False -> retry_delay_ms
-      }
-      case process.selector_receive(caller_exit, delay) {
-        Ok(_) -> Nil
-        Error(Nil) ->
-          supervise(
-            feed,
-            supervisor,
-            caller_exit,
-            logger,
-            int.min(delay * 2, max_retry_delay_ms),
-          )
-      }
-    }
-    None -> Nil
-  }
 }
 
 fn await_exit(exits: Selector(Exit), supervisor_pid: Pid) -> Exit {
