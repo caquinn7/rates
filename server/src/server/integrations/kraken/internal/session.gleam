@@ -751,6 +751,10 @@ fn replace_ticker_interests(
   owner: Pid,
   symbols: Set(String),
 ) -> State {
+  // Skip nonempty updates from exited owners to avoid stale subscriptions.
+  // Empty updates still release the owner's existing interests.
+  use <- bool.guard(!set.is_empty(symbols) && !process.is_alive(owner), state)
+
   let previous = dict.get(state.owned_interests, owner)
   let previous_symbols = case previous {
     Ok(interest) -> interest.symbols

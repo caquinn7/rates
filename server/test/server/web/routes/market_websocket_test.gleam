@@ -34,6 +34,7 @@ import server/utils/logger
 import server/utils/retry
 import server/utils/time
 import server/web/router
+import shared/numbers/positive_float
 import shared/subscriptions/subscription_id
 import shared/websocket_response.{SubscriptionUpdate}
 
@@ -184,6 +185,120 @@ pub fn publisher_exit_restarts_the_feed_and_preserves_the_converter_test() {
   assert_market_failure_preserves_converter(fn(feed) {
     publisher.process_id(feed.publisher)
   })
+}
+
+pub fn owner_exit_drains_the_feed_and_keeps_the_converter_connected_test() {
+  use kraken_server, kraken_url <- kraken_fixture.with_server([])
+  use kraken, opened, _ <- kraken_fixture.with_client(
+    kraken_server,
+    kraken_url,
+    kraken_fixture.config(),
+  )
+  let cleanup = process.new_subject()
+  let hold_cleanup = fn() {
+    let resume = process.new_subject()
+    process.send(cleanup, resume)
+    let _ = process.receive(resume, 4000)
+    Nil
+  }
+  use feed <- with_market_fixture_on_shutdown(kraken.data, hold_cleanup)
+  use url, port <- with_market_application(kraken.data, Some(feed.service))
+  use converter, converter_frames <- websocket_fixture.with_browser(
+    url <> "/ws",
+  )
+  converter_websocket_fixture.subscribe(converter, [#("bitcoin", bitcoin_id)])
+  let assert SubscriptionUpdate(_, _) =
+    converter_websocket_fixture.decode_response(
+      unwrap(process.receive(converter_frames, 1000)),
+    )
+
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+  use market, market_frames <- websocket_fixture.with_browser(
+    url <> "/ws/market",
+  )
+  assert market_frame(unwrap(process.receive(market_frames, 1000)))
+    == #("snapshot", 1, 1)
+
+  let old_publisher = publisher.process_id(feed.publisher)
+  let assert [supervisor] = linked_processes(feed.catalog)
+  let assert [owner] =
+    list.filter(linked_processes(supervisor), fn(pid) {
+      pid != feed.catalog && pid != old_publisher
+    })
+  {
+    // Check the route's liveness guard before the coordinator can withdraw
+    // the still-live publisher from the store.
+    let assert [coordinator] = monitoring_processes(owner)
+    assert suspend_process(coordinator)
+    use <- exception.defer(fn() {
+      let _ = resume_process(coordinator)
+      Nil
+    })
+    websocket_fixture.stop_process(owner)
+    let assert [_, "503", ..] =
+      string.split(market_socket_fixture.upgrade_headers(port), " ")
+    assert process.is_alive(old_publisher)
+  }
+
+  let resume_cleanup = unwrap(process.receive(cleanup, 1000))
+  use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
+  let assert [_, "503", ..] =
+    string.split(market_socket_fixture.upgrade_headers(port), " ")
+  assert process.is_alive(old_publisher)
+  assert process.is_alive(feed.catalog)
+
+  let expected_rate = Some(positive_float.from_float_unsafe(125.0))
+  process.send(
+    opened.control,
+    kraken_fixture.Send(kraken_fixture.ticker_json_with_timestamp(
+      "BTC/USD",
+      125,
+      "2026-11-08T13:56:01.550875Z",
+    )),
+  )
+  // The initial retry delay must not let a replacement start during cleanup.
+  assert process.receive(feed.catalog_starts, 1100) == Error(Nil)
+  let assert Ok(Nil) =
+    retry.attempt(
+      fn() {
+        case process.receive(converter_frames, 250) {
+          Ok(text) ->
+            case converter_websocket_fixture.decode_response(text) {
+              SubscriptionUpdate(_, quote) if quote.rate == expected_rate ->
+                Ok(Nil)
+              _ -> Error(Nil)
+            }
+          Error(Nil) -> Error(Nil)
+        }
+      },
+      4,
+      0,
+    )
+  assert process.is_alive(old_publisher)
+
+  process.send(resume_cleanup, Nil)
+  websocket_fixture.await_dead(feed.catalog)
+  websocket_fixture.await_dead(old_publisher)
+  websocket_fixture.await_dead(websocket_fixture.pid(market))
+  let #(new_catalog, _) = unwrap(process.receive(feed.catalog_starts, 2000))
+  assert new_catalog != feed.catalog
+  let new_publisher = await_publisher(feed.service)
+  assert publisher.process_id(new_publisher) != old_publisher
+  assert market_upgrade_status(url) == 503
+
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(new_publisher) })
+  use _, reconnected <- websocket_fixture.with_browser(url <> "/ws/market")
+  assert market_frame(unwrap(process.receive(reconnected, 1000)))
+    == #("snapshot", 1, 1)
+  assert process.is_alive(websocket_fixture.pid(converter))
 }
 
 pub fn publisher_exit_waits_for_the_blocked_listings_worker_test() {
@@ -587,6 +702,9 @@ fn monitored_processes(pid: Pid) -> List(Pid)
 @external(erlang, "process_test_ffi", "monitoring_processes")
 fn monitoring_processes(pid: Pid) -> List(Pid)
 
+@external(erlang, "process_test_ffi", "linked_processes")
+fn linked_processes(pid: Pid) -> List(Pid)
+
 fn unwrap(value: Result(a, b)) -> a {
   let assert Ok(value) = value
   value
@@ -594,3 +712,6 @@ fn unwrap(value: Result(a, b)) -> a {
 
 @external(erlang, "erlang", "suspend_process")
 fn suspend_process(pid: Pid) -> Bool
+
+@external(erlang, "erlang", "resume_process")
+fn resume_process(pid: Pid) -> Bool
