@@ -18,10 +18,21 @@ pub fn handle(
   request: Request(mist.Connection),
   feed: Option(MarketFeed),
 ) -> Response(mist.ResponseData) {
+  handle_with_init_hook(request, feed, fn(_) { Nil })
+}
+
+/// Handles a market upgrade with a callback in the socket actor after it
+/// installs the publisher monitor.
+@internal
+pub fn handle_with_init_hook(
+  request: Request(mist.Connection),
+  feed: Option(MarketFeed),
+  on_monitor_installed: fn(Publisher) -> Nil,
+) -> Response(mist.ResponseData) {
   case option.then(feed, market_feed.current_publisher) {
     Some(feed) -> {
       case publisher.is_ready(feed) {
-        True -> upgrade(request, feed)
+        True -> upgrade(request, feed, on_monitor_installed)
         False -> unavailable()
       }
     }
@@ -35,10 +46,11 @@ pub fn handle(
 pub fn upgrade(
   request: Request(mist.Connection),
   feed: Publisher,
+  on_monitor_installed: fn(Publisher) -> Nil,
 ) -> Response(mist.ResponseData) {
   mist.websocket(
     request,
-    on_init: fn(_) { initialise(feed) },
+    on_init: fn(_) { initialise(feed, on_monitor_installed) },
     handler: handle_message,
     on_close: publisher.detach,
   )
@@ -49,9 +61,10 @@ fn unavailable() -> Response(mist.ResponseData) {
   |> response.set_body(mist.Bytes(bytes_tree.new()))
 }
 
-fn initialise(feed: Publisher) {
+fn initialise(feed: Publisher, on_monitor_installed: fn(Publisher) -> Nil) {
   let mailbox = process.new_subject()
   let monitor = process.monitor(publisher.process_id(feed))
+  on_monitor_installed(feed)
   let selector =
     process.new_selector()
     |> process.select(mailbox)
