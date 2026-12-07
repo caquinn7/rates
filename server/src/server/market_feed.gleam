@@ -137,6 +137,8 @@ type RecoveryWait(a) {
 
 /// Starts one publisher and catalog using the application's Kraken session.
 /// Returns a feed handle while the owner starts the pair in the background.
+/// An explicit refresh interval must be positive. Invalid intervals return an
+/// error before the feed starts.
 /// The owner retries failed pairs and the coordinator retries failed owners.
 /// The feed shuts down when the calling process exits.
 pub fn start(
@@ -145,13 +147,18 @@ pub fn start(
   logger: Logger,
   refresh_interval_ms: Option(Int),
 ) -> Result(MarketFeed, String) {
-  start_with_catalog(logger, market_catalog.start_with_listener(
-    kraken,
-    api_key,
-    logger,
-    refresh_interval_ms,
-    _,
-  ))
+  case refresh_interval_ms {
+    Some(interval) if interval <= 0 ->
+      Error("Market catalog refresh interval must be a positive integer")
+    _ ->
+      start_with_catalog(logger, market_catalog.start_with_listener(
+        kraken,
+        api_key,
+        logger,
+        refresh_interval_ms,
+        _,
+      ))
+  }
 }
 
 /// Starts the feed with a catalog factory for local provider fixtures.

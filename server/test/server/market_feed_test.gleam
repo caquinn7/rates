@@ -7,10 +7,13 @@ import gleam/otp/system
 import gleam/result
 import glight
 import server/integrations/coin_market_cap/client.{CmcApiSuccess, CmcStatus}
+import server/integrations/kraken/client as kraken_client
+import server/integrations/kraken/price_store
 import server/market_catalog
 import server/market_feed.{type MarketFeed}
 import server/market_feed/publisher.{type Publisher}
 import server/support/cmc_listings
+import server/support/kraken_fixture
 import server/utils/logger
 import server/utils/retry
 
@@ -47,6 +50,25 @@ type Fixture {
     owner_retries: Subject(OwnerRetry),
     retry_cancelled: Subject(Nil),
   )
+}
+
+pub fn rejects_nonpositive_refresh_intervals_test() {
+  use _, url <- kraken_fixture.with_server([])
+  let session = process.new_subject()
+  let create_store = fn() {
+    process.send(session, process.self())
+    price_store.new()
+  }
+  let assert Ok(kraken) =
+    kraken_client.new_with_url(logger.new(), create_store, url)
+  let session_pid = receive(session, 1000)
+  use <- exception.defer(fn() { kraken_fixture.stop_process(session_pid) })
+
+  [0, -1]
+  |> list.each(fn(interval) {
+    assert market_feed.start(kraken, "unused", logger.new(), Some(interval))
+      == Error("Market catalog refresh interval must be a positive integer")
+  })
 }
 
 pub fn catalog_startup_failure_cleans_up_the_publisher_and_retries_test() {
