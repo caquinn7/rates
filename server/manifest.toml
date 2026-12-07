@@ -54,7 +54,7 @@ gleam_time = { version = ">= 1.11.0 and < 2.0.0" }
 gleeunit = { version = ">= 1.11.0 and < 2.0.0" }
 glight = { git = "https://github.com/caquinn7/glight.git", ref = "96815da0b350ae02eeab9c3d9c3cff5559104bc7" }
 lustre = { version = ">= 5.7.1 and < 6.0.0" }
-mist = { git = "https://github.com/caquinn7/mist.git", ref = "d253d208b0eabb848867fa1253a0eb449931033f" }
+mist = { git = "https://github.com/caquinn7/mist.git", ref = "b8c32824cfeb42e08f9cc1fdad6753a6cc08ccf9" }
 shared = { path = "../shared" }
 stratus = { version = ">= 3.0.0 and < 4.0.0" }
 wisp = { version = ">= 2.2.2 and < 3.0.0" }
