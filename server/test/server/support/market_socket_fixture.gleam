@@ -16,6 +16,13 @@ pub fn upgrade_headers(port: Int) -> String {
   headers
 }
 
+/// Upgrades to the market feed and reads all post-header bytes until the
+/// server closes the socket.
+pub fn upgrade_and_read_until_eof(port: Int) -> #(String, BitArray) {
+  use socket, headers <- with_upgrade(port)
+  #(headers, read_until_eof(socket, <<>>))
+}
+
 /// Upgrades to the market feed, reads its initial frame, and sends a Ping.
 /// Returns the upgrade headers, both frame opcodes, and the reply payload.
 pub fn ping_reply(port: Int) -> #(String, Int, Int, BitArray) {
@@ -82,6 +89,16 @@ fn read_frame(socket: Socket) -> #(Int, BitArray) {
 fn read_bytes(socket: Socket, length: Int) -> BitArray {
   let assert Ok(bytes) = receive(socket, length, socket_timeout_ms)
   bytes
+}
+
+fn read_until_eof(socket: Socket, acc: BitArray) -> BitArray {
+  case receive(socket, 0, socket_timeout_ms) {
+    Ok(chunk) -> read_until_eof(socket, bit_array.append(acc, chunk))
+    Error(reason) -> {
+      assert reason == atom.create("closed")
+      acc
+    }
+  }
 }
 
 fn send(socket: Socket, bytes: BitArray) -> Nil {

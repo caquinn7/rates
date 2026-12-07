@@ -23,7 +23,7 @@ import server/integrations/kraken/price_store
 import server/market_catalog
 import server/market_feed.{type MarketFeed}
 import server/market_feed/publisher.{type Publisher}
-import server/services.{Services}
+import server/services.{type Services, Services}
 import server/support/cmc_listings
 import server/support/converter_websocket_fixture.{bitcoin_id, ethereum_id}
 import server/support/kraken_fixture
@@ -34,6 +34,7 @@ import server/utils/logger
 import server/utils/retry
 import server/utils/time
 import server/web/router
+import server/web/routes/market_websocket
 import shared/numbers/positive_float
 import shared/subscriptions/subscription_id
 import shared/websocket_response.{SubscriptionUpdate}
@@ -404,6 +405,129 @@ pub fn overflowing_queue_disconnects_a_socket_that_cannot_handle_messages_test()
   assert_no_additional_provider_work(feed, requests)
 }
 
+pub fn market_upgrade_against_exited_publisher_closes_with_websocket_frame_test() {
+  // Exercises the race where the route checks is_ready, the publisher exits,
+  // and Mist runs on_init after sending 101 Switching Protocols.
+  let assert Ok(started) = publisher.start()
+  publisher.stop(started.data)
+
+  use _, port <- websocket_fixture.with_http_application(fn(request) {
+    market_websocket.upgrade(request, started.data, fn(_) { Nil })
+  })
+
+  repeat(20, fn() {
+    let #(headers, body) =
+      market_socket_fixture.upgrade_and_read_until_eof(port)
+    assert string.starts_with(headers, "HTTP/1.1 101 ")
+    assert body == <<0x88, 0x02, 0x03, 0xE8>>
+  })
+}
+
+pub fn market_upgrade_across_publisher_disappearance_closes_cleanly_and_reconnect_gets_snapshot_test() {
+  use kraken, requests <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+  let old_publisher = publisher.process_id(feed.publisher)
+  let initialising = process.new_subject()
+  let pause_after_monitor_installation = fn(current) {
+    case publisher.process_id(current) == old_publisher {
+      True -> {
+        let resume = process.new_subject()
+        process.send(initialising, #(process.self(), resume))
+        process.receive_forever(resume)
+      }
+      False -> Nil
+    }
+  }
+
+  use services <- with_market_services(kraken.data, Some(feed.service))
+  use url, port <- websocket_fixture.with_http_application(fn(req) {
+    case request.path_segments(req) {
+      ["ws", "market"] ->
+        market_websocket.handle_with_init_hook(
+          req,
+          services.market_feed,
+          pause_after_monitor_installation,
+        )
+      _ -> router.route_request(req, "market-test-secret", services)
+    }
+  })
+  use converter, converter_frames <- websocket_fixture.with_browser(
+    url <> "/ws",
+  )
+
+  converter_websocket_fixture.subscribe(converter, [#("before", bitcoin_id)])
+  let assert SubscriptionUpdate(_, _) =
+    converter_websocket_fixture.decode_response(
+      unwrap(process.receive(converter_frames, 1000)),
+    )
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+  let assert kraken_fixture.TickerSubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  let upgrade_result = process.new_subject()
+  let client =
+    process.spawn_unlinked(fn() {
+      process.send(
+        upgrade_result,
+        market_socket_fixture.upgrade_and_read_until_eof(port),
+      )
+    })
+  use <- exception.defer(fn() { websocket_fixture.stop_process(client) })
+
+  // Keep initialisation blocked until the publisher's DOWN is queued, so
+  // Mist has yet to hand off the socket when the publisher exits.
+  let #(socket, resume) = unwrap(process.receive(initialising, 1000))
+  process.kill(old_publisher)
+  await_condition(fn() { has_process_down(socket, old_publisher) })
+  process.send(resume, Nil)
+
+  let #(headers, body) = unwrap(process.receive(upgrade_result, 2000))
+  assert string.starts_with(headers, "HTTP/1.1 101 ")
+  assert body == <<0x88, 0x02, 0x03, 0xE8>>
+
+  websocket_fixture.await_dead(feed.catalog)
+  websocket_fixture.await_dead(old_publisher)
+  let assert kraken_fixture.TickerUnsubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  let #(restarted_catalog, _) =
+    unwrap(process.receive(feed.catalog_starts, 2000))
+  assert restarted_catalog != feed.catalog
+  let restarted_publisher = await_publisher(feed.service)
+  assert publisher.process_id(restarted_publisher) != old_publisher
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(restarted_publisher) })
+  let assert kraken_fixture.TickerSubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  use _, reconnected_frames <- websocket_fixture.with_browser(
+    url <> "/ws/market",
+  )
+  assert market_frame(unwrap(process.receive(reconnected_frames, 1000)))
+    == #("snapshot", 1, 1)
+  assert process.is_alive(websocket_fixture.pid(converter))
+}
+
+fn repeat(times: Int, run: fn() -> Nil) -> Nil {
+  case times {
+    0 -> Nil
+    n -> {
+      run()
+      repeat(n - 1, run)
+    }
+  }
+}
+
 fn assert_market_failure_preserves_converter(
   failing_process: fn(MarketFixture) -> Pid,
 ) -> Nil {
@@ -597,6 +721,18 @@ fn with_market_application(
   feed: Option(MarketFeed),
   run: fn(String, Int) -> a,
 ) -> a {
+  use services <- with_market_services(kraken, feed)
+  websocket_fixture.with_http_application(
+    router.route_request(_, "market-test-secret", services),
+    run,
+  )
+}
+
+fn with_market_services(
+  kraken: kraken_session.SessionHandle,
+  feed: Option(MarketFeed),
+  run: fn(Services) -> a,
+) -> a {
   let cache_ready = process.new_subject()
   let cache_owner =
     process.spawn(fn() {
@@ -623,10 +759,7 @@ fn with_market_application(
       market_feed: feed,
       logger: logger.new(),
     )
-  websocket_fixture.with_http_application(
-    router.route_request(_, "market-test-secret", services),
-    run,
-  )
+  run(services)
 }
 
 fn complete_market_fetch(
@@ -701,6 +834,9 @@ fn monitored_processes(pid: Pid) -> List(Pid)
 
 @external(erlang, "process_test_ffi", "monitoring_processes")
 fn monitoring_processes(pid: Pid) -> List(Pid)
+
+@external(erlang, "process_test_ffi", "has_process_down")
+fn has_process_down(pid: Pid, target: Pid) -> Bool
 
 @external(erlang, "process_test_ffi", "linked_processes")
 fn linked_processes(pid: Pid) -> List(Pid)
