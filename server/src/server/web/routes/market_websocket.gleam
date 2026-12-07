@@ -9,6 +9,11 @@ import server/market_feed/publisher.{
   type Delivery, type Publisher, Close, Deliver,
 }
 
+/// Upgrades an HTTP request to the market feed WebSocket when `feed` has a
+/// ready publisher, or returns 503 if the feed is unavailable or not yet ready.
+///
+/// Upgraded sockets stream snapshot and delta text frames from the publisher
+/// and close on publisher close or exit, send failure, or any client frame.
 pub fn handle(
   request: Request(mist.Connection),
   feed: Option(MarketFeed),
@@ -16,18 +21,27 @@ pub fn handle(
   case option.then(feed, market_feed.current_publisher) {
     Some(feed) -> {
       case publisher.is_ready(feed) {
-        True ->
-          mist.websocket(
-            request,
-            on_init: fn(_) { initialise(feed) },
-            handler: handle_message,
-            on_close: publisher.detach,
-          )
+        True -> upgrade(request, feed)
         False -> unavailable()
       }
     }
     _ -> unavailable()
   }
+}
+
+/// Upgrades an HTTP request directly against `feed` without checking
+/// readiness, allowing tests to target a specific or already-exited publisher.
+@internal
+pub fn upgrade(
+  request: Request(mist.Connection),
+  feed: Publisher,
+) -> Response(mist.ResponseData) {
+  mist.websocket(
+    request,
+    on_init: fn(_) { initialise(feed) },
+    handler: handle_message,
+    on_close: publisher.detach,
+  )
 }
 
 fn unavailable() -> Response(mist.ResponseData) {

@@ -145,15 +145,13 @@ pub fn start(
   logger: Logger,
   refresh_interval_ms: Option(Int),
 ) -> Result(MarketFeed, String) {
-  start_with_catalog(logger, fn(on_publish) {
-    market_catalog.start_with_listener(
-      kraken,
-      api_key,
-      logger,
-      refresh_interval_ms,
-      on_publish,
-    )
-  })
+  start_with_catalog(logger, market_catalog.start_with_listener(
+    kraken,
+    api_key,
+    logger,
+    refresh_interval_ms,
+    _,
+  ))
 }
 
 /// Starts the feed with a catalog factory for local provider fixtures.

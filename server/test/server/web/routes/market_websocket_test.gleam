@@ -34,6 +34,7 @@ import server/utils/logger
 import server/utils/retry
 import server/utils/time
 import server/web/router
+import server/web/routes/market_websocket
 import shared/numbers/positive_float
 import shared/subscriptions/subscription_id
 import shared/websocket_response.{SubscriptionUpdate}
@@ -402,6 +403,109 @@ pub fn overflowing_queue_disconnects_a_socket_that_cannot_handle_messages_test()
   assert market_frame(unwrap(process.receive(fresh_frames, 1000)))
     == #("snapshot", 1, 4)
   assert_no_additional_provider_work(feed, requests)
+}
+
+pub fn market_upgrade_against_exited_publisher_closes_with_websocket_frame_test() {
+  // Exercises the race where the route checks is_ready, the publisher exits,
+  // and Mist runs on_init after sending 101 Switching Protocols.
+  let assert Ok(started) = publisher.start()
+  publisher.stop(started.data)
+
+  use _, port <- websocket_fixture.with_http_application(fn(request) {
+    market_websocket.upgrade(request, started.data)
+  })
+
+  repeat(20, fn() {
+    let #(headers, body) =
+      market_socket_fixture.upgrade_and_read_until_eof(port)
+    assert string.starts_with(headers, "HTTP/1.1 101 ")
+    assert body == <<0x88, 0x02, 0x03, 0xE8>>
+  })
+}
+
+pub fn market_upgrade_across_publisher_disappearance_closes_cleanly_and_reconnect_gets_snapshot_test() {
+  use kraken, requests <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+  use url, port <- with_market_application(kraken.data, Some(feed.service))
+  use converter, converter_frames <- websocket_fixture.with_browser(
+    url <> "/ws",
+  )
+
+  converter_websocket_fixture.subscribe(converter, [#("before", bitcoin_id)])
+  let assert SubscriptionUpdate(_, _) =
+    converter_websocket_fixture.decode_response(
+      unwrap(process.receive(converter_frames, 1000)),
+    )
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+  let assert kraken_fixture.TickerSubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  // Suspend the publisher so is_ready stays True via ETS while an upgrade runs,
+  // then kill the publisher once the upgrading socket monitors it.
+  let old_publisher = publisher.process_id(feed.publisher)
+  assert suspend_process(old_publisher)
+  use <- exception.defer(fn() {
+    let _ = exception.rescue(fn() { resume_process(old_publisher) })
+    Nil
+  })
+
+  let upgrade_result = process.new_subject()
+  let _client =
+    process.spawn_unlinked(fn() {
+      process.send(
+        upgrade_result,
+        market_socket_fixture.upgrade_and_read_until_eof(port),
+      )
+    })
+
+  await_condition(fn() { monitoring_processes(old_publisher) != [] })
+  process.kill(old_publisher)
+
+  let #(headers, body) = unwrap(process.receive(upgrade_result, 2000))
+  assert string.starts_with(headers, "HTTP/1.1 101 ")
+  assert body == <<0x88, 0x02, 0x03, 0xE8>>
+
+  websocket_fixture.await_dead(feed.catalog)
+  websocket_fixture.await_dead(old_publisher)
+  let assert kraken_fixture.TickerUnsubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  let #(restarted_catalog, _) =
+    unwrap(process.receive(feed.catalog_starts, 2000))
+  assert restarted_catalog != feed.catalog
+  let restarted_publisher = await_publisher(feed.service)
+  assert publisher.process_id(restarted_publisher) != old_publisher
+  complete_market_fetch(
+    unwrap(process.receive(feed.fetches, 1000)),
+    sample_market_listings(),
+  )
+  await_condition(fn() { publisher.is_ready(restarted_publisher) })
+  let assert kraken_fixture.TickerSubscribe(["ETH/USD"], _) =
+    kraken_fixture.await_ticker_request(requests)
+
+  use _, reconnected_frames <- websocket_fixture.with_browser(
+    url <> "/ws/market",
+  )
+  assert market_frame(unwrap(process.receive(reconnected_frames, 1000)))
+    == #("snapshot", 1, 1)
+  assert process.is_alive(websocket_fixture.pid(converter))
+}
+
+fn repeat(times: Int, run: fn() -> Nil) -> Nil {
+  case times {
+    0 -> Nil
+    n -> {
+      run()
+      repeat(n - 1, run)
+    }
+  }
 }
 
 fn assert_market_failure_preserves_converter(
