@@ -40,6 +40,14 @@ pub fn read(store: SingleValueStore(a)) -> Result(Option(a), Nil) {
   read_value(table)
 }
 
+/// Deletes the ETS table. Call from the owning process when a short-lived
+/// store is no longer needed.
+pub fn delete(store: SingleValueStore(a)) -> Nil {
+  let SingleValueStore(table) = store
+  let _ = delete_table(table)
+  Nil
+}
+
 @external(erlang, "single_value_store_ffi", "create_table")
 fn create_table(access: Access) -> Result(TableId(a), String)
 
@@ -48,3 +56,6 @@ fn insert_value(table: TableId(a), value: a) -> Bool
 
 @external(erlang, "single_value_store_ffi", "read_value")
 fn read_value(table: TableId(a)) -> Result(Option(a), Nil)
+
+@external(erlang, "ets", "delete")
+fn delete_table(table: TableId(a)) -> Bool

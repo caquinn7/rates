@@ -1,5 +1,5 @@
 import gleam/erlang/process.{type Subject}
-import gleam/otp/actor.{type StartError}
+import gleam/otp/actor
 import gleam/result
 import server/integrations/coin_market_cap/client as cmc_client
 import server/integrations/kraken/client.{type KrakenClient}
@@ -17,7 +17,7 @@ const subscription_refresh_interval_ms = 10_000
 /// Starts one subscriber linked to the caller and returns its startup result.
 pub type SubscriberFactory =
   fn(SubscriptionId, Subject(SubscriptionResult)) ->
-    Result(RateSubscriber, StartError)
+    actor.StartResult(RateSubscriber)
 
 /// Builds a factory backed by the running Kraken client and CoinMarketCap.
 pub fn from_dependencies(
@@ -38,5 +38,5 @@ pub fn from_dependencies(
 
 /// Binds a validated subscriber configuration without starting an actor.
 pub fn from_config(config: SubscriberConfig) -> SubscriberFactory {
-  fn(id, reply_to) { subscriber.new(id, reply_to, config) }
+  fn(id, reply_to) { subscriber.start(id, reply_to, config) }
 }

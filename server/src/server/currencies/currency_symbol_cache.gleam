@@ -11,7 +11,7 @@
 //// the cache after their callers time out; their late replies are discarded.
 
 import gleam/erlang/process.{type Subject}
-import gleam/otp/actor.{type Next, type StartError}
+import gleam/otp/actor
 import gleam/result
 import server/currencies/internal/cache_request.{type Reply}
 import server/utils/time
@@ -23,12 +23,13 @@ import shared/currency.{type Currency}
 /// cache misses. Copies of the handle share the same actor and backing cache.
 pub opaque type CurrencySymbolCache {
   CurrencySymbolCache(
-    subject: Subject(Msg),
+    subject: Subject(Message),
     get_cached: fn(String) -> List(Currency),
   )
 }
 
-type Msg {
+/// Internal actor message type exposed opaquely for named supervision.
+pub opaque type Message {
   GetBySymbol(
     reply_to: Reply(Result(List(Currency), Nil)),
     symbol: String,
@@ -36,21 +37,51 @@ type Msg {
   )
 }
 
-/// Creates a cache with a direct lookup callback and a serialized fetch callback.
+/// Starts a named cache actor suitable for OTP supervision. Because the handle
+/// holds a named subject, callers keep resolving the replacement actor after
+/// in-place restarts.
+pub fn start_named(
+  name: process.Name(Message),
+  get_cached: fn(String) -> List(Currency),
+  fetch_and_cache: fn(String) -> Result(List(Currency), Nil),
+) -> actor.StartResult(CurrencySymbolCache) {
+  actor.new(Nil)
+  |> actor.named(name)
+  |> actor.on_message(fn(_, msg) {
+    handle_msg(get_cached, fetch_and_cache, msg)
+  })
+  |> actor.start
+  |> result.map(fn(started) {
+    actor.Started(
+      pid: started.pid,
+      data: CurrencySymbolCache(started.data, get_cached),
+    )
+  })
+}
+
+/// Starts an unnamed linked cache actor for lightweight tests and stubs,
+/// returning both the actor PID and cache handle. Production code should use
+/// `start_named` for OTP supervision.
 ///
 /// `get_cached` must support concurrent calls from different processes.
 /// `fetch_and_cache` must store successful results before returning them so that
 /// queued requests can find them when the actor checks the cache again.
-pub fn new(
+@internal
+pub fn start(
   get_cached: fn(String) -> List(Currency),
   fetch_and_cache: fn(String) -> Result(List(Currency), Nil),
-) -> Result(CurrencySymbolCache, StartError) {
+) -> actor.StartResult(CurrencySymbolCache) {
   actor.new(Nil)
   |> actor.on_message(fn(_, msg) {
     handle_msg(get_cached, fetch_and_cache, msg)
   })
   |> actor.start
-  |> result.map(fn(started) { CurrencySymbolCache(started.data, get_cached) })
+  |> result.map(fn(started) {
+    actor.Started(
+      pid: started.pid,
+      data: CurrencySymbolCache(started.data, get_cached),
+    )
+  })
 }
 
 /// Returns cached currencies directly, or fetches them through the actor.
@@ -95,8 +126,8 @@ pub fn get_by_symbol_with_timeout(
 fn handle_msg(
   get_cached: fn(String) -> List(Currency),
   fetch_and_cache: fn(String) -> Result(List(Currency), Nil),
-  msg: Msg,
-) -> Next(Nil, Msg) {
+  msg: Message,
+) -> actor.Next(Nil, Message) {
   let GetBySymbol(reply_to:, symbol:, deadline_ms:) = msg
 
   let result = case time.monotonic_time_ms() >= deadline_ms {

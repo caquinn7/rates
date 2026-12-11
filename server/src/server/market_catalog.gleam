@@ -10,7 +10,6 @@
 //// fallback quotes. A separate monitored worker fetches the listings so the
 //// catalog can keep publishing while a request is pending.
 
-import gleam/erlang/atom
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
 import gleam/list
@@ -163,55 +162,36 @@ type State {
   )
 }
 
-/// Starts a catalog linked to the caller, using the supplied Kraken session.
-/// The first listings request runs after initialisation. The optional interval
-/// is in milliseconds and defaults to five minutes between attempts.
+/// Starts a catalog linked to the caller, using the supplied Kraken session,
+/// and calls `on_publish` after each complete snapshot write.
+///
+/// The first listings request runs after initialisation. The optional refresh
+/// interval is in milliseconds and defaults to five minutes between attempts;
+/// non-positive intervals return `Error(InvalidRefreshInterval)`. The
+/// `on_publish` callback runs in the catalog actor and should only enqueue
+/// work.
 pub fn start(
-  kraken: KrakenClient,
-  cmc_api_key: String,
-  logger: Logger,
-  cmc_refresh_interval_ms: Option(Int),
-) -> Result(MarketCatalog, StartError) {
-  start_with_listener(
-    kraken,
-    cmc_api_key,
-    logger,
-    cmc_refresh_interval_ms,
-    fn(_) { Nil },
-  )
-  |> result.map(fn(started) { started.data })
-}
-
-/// Starts a catalog and calls the listener after each complete snapshot write.
-/// The listener runs in the catalog actor and should enqueue its work.
-pub fn start_with_listener(
   kraken: KrakenClient,
   cmc_api_key: String,
   logger: Logger,
   cmc_refresh_interval_ms: Option(Int),
   on_publish: fn(List(Entry)) -> Nil,
 ) -> Result(actor.Started(MarketCatalog), StartError) {
-  let dependencies =
-    Dependencies(
-      fetch_listings: fn() {
-        cmc_client.get_latest_crypto_currency_listings(
-          cmc_api_key,
-          Some(expected_listing_count),
-          usd_id,
-          cmc_timeout_ms,
-        )
-      },
-      supports_symbol: kraken_client.supports_symbol(kraken, _),
-      get_price: kraken_client.get_price(kraken, _),
-      replace_ticker_interests: kraken_client.replace_ticker_interests(
-        kraken,
-        _,
-      ),
-      now_ms: time.system_time_ms,
-      on_publish:,
-    )
-
-  dependencies
+  Dependencies(
+    fetch_listings: fn() {
+      cmc_client.get_latest_crypto_currency_listings(
+        cmc_api_key,
+        Some(expected_listing_count),
+        usd_id,
+        cmc_timeout_ms,
+      )
+    },
+    supports_symbol: kraken_client.supports_symbol(kraken, _),
+    get_price: kraken_client.get_price(kraken, _),
+    replace_ticker_interests: kraken_client.replace_ticker_interests(kraken, _),
+    now_ms: time.system_time_ms,
+    on_publish:,
+  )
   |> start_with_dependencies(logger, cmc_refresh_interval_ms, None)
 }
 
@@ -387,8 +367,16 @@ fn shutdown(
   dependencies.replace_ticker_interests(set.new())
   case reason {
     process.Normal -> actor.stop()
-    process.Killed -> exit(atom.create("killed"))
-    process.Abnormal(reason) -> exit(reason)
+    process.Killed -> {
+      process.trap_exits(False)
+      process.kill(process.self())
+      actor.stop()
+    }
+    process.Abnormal(reason) -> {
+      process.trap_exits(False)
+      process.send_abnormal_exit(process.self(), reason)
+      actor.stop()
+    }
   }
 }
 
@@ -595,7 +583,3 @@ fn log_fetch_failure(logger: Logger, reason: String) -> Nil {
 
 @external(erlang, "erlang", "spawn_monitor")
 fn spawn_monitor(run: fn() -> Nil) -> #(Pid, Monitor)
-
-// Preserve the exit reason while the actor is trapping exits.
-@external(erlang, "erlang", "exit")
-fn exit(reason: reason) -> actor.Next(State, Message)

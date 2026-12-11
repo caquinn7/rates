@@ -112,6 +112,9 @@ pub type Message {
   /// Wraps a connection or timer event with its connection attempt number.
   /// Events from a different connection attempt are ignored.
   GenerationEvent(generation: Int, event: Event)
+
+  /// Carries a trapped exit reason, including OTP supervisor shutdown.
+  LinkedExit(process.ExitReason)
 }
 
 /// Connection notifications and timer expirations for one connection attempt.
@@ -361,6 +364,11 @@ pub fn start(
         disconnected_at: None,
       )
 
+    process.trap_exits(True)
+    let selector =
+      selector
+      |> process.select_trapped_exits(fn(exit) { LinkedExit(exit.reason) })
+
     state
     |> begin_discovery(config, worker, socket)
     |> actor.initialised
@@ -369,7 +377,11 @@ pub fn start(
     |> Ok
   })
   |> actor.on_message(fn(state, message) {
-    actor.continue(handle_message(context, state, message))
+    case message {
+      LinkedExit(process.Normal) -> actor.continue(state)
+      LinkedExit(reason) -> shutdown(state, reason)
+      _ -> actor.continue(handle_message(context, state, message))
+    }
   })
   |> actor.start
 }
@@ -430,6 +442,48 @@ fn handle_message(context: Context, state: State, message: Message) -> State {
     GenerationEvent(generation, event) -> {
       use <- bool.guard(generation != state.generation, state)
       handle_event(context, state, event)
+    }
+
+    LinkedExit(_) -> state
+  }
+}
+
+fn shutdown(
+  state: State,
+  reason: process.ExitReason,
+) -> actor.Next(State, Message) {
+  cancel_timer(state.phase_timer)
+  cancel_ticker_send(state.ticker_requests.gate)
+  dict.each(state.ticker_requests.pending, fn(_, batch) {
+    cancel_timer(Some(batch.deadline))
+  })
+
+  case state.phase {
+    Connecting(worker)
+    | Discovering(worker, _)
+    | Ready(worker, _)
+    | Stopping(worker) -> {
+      process.kill(worker.pid)
+      let _ =
+        process.new_selector()
+        |> process.select_specific_monitor(worker.monitor, fn(_) { Nil })
+        |> process.selector_receive(1000)
+      Nil
+    }
+    WaitingToReconnect -> Nil
+  }
+
+  case reason {
+    process.Normal -> actor.stop()
+    process.Killed -> {
+      process.trap_exits(False)
+      process.kill(process.self())
+      actor.stop()
+    }
+    process.Abnormal(reason) -> {
+      process.trap_exits(False)
+      process.send_abnormal_exit(process.self(), reason)
+      actor.stop()
     }
   }
 }

@@ -12,8 +12,9 @@
 //// client. The session requests an instrument snapshot on each connection and
 //// stays subscribed to apply pair changes as they arrive.
 ////
-//// Use `new` to create the actor and start the WebSocket session. Use
-//// `subscribe` and `unsubscribe` to manage interest in specific symbols.
+//// Use `start` to start the linked WebSocket session actor (suitable for OTP
+//// supervision). Use `replace_ticker_interests` to manage process-monitored
+//// interest in specific symbols.
 ////
 //// Initial handshake failures are returned to the caller. After startup, socket
 //// failures reconnect automatically and restore remaining subscription interest.
@@ -21,7 +22,7 @@
 //// or discovery and instrument updates remove the pair.
 
 import gleam/erlang/process
-import gleam/otp/actor.{type StartError}
+import gleam/otp/actor
 import gleam/result
 import gleam/set.{type Set}
 import server/integrations/kraken/internal/session.{type SessionHandle}
@@ -35,37 +36,56 @@ pub opaque type KrakenClient {
   KrakenClient(SessionHandle)
 }
 
-/// Creates a client connected to Kraken's public WebSocket v2 endpoint.
+/// Starts a linked Kraken session actor connected to Kraken's public WebSocket
+/// v2 endpoint, returning both the session PID and client handle (suitable for
+/// OTP supervision).
+///
 /// Waits for the initial handshake and returns an error if startup fails.
 /// Calls `create_price_store` in the session process after the handshake and
 /// returns a startup error if store creation fails. Instrument discovery
 /// continues asynchronously. Later socket failures reconnect automatically,
 /// preserving interest and cached prices for listed pairs.
-pub fn new(
+pub fn start(
   logger: Logger,
   create_price_store: fn() -> Result(PriceStore, String),
-) -> Result(KrakenClient, StartError) {
-  new_with_url(logger, create_price_store, "https://ws.kraken.com/v2")
+) -> actor.StartResult(KrakenClient) {
+  start_with_url(logger, create_price_store, "https://ws.kraken.com/v2")
 }
 
-/// Creates a client using an alternative WebSocket endpoint, primarily for
-/// integration tests that use a local server in place of Kraken. Application
-/// code should normally use `new`.
+/// Starts a linked Kraken session actor using an alternative WebSocket
+/// endpoint, returning both the session PID and client handle. Primarily for
+/// integration tests that use a local server in place of Kraken; application
+/// code should use `start`.
 ///
 /// Initial handshake and store creation failures return an error. Later socket
-/// failures reconnect automatically.
-pub fn new_with_url(
+/// failures reconnect automatically, preserving interest and cached prices.
+@internal
+pub fn start_with_url(
   logger: Logger,
   create_price_store: fn() -> Result(PriceStore, String),
   websocket_url: String,
-) -> Result(KrakenClient, StartError) {
-  session.start(
+) -> actor.StartResult(KrakenClient) {
+  start_with_config(
     logger,
     create_price_store,
     websocket_url,
     session.default_config(),
   )
-  |> result.map(fn(started) { KrakenClient(started.data) })
+}
+
+/// Starts a linked Kraken session actor with explicit timing and transport
+/// configuration, returning both the session PID and client handle.
+@internal
+pub fn start_with_config(
+  logger: Logger,
+  create_price_store: fn() -> Result(PriceStore, String),
+  websocket_url: String,
+  config: session.Config,
+) -> actor.StartResult(KrakenClient) {
+  session.start(logger, create_price_store, websocket_url, config)
+  |> result.map(fn(started) {
+    actor.Started(pid: started.pid, data: KrakenClient(started.data))
+  })
 }
 
 /// Reads the latest cached price and its provider timestamp for a symbol.
@@ -87,23 +107,6 @@ pub fn supports_symbol(client: KrakenClient, symbol: String) -> Bool {
 pub fn has_supported_pairs(client: KrakenClient) -> Bool {
   let KrakenClient(handle) = client
   pair_store.count(handle.pair_store) > 0
-}
-
-/// Adds one client's interest in a symbol, including while disconnected or
-/// discovering instruments. Interested clients share one upstream subscription
-/// while the session is ready and the symbol is eligible.
-/// The request is handled asynchronously.
-pub fn subscribe(client: KrakenClient, symbol: String) -> Nil {
-  let KrakenClient(handle) = client
-  actor.send(handle.subject, session.Subscribe(symbol))
-}
-
-/// Removes one client's interest in a symbol, including while disconnected.
-/// Sends an upstream unsubscribe when the last reference to a requested ticker
-/// is removed. The request is handled asynchronously.
-pub fn unsubscribe(client: KrakenClient, symbol: String) -> Nil {
-  let KrakenClient(handle) = client
-  actor.send(handle.subject, session.Unsubscribe(symbol))
 }
 
 /// Replaces the calling process's ticker interests asynchronously. Each symbol
