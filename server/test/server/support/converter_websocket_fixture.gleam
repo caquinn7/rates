@@ -4,7 +4,8 @@ import gleam/erlang/process.{type Pid, type Subject}
 import gleam/json
 import gleam/list
 import gleam/option.{Some}
-import gleam/otp/actor.{type StartError}
+import gleam/otp/actor
+import gleam/set
 import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
@@ -46,13 +47,16 @@ pub fn kraken_subscriber_factory(
         process.send(subscribers, process.self())
         process.send(
           kraken.subject,
-          kraken_session.Subscribe(kraken_symbol.to_string(symbol)),
+          kraken_session.ReplaceTickerInterests(
+            process.self(),
+            set.from_list([kraken_symbol.to_string(symbol)]),
+          ),
         )
       },
-      unsubscribe: fn(symbol) {
+      unsubscribe: fn(_symbol) {
         process.send(
           kraken.subject,
-          kraken_session.Unsubscribe(kraken_symbol.to_string(symbol)),
+          kraken_session.ReplaceTickerInterests(process.self(), set.new()),
         )
       },
       check_for_price: fn(symbol) {
@@ -76,7 +80,7 @@ pub fn create_rate_subscriber(
   id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
   kraken_interface: KrakenInterface,
-) -> Result(RateSubscriber, StartError) {
+) -> actor.StartResult(RateSubscriber) {
   let currencies = [
     Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),
     Crypto(ethereum_id, "Ethereum", "ETH", Some(2)),
@@ -91,7 +95,7 @@ pub fn create_rate_subscriber(
       logger.new(),
     )
 
-  subscriber.new(id, reply_to, config)
+  subscriber.start(id, reply_to, config)
 }
 
 /// Subscribes to USD conversions for the supplied subscription and currency IDs.

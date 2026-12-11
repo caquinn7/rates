@@ -1,5 +1,6 @@
 import exception
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/http/request
 import gleam/httpc
@@ -164,7 +165,7 @@ pub fn market_route_returns_503_while_catalog_cleanup_is_pending_test() {
   )
   await_condition(fn() { publisher.is_ready(feed.publisher) })
 
-  websocket_fixture.stop_process(feed.application)
+  stop_supervisor_async(feed.supervisor)
   let resume_cleanup = unwrap(process.receive(cleanup, 1000))
   use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
 
@@ -356,9 +357,9 @@ pub fn feed_backs_off_after_each_worker_exit_test() {
   let restarted_publisher = await_publisher(feed.service)
   assert publisher.process_id(restarted_publisher)
     != publisher.process_id(first_publisher)
-  assert process.is_alive(feed.application)
+  assert process.is_alive(feed.supervisor)
 
-  websocket_fixture.stop_process(feed.application)
+  stop_supervisor(feed.supervisor)
   websocket_fixture.await_dead(restarted_catalog)
   websocket_fixture.await_dead(publisher.process_id(restarted_publisher))
   assert market_feed.current_publisher(feed.service) == None
@@ -612,7 +613,7 @@ fn assert_market_failure_preserves_converter(
 
 type MarketFixture {
   MarketFixture(
-    application: Pid,
+    supervisor: Pid,
     service: MarketFeed,
     publisher: Publisher,
     catalog: Pid,
@@ -641,63 +642,72 @@ fn with_market_fixture_on_shutdown(
   let started = process.new_subject()
   let fetches = process.new_subject()
   let listings_refreshes = process.new_subject()
-  let startup = process.new_subject()
-  let application =
-    process.spawn(fn() {
-      let service =
-        market_feed.start_with_catalog(logger.new(), fn(on_publish) {
-          let started_at = time.monotonic_time_ms()
-          let dependencies =
-            market_catalog.Dependencies(
-              fetch_listings: fn() {
-                let reply = process.new_subject()
-                process.send(fetches, reply)
-                process.new_selector()
-                |> process.select(reply)
-                |> process.selector_receive_forever
-              },
-              supports_symbol: pair_store.exists(kraken.pair_store, _),
-              get_price: price_store.get_price(kraken.price_store, _),
-              replace_ticker_interests: fn(symbols) {
-                process.send(
-                  kraken.subject,
-                  kraken_session.ReplaceTickerInterests(process.self(), symbols),
-                )
-              },
-              now_ms: time.system_time_ms,
-              on_publish:,
-            )
-          let scheduler = fn(delay, callback) {
-            case delay == 300_000 {
-              True -> {
-                process.send(listings_refreshes, callback)
-                fn() { Nil }
-              }
-              False -> cancel_kraken_refresh
-            }
-          }
-          market_catalog.start_with_dependencies(
-            dependencies,
-            logger.new(),
-            None,
-            Some(scheduler),
+  let config =
+    market_feed.Config(
+      start_catalog: fn(on_publish) {
+        let started_at = time.monotonic_time_ms()
+        let dependencies =
+          market_catalog.Dependencies(
+            fetch_listings: fn() {
+              let reply = process.new_subject()
+              process.send(fetches, reply)
+              process.new_selector()
+              |> process.select(reply)
+              |> process.selector_receive_forever
+            },
+            supports_symbol: pair_store.exists(kraken.pair_store, _),
+            get_price: price_store.get_price(kraken.price_store, _),
+            replace_ticker_interests: fn(symbols) {
+              process.send(
+                kraken.subject,
+                kraken_session.ReplaceTickerInterests(process.self(), symbols),
+              )
+            },
+            now_ms: time.system_time_ms,
+            on_publish:,
           )
-          |> result.map(fn(catalog) {
-            process.send(started, #(catalog.pid, started_at))
-            catalog
-          })
+        let scheduler = fn(delay, callback) {
+          case delay == 300_000 {
+            True -> {
+              process.send(listings_refreshes, callback)
+              fn() { Nil }
+            }
+            False -> cancel_kraken_refresh
+          }
+        }
+        market_catalog.start_with_dependencies(
+          dependencies,
+          logger.new(),
+          None,
+          Some(scheduler),
+        )
+        |> result.map(fn(catalog) {
+          process.send(started, #(catalog.pid, started_at))
+          catalog
         })
-        |> unwrap
+      },
+      logger: logger.new(),
+      schedule_retry: fn(delay, retry) {
+        let timer = process.send_after(retry, delay, Nil)
+        fn() {
+          let _ = process.cancel_timer(timer)
+          Nil
+        }
+      },
+      worker_restart_intensity: 3,
+      worker_restart_period_s: 60,
+      on_start_worker: None,
+    )
 
-      process.send(startup, service)
-      process.sleep_forever()
-    })
-  use <- exception.defer(fn() { websocket_fixture.stop_process(application) })
-  let service = unwrap(process.receive(startup, 1000))
+  let started_feed =
+    market_feed.start_supervised_with_config(market_feed.new_names(), config)
+    |> unwrap
+  use <- exception.defer(fn() { stop_supervisor(started_feed.pid) })
+  let service = started_feed.data
   let #(catalog, _) = unwrap(process.receive(started, 1000))
   let publisher = await_publisher(service)
   run(MarketFixture(
-    application,
+    started_feed.pid,
     service,
     publisher,
     catalog,
@@ -705,6 +715,22 @@ fn with_market_fixture_on_shutdown(
     fetches,
     listings_refreshes,
   ))
+}
+
+fn stop_supervisor(pid: Pid) -> Nil {
+  process.unlink(pid)
+  let monitor = process.monitor(pid)
+  process.send_abnormal_exit(pid, atom.create("shutdown"))
+  let _ =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(2000)
+  Nil
+}
+
+fn stop_supervisor_async(pid: Pid) -> Nil {
+  process.unlink(pid)
+  process.send_abnormal_exit(pid, atom.create("shutdown"))
 }
 
 fn await_publisher(service: MarketFeed) -> Publisher {
@@ -736,9 +762,9 @@ fn with_market_services(
   let cache_ready = process.new_subject()
   let cache_owner =
     process.spawn(fn() {
-      let cache =
-        unwrap(currency_symbol_cache.new(fn(_) { [] }, fn(_) { Error(Nil) }))
-      process.send(cache_ready, cache)
+      let started =
+        unwrap(currency_symbol_cache.start(fn(_) { [] }, fn(_) { Error(Nil) }))
+      process.send(cache_ready, started.data)
       process.sleep_forever()
     })
   use <- exception.defer(fn() { websocket_fixture.stop_process(cache_owner) })

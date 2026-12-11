@@ -1,3 +1,4 @@
+import exception
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/httpc
@@ -43,12 +44,19 @@ pub fn missing_data_reports_error_and_keeps_cache_available_test() {
       _ -> panic as "Unexpected symbol request"
     }
   }
-  let assert Ok(cache) =
-    currency_symbol_cache_factory.create(
+  let name = process.new_name("currency_symbol_cache_factory_test")
+  let assert Ok(started) =
+    currency_symbol_cache_factory.start_named(
+      name,
       repository,
       request_cryptos,
       process.send(errors, _),
     )
+  use <- exception.defer(fn() {
+    process.unlink(started.pid)
+    process.kill(started.pid)
+  })
+  let cache = started.data
 
   assert currency_symbol_cache.get_by_symbol(cache, "BAD") == Error(Nil)
   assert process.receive(errors, 1000) == Ok(ClientError(request_error))
@@ -75,12 +83,19 @@ pub fn symbol_request_timeout_reports_error_and_returns_lookup_failure_test() {
     assert symbol == Some("BTC")
     Error(timeout)
   }
-  let assert Ok(cache) =
-    currency_symbol_cache_factory.create(
+  let name = process.new_name("currency_symbol_cache_factory_test")
+  let assert Ok(started) =
+    currency_symbol_cache_factory.start_named(
+      name,
       repository,
       request_cryptos,
       process.send(subject, _),
     )
+  use <- exception.defer(fn() {
+    process.unlink(started.pid)
+    process.kill(started.pid)
+  })
+  let cache = started.data
 
   assert currency_symbol_cache.get_by_symbol(cache, "BTC") == Error(Nil)
   assert process.receive(subject, 1000) == Ok(ClientError(timeout))
