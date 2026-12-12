@@ -55,28 +55,36 @@ const default_worker_restart_period_s = 60
 /// teardown of `MarketCatalog` (5s) and `Publisher` (5s).
 const feed_shutdown_timeout_ms = 12_000
 
-/// Pre-allocated process names for the market feed supervision subtree.
+/// Poll interval while `FeedWorker` waits for a restarted `FeedRegistry` to
+/// publish its replacement inbox.
+const registry_reconnect_poll_ms = 10
+
+/// Pre-allocated names for the market feed supervision subtree.
 /// Allocate once at application startup and reuse across supervisor restarts
 /// to avoid creating new Erlang atoms on restart.
 pub opaque type Names {
   Names(
-    registry: process.Name(RegistryMessage),
-    factory: process.Name(factory.Message(Nil, Supervisor)),
+    registry: single_value_store.Name(RegistrySnapshot),
+    factory: Name(factory.Message(Nil, Supervisor)),
   )
 }
 
-/// Allocates the process names used by `FeedRegistry` and `FeedFactory`.
+/// Allocates the names used by `FeedRegistry` and `FeedFactory`.
 pub fn new_names() -> Names {
   Names(
-    registry: process.new_name("market_feed_registry"),
+    registry: single_value_store.new_name("market_feed_registry"),
     factory: process.new_name("market_feed_factory"),
   )
 }
 
-/// A handle to the market feed lookup that survives worker restarts and
-/// supervisor budget exhaustion.
+/// A handle to the market feed lookup that survives `FeedRegistry` restarts,
+/// worker restarts, and supervisor budget exhaustion.
 pub opaque type MarketFeed {
-  MarketFeed(publisher_store: SingleValueStore(PublisherState))
+  MarketFeed(store: SingleValueStore(RegistrySnapshot))
+}
+
+type RegistrySnapshot {
+  RegistrySnapshot(inbox: Subject(RegistryMessage), publisher: PublisherState)
 }
 
 type PublisherState {
@@ -99,13 +107,20 @@ pub type RetryScheduler =
 
 /// Messages handled by the `FeedRegistry` actor.
 type RegistryMessage {
-  /// Returns the stable `MarketFeed` lookup handle backed by this registry's
-  /// ETS table.
-  GetFeed(reply: Subject(MarketFeed))
-
   /// Registers a newly started `FeedWorker`. Deferred until any previous pair
   /// supervisor has fully exited.
-  ClaimWorker(worker: Pid, reply: Subject(Bool))
+  ClaimWorker(worker: Pid, supervisor_pid: Pid, reply: Subject(Bool))
+
+  /// Re-registers an already-running `FeedWorker` and `PairSupervisor` after
+  /// `FeedRegistry` restarts without disturbing the live pair or Mist.
+  ReclaimRunning(
+    worker: Pid,
+    pair_supervisor: Pid,
+    publisher: Publisher,
+    catalog_pid: Pid,
+    supervisor_pid: Pid,
+    reply: Subject(Bool),
+  )
 
   /// Registers a `PairSupervisor` before its workers start. Rejected if the
   /// worker is no longer active or a previous pair is still alive.
@@ -150,18 +165,35 @@ type WatchedSupervisor {
 }
 
 type PendingClaim {
-  PendingClaim(worker: Pid, monitor: Monitor, reply: Subject(Bool))
+  PendingClaim(
+    worker: Pid,
+    supervisor_pid: Pid,
+    monitor: Monitor,
+    reply: Subject(Bool),
+  )
 }
 
 type RegistryState {
   RegistryState(
-    publisher_store: SingleValueStore(PublisherState),
+    inbox: Subject(RegistryMessage),
+    store: SingleValueStore(RegistrySnapshot),
+    factory_name: Name(factory.Message(Nil, Supervisor)),
     logger: Logger,
     active_worker: Option(WatchedProcess),
     active_pair: Option(WatchedProcess),
     watched_supervisor: Option(WatchedSupervisor),
     pending_claims: List(PendingClaim),
   )
+}
+
+type ConnectedRegistry {
+  ConnectedRegistry(inbox: Subject(RegistryMessage), pid: Pid, monitor: Monitor)
+}
+
+type PairOutcome {
+  PairShutdown(process.ExitReason)
+  PairFailed(registry: Option(ConnectedRegistry), reason: String)
+  PairRestartOnRegistryLoss
 }
 
 /// Events handled by `FeedWorker` while supervising a `PairSupervisor`.
@@ -172,6 +204,9 @@ type WorkerEvent {
   /// A linked process exited; matched against the active `PairSupervisor`.
   LinkedProcessExited(ExitMessage)
 
+  /// The monitored `FeedRegistry` exited and must be reclaimed once restarted.
+  RegistryExited
+
   /// Scheduled retry delay elapsed.
   RetryReady
 }
@@ -179,8 +214,11 @@ type WorkerEvent {
 /// Looks up the current publisher while its worker, publisher, and catalog are
 /// all alive. A returned publisher still needs a snapshot to serve.
 pub fn current_publisher(feed: MarketFeed) -> Option(Publisher) {
-  case single_value_store.read(feed.publisher_store) {
-    Ok(Some(Running(worker, current, catalog_pid))) ->
+  case single_value_store.read(feed.store) {
+    Ok(Some(RegistrySnapshot(
+      publisher: Running(worker, current, catalog_pid),
+      ..,
+    ))) ->
       case
         process.is_alive(worker)
         && process.is_alive(publisher.process_id(current))
@@ -189,6 +227,7 @@ pub fn current_publisher(feed: MarketFeed) -> Option(Publisher) {
         True -> Some(current)
         False -> None
       }
+
     _ -> None
   }
 }
@@ -196,26 +235,33 @@ pub fn current_publisher(feed: MarketFeed) -> Option(Publisher) {
 /// Returns a child specification for the `FeedRegistry` actor registered under
 /// `names`.
 ///
-/// The registry owns the `Protected` ETS lookup table for `MarketFeed` and
-/// should be started before both `OptionalFeedSupervisor` and `Mist`.
+/// The registry owns the named `Protected` ETS lookup table for `MarketFeed`
+/// and should be started before both `OptionalFeedSupervisor` and `Mist`.
 pub fn supervised_registry(
   names: Names,
   logger: Logger,
 ) -> ChildSpecification(MarketFeed) {
-  supervision.worker(fn() { start_registry(names.registry, logger) })
+  supervision.worker(fn() { start_registry(names, logger) })
   |> supervision.restart(Permanent)
   |> supervision.timeout(feed_shutdown_timeout_ms)
 }
 
 fn start_registry(
-  name: Name(RegistryMessage),
+  names: Names,
   logger: Logger,
 ) -> actor.StartResult(MarketFeed) {
   let feed_logger = logger.with_source(logger, "market_feed")
 
   actor.new_with_initialiser(1000, fn(self) {
     process.trap_exits(True)
-    use publisher_store <- result.try(single_value_store.new(Protected))
+    use store <- result.try(single_value_store.new_named(
+      names.registry,
+      Protected,
+    ))
+    single_value_store.write(
+      store,
+      RegistrySnapshot(inbox: self, publisher: Unavailable),
+    )
     let selector =
       process.new_selector()
       |> process.select(self)
@@ -225,7 +271,9 @@ fn start_registry(
       })
 
     RegistryState(
-      publisher_store:,
+      inbox: self,
+      store:,
+      factory_name: names.factory,
       logger: feed_logger,
       active_worker: None,
       active_pair: None,
@@ -234,20 +282,18 @@ fn start_registry(
     )
     |> actor.initialised
     |> actor.selecting(selector)
-    |> actor.returning(MarketFeed(publisher_store:))
+    |> actor.returning(lookup_feed(names))
     |> Ok
   })
-  |> actor.named(name)
   |> actor.on_message(handle_registry_message)
   |> actor.start
 }
 
-/// Reads the stable `MarketFeed` handle from the running `FeedRegistry`
-/// registered under `names`. Panics if the registry is not running or does not
-/// reply within five seconds.
+/// Returns a stable `MarketFeed` lookup handle backed by the named ETS table
+/// owned by `FeedRegistry`. Survives `FeedRegistry` restarts without needing
+/// to be re-fetched.
 pub fn lookup_feed(names: Names) -> MarketFeed {
-  let subject = process.named_subject(names.registry)
-  process.call(subject, 5000, GetFeed)
+  MarketFeed(store: single_value_store.named(names.registry))
 }
 
 /// Builds the `OptionalFeedSupervisor` child specification for production use.
@@ -359,7 +405,7 @@ pub fn start_supervised_with_config(
 }
 
 fn start_feed_bootstrap(
-  registry_name: Name(RegistryMessage),
+  registry_name: single_value_store.Name(RegistrySnapshot),
   factory_name: Name(factory.Message(Nil, Supervisor)),
   feed_logger: Logger,
 ) -> actor.StartResult(Nil) {
@@ -374,14 +420,14 @@ fn start_feed_bootstrap(
     let feed_factory = factory.get_by_name(factory_name)
     case factory.start_child(feed_factory, Nil) {
       Ok(started) -> {
-        let registry = process.named_subject(registry_name)
-        case process.named(factory_name) {
-          Ok(factory_pid) ->
+        let store = single_value_store.named(registry_name)
+        case lookup_registry_inbox(store), process.named(factory_name) {
+          Ok(#(registry, _)), Ok(factory_pid) ->
             process.send(
               registry,
               WatchSupervisor(supervisor_pid: started.pid, factory_pid:),
             )
-          Error(Nil) -> Nil
+          _, _ -> Nil
         }
       }
       Error(error) -> {
@@ -396,7 +442,7 @@ fn start_feed_bootstrap(
 }
 
 fn start_feed_supervisor(
-  registry_name: Name(RegistryMessage),
+  registry_name: single_value_store.Name(RegistrySnapshot),
   config: Config,
 ) -> actor.StartResult(Supervisor) {
   let worker_child =
@@ -427,13 +473,26 @@ fn handle_registry_message(
   message: RegistryMessage,
 ) -> actor.Next(RegistryState, RegistryMessage) {
   case message {
-    GetFeed(reply) -> {
-      process.send(reply, MarketFeed(publisher_store: state.publisher_store))
-      actor.continue(state)
-    }
+    ClaimWorker(worker, supervisor_pid, reply) ->
+      actor.continue(handle_claim_worker(state, worker, supervisor_pid, reply))
 
-    ClaimWorker(worker, reply) ->
-      actor.continue(handle_claim_worker(state, worker, reply))
+    ReclaimRunning(
+      worker,
+      pair_supervisor,
+      current,
+      catalog_pid,
+      supervisor_pid,
+      reply,
+    ) ->
+      actor.continue(handle_reclaim_running(
+        state,
+        worker,
+        pair_supervisor,
+        current,
+        catalog_pid,
+        supervisor_pid,
+        reply,
+      ))
 
     RegisterPair(worker, supervisor, reply) ->
       actor.continue(handle_register_pair(state, worker, supervisor, reply))
@@ -441,8 +500,8 @@ fn handle_registry_message(
     PublishRunning(worker, current, catalog_pid) -> {
       case is_active_worker(state.active_worker, worker) {
         True ->
-          single_value_store.write(
-            state.publisher_store,
+          write_publisher(
+            state,
             Running(worker:, publisher: current, catalog_pid:),
           )
         False -> Nil
@@ -452,29 +511,14 @@ fn handle_registry_message(
 
     Withdraw(worker) -> {
       case is_active_worker(state.active_worker, worker) {
-        True -> single_value_store.write(state.publisher_store, Unavailable)
+        True -> write_publisher(state, Unavailable)
         False -> Nil
       }
       actor.continue(state)
     }
 
-    WatchSupervisor(supervisor_pid, factory_pid) -> {
-      let _ =
-        option.map(state.watched_supervisor, fn(w) {
-          process.demonitor_process(w.monitor)
-        })
-      let monitor = process.monitor(supervisor_pid)
-      actor.continue(
-        RegistryState(
-          ..state,
-          watched_supervisor: Some(WatchedSupervisor(
-            pid: supervisor_pid,
-            monitor:,
-            factory_pid:,
-          )),
-        ),
-      )
-    }
+    WatchSupervisor(supervisor_pid, factory_pid) ->
+      actor.continue(watch_supervisor(state, supervisor_pid, factory_pid))
 
     ProcessExited(process.ProcessDown(monitor, pid, reason)) ->
       actor.continue(handle_registry_down(state, monitor, pid, reason))
@@ -487,9 +531,51 @@ fn handle_registry_message(
   }
 }
 
+fn write_publisher(state: RegistryState, publisher: PublisherState) -> Nil {
+  single_value_store.write(
+    state.store,
+    RegistrySnapshot(inbox: state.inbox, publisher:),
+  )
+}
+
+fn watch_supervisor(
+  state: RegistryState,
+  supervisor_pid: Pid,
+  factory_pid: Pid,
+) -> RegistryState {
+  let _ =
+    option.map(state.watched_supervisor, fn(w) {
+      process.demonitor_process(w.monitor)
+    })
+  let monitor = process.monitor(supervisor_pid)
+  RegistryState(
+    ..state,
+    watched_supervisor: Some(WatchedSupervisor(
+      pid: supervisor_pid,
+      monitor:,
+      factory_pid:,
+    )),
+  )
+}
+
+fn ensure_watched_supervisor(
+  state: RegistryState,
+  supervisor_pid: Pid,
+) -> RegistryState {
+  case state.watched_supervisor {
+    Some(watched) if watched.pid == supervisor_pid -> state
+    _ ->
+      case process.named(state.factory_name) {
+        Ok(factory_pid) -> watch_supervisor(state, supervisor_pid, factory_pid)
+        Error(Nil) -> state
+      }
+  }
+}
+
 fn handle_claim_worker(
   state: RegistryState,
   worker: Pid,
+  supervisor_pid: Pid,
   reply: Subject(Bool),
 ) -> RegistryState {
   case process.is_alive(worker) {
@@ -498,7 +584,10 @@ fn handle_claim_worker(
       state
     }
     True -> {
-      let state = clear_dead_pair(state)
+      let state =
+        state
+        |> ensure_watched_supervisor(supervisor_pid)
+        |> clear_dead_pair
       case state.active_pair {
         None -> activate_worker(state, worker, reply)
         Some(_) -> {
@@ -506,11 +595,61 @@ fn handle_claim_worker(
           RegistryState(
             ..state,
             pending_claims: list.append(state.pending_claims, [
-              PendingClaim(worker:, monitor:, reply:),
+              PendingClaim(worker:, supervisor_pid:, monitor:, reply:),
             ]),
           )
         }
       }
+    }
+  }
+}
+
+fn handle_reclaim_running(
+  state: RegistryState,
+  worker: Pid,
+  pair_supervisor: Pid,
+  current: Publisher,
+  catalog_pid: Pid,
+  supervisor_pid: Pid,
+  reply: Subject(Bool),
+) -> RegistryState {
+  let state = clear_dead_pair(state)
+  let pair_can_claim = case state.active_pair {
+    Some(pair) -> pair.pid == pair_supervisor
+    None -> True
+  }
+  let all_alive =
+    process.is_alive(worker)
+    && process.is_alive(pair_supervisor)
+    && process.is_alive(publisher.process_id(current))
+    && process.is_alive(catalog_pid)
+
+  case pair_can_claim && all_alive {
+    True -> {
+      let state = ensure_watched_supervisor(state, supervisor_pid)
+      let _ =
+        option.map(state.active_worker, fn(previous) {
+          process.demonitor_process(previous.monitor)
+        })
+      let worker_monitor = process.monitor(worker)
+      let active_pair = case state.active_pair {
+        Some(pair) -> Some(pair)
+        None ->
+          Some(WatchedProcess(pair_supervisor, process.monitor(pair_supervisor)))
+      }
+      let state =
+        RegistryState(
+          ..state,
+          active_worker: Some(WatchedProcess(worker, worker_monitor)),
+          active_pair:,
+        )
+      write_publisher(state, Running(worker:, publisher: current, catalog_pid:))
+      process.send(reply, True)
+      state
+    }
+    False -> {
+      process.send(reply, False)
+      state
     }
   }
 }
@@ -564,7 +703,7 @@ fn handle_registry_down(
 ) -> RegistryState {
   let state = case state.active_worker {
     Some(active) if active.pid == pid && active.monitor == monitor -> {
-      single_value_store.write(state.publisher_store, Unavailable)
+      write_publisher(state, Unavailable)
       RegistryState(..state, active_worker: None)
     }
     _ -> state
@@ -572,7 +711,7 @@ fn handle_registry_down(
 
   let state = case state.active_pair {
     Some(pair) if pair.pid == pid && pair.monitor == monitor -> {
-      single_value_store.write(state.publisher_store, Unavailable)
+      write_publisher(state, Unavailable)
       RegistryState(..state, active_pair: None)
       |> admit_next_pending_claim
     }
@@ -581,7 +720,7 @@ fn handle_registry_down(
 
   let state = case state.watched_supervisor {
     Some(watched) if watched.pid == pid && watched.monitor == monitor -> {
-      single_value_store.write(state.publisher_store, Unavailable)
+      write_publisher(state, Unavailable)
       // When FeedFactory is still alive, the feed supervisor exited on its own
       // (for example after exhausting its restart budget) rather than as part
       // of normal RuntimeSupervisor teardown.
@@ -621,7 +760,10 @@ fn admit_next_pending_claim(state: RegistryState) -> RegistryState {
       process.demonitor_process(claim.monitor)
       let state = RegistryState(..state, pending_claims: rest)
       case process.is_alive(claim.worker) {
-        True -> activate_worker(state, claim.worker, claim.reply)
+        True ->
+          state
+          |> ensure_watched_supervisor(claim.supervisor_pid)
+          |> activate_worker(claim.worker, claim.reply)
         False -> {
           process.send(claim.reply, False)
           admit_next_pending_claim(state)
@@ -656,7 +798,7 @@ fn shutdown_registry(
   state: RegistryState,
   reason: process.ExitReason,
 ) -> actor.Next(RegistryState, RegistryMessage) {
-  single_value_store.write(state.publisher_store, Unavailable)
+  write_publisher(state, Unavailable)
   list.each(state.pending_claims, fn(claim) {
     process.demonitor_process(claim.monitor)
     process.send(claim.reply, False)
@@ -692,7 +834,7 @@ fn shutdown_registry(
 // -----------------------------------------------------------------------------
 
 fn start_feed_worker(
-  registry_name: Name(RegistryMessage),
+  registry_name: single_value_store.Name(RegistrySnapshot),
   config: Config,
 ) -> actor.StartResult(Nil) {
   let parent = process.self()
@@ -730,177 +872,454 @@ fn start_feed_worker(
 
 fn run_worker(
   parent: Pid,
-  registry_name: Name(RegistryMessage),
+  registry_name: single_value_store.Name(RegistrySnapshot),
   feed_logger: Logger,
   config: Config,
 ) -> Nil {
-  let registry = process.named_subject(registry_name)
-  let self = process.self()
-  let claim_reply = process.new_subject()
-  process.send(registry, ClaimWorker(self, claim_reply))
-
-  let claimed = await_worker_claim(parent, claim_reply)
-
-  case claimed {
-    Ok(True) ->
+  let registry_store = single_value_store.named(registry_name)
+  case connect_and_claim(registry_store, parent) {
+    Ok(Some(registry)) ->
       supervise_pairs(
         parent,
-        registry,
+        registry_store,
+        Some(registry),
         feed_logger,
         config,
         initial_retry_delay_ms,
       )
-    Ok(False) -> Nil
+    Ok(None) -> Nil
     Error(reason) -> worker_exit_with(reason)
+  }
+}
+
+fn lookup_registry_inbox(
+  store: SingleValueStore(RegistrySnapshot),
+) -> Result(#(Subject(RegistryMessage), Pid), Nil) {
+  case single_value_store.read(store) {
+    Ok(Some(RegistrySnapshot(inbox:, ..))) ->
+      case process.subject_owner(inbox) {
+        Ok(pid) ->
+          case process.is_alive(pid) {
+            True -> Ok(#(inbox, pid))
+            False -> Error(Nil)
+          }
+        Error(Nil) -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+fn await_registry_inbox(
+  store: SingleValueStore(RegistrySnapshot),
+  parent: Pid,
+) -> Result(#(Subject(RegistryMessage), Pid), process.ExitReason) {
+  case check_parent_exit(parent) {
+    Some(reason) -> Error(reason)
+    None ->
+      case lookup_registry_inbox(store) {
+        Ok(found) -> Ok(found)
+        Error(Nil) -> {
+          let selector =
+            process.new_selector()
+            |> process.select_trapped_exits(fn(exit) { exit })
+          case process.selector_receive(selector, registry_reconnect_poll_ms) {
+            Ok(ExitMessage(pid, reason)) if pid == parent -> Error(reason)
+            Ok(_) | Error(Nil) -> await_registry_inbox(store, parent)
+          }
+        }
+      }
+  }
+}
+
+type ClaimEvent {
+  ClaimReply(Bool)
+  ClaimRegistryDown
+  ClaimParentExit(process.ExitReason)
+  ClaimIgnore
+}
+
+fn connect_and_claim(
+  store: SingleValueStore(RegistrySnapshot),
+  parent: Pid,
+) -> Result(Option(ConnectedRegistry), process.ExitReason) {
+  use #(inbox, pid) <- result.try(await_registry_inbox(store, parent))
+  let monitor = process.monitor(pid)
+  let claim_reply = process.new_subject()
+  process.send(inbox, ClaimWorker(process.self(), parent, claim_reply))
+
+  case await_worker_claim(parent, claim_reply, monitor) {
+    ClaimReply(True) -> Ok(Some(ConnectedRegistry(inbox:, pid:, monitor:)))
+    ClaimReply(False) -> {
+      process.demonitor_process(monitor)
+      Ok(None)
+    }
+    ClaimRegistryDown -> connect_and_claim(store, parent)
+    ClaimParentExit(reason) -> {
+      process.demonitor_process(monitor)
+      Error(reason)
+    }
+    ClaimIgnore -> connect_and_claim(store, parent)
   }
 }
 
 fn await_worker_claim(
   parent: Pid,
   claim_reply: Subject(Bool),
-) -> Result(Bool, process.ExitReason) {
+  registry_monitor: Monitor,
+) -> ClaimEvent {
   let selector =
     process.new_selector()
-    |> process.select_map(claim_reply, fn(granted) { Ok(Some(granted)) })
+    |> process.select_map(claim_reply, ClaimReply)
+    |> process.select_specific_monitor(registry_monitor, fn(_) {
+      ClaimRegistryDown
+    })
     |> process.select_trapped_exits(fn(exit) {
       case exit.pid == parent {
-        True -> Error(exit.reason)
-        False -> Ok(None)
+        True -> ClaimParentExit(exit.reason)
+        False -> ClaimIgnore
       }
     })
 
   case process.selector_receive_forever(selector) {
-    Ok(Some(granted)) -> Ok(granted)
-    Ok(None) -> await_worker_claim(parent, claim_reply)
-    Error(reason) -> Error(reason)
+    ClaimIgnore -> await_worker_claim(parent, claim_reply, registry_monitor)
+    event -> event
+  }
+}
+
+fn registry_is_down(monitor: Monitor) -> Bool {
+  let selector =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { True })
+
+  case process.selector_receive(selector, 0) {
+    Ok(True) -> True
+    _ -> False
+  }
+}
+
+fn withdraw_if_connected(registry: Option(ConnectedRegistry)) -> Nil {
+  case registry {
+    Some(conn) -> process.send(conn.inbox, Withdraw(process.self()))
+    None -> Nil
   }
 }
 
 fn supervise_pairs(
   parent: Pid,
-  registry: Subject(RegistryMessage),
+  registry_store: SingleValueStore(RegistrySnapshot),
+  registry: Option(ConnectedRegistry),
   feed_logger: Logger,
   config: Config,
   retry_delay_ms: Int,
 ) -> Nil {
   case check_parent_exit(parent) {
     Some(reason) -> {
-      process.send(registry, Withdraw(process.self()))
+      withdraw_if_connected(registry)
       worker_exit_with(reason)
     }
     None -> {
-      let started_at = time.monotonic_time_ms()
-      let outcome = case single_value_store.new(Public) {
-        Error(reason) -> Ok("Market feed handoff store failed: " <> reason)
-        Ok(handoff) -> {
-          let pair_started = process.new_subject()
-          let supervisor =
-            pair_supervisor(
-              registry,
-              process.self(),
-              config.start_catalog,
-              handoff,
-              pair_started,
-            )
-          let result = case static_supervisor.start(supervisor) {
-            Ok(started) -> {
-              // Handoff is complete once both child start callbacks return.
-              single_value_store.delete(handoff)
-              let #(current, catalog_pid) =
-                process.receive_forever(pair_started)
-              case check_parent_exit(parent) {
-                Some(reason) -> {
-                  drain_pair_supervisor(registry, started.pid)
-                  Error(reason)
-                }
-                None -> {
-                  process.send(
-                    registry,
-                    PublishRunning(process.self(), current, catalog_pid),
-                  )
-                  case await_pair_or_parent_exit(parent, started.pid) {
-                    ShutdownRequested(reason) -> {
-                      drain_pair_supervisor(registry, started.pid)
-                      Error(reason)
-                    }
-                    LinkedProcessExited(exit) -> {
-                      process.send(registry, Withdraw(process.self()))
-                      Ok(string.inspect(exit.reason))
-                    }
-                    RetryReady -> Ok("unexpected retry")
-                  }
-                }
-              }
-            }
-            Error(error) -> {
-              single_value_store.delete(handoff)
-              process.send(registry, Withdraw(process.self()))
-              Ok(string.inspect(error))
-            }
+      let live_registry = case registry {
+        Some(conn) ->
+          case registry_is_down(conn.monitor) {
+            True -> None
+            False -> Some(conn)
           }
-          result
-        }
+        None -> None
       }
 
-      case outcome {
-        Error(reason) -> worker_exit_with(reason)
-        Ok(failure_reason) ->
-          case check_parent_exit(parent) {
-            Some(reason) -> worker_exit_with(reason)
-            None -> {
-              feed_logger
-              |> logger.with("reason", failure_reason)
-              |> logger.error("Market feed supervisor failed. Retrying")
+      let ensured = case live_registry {
+        Some(conn) -> Ok(Some(conn))
+        None -> connect_and_claim(registry_store, parent)
+      }
 
-              let delay =
-                retry_delay(
-                  time.monotonic_time_ms() - started_at,
-                  retry_delay_ms,
-                )
-              let retry = process.new_subject()
-              let cancel_retry = config.schedule_retry(delay, retry)
-              case await_retry_or_parent_exit(parent, retry) {
-                ShutdownRequested(reason) -> {
-                  cancel_retry()
-                  worker_exit_with(reason)
-                }
-                RetryReady ->
-                  supervise_pairs(
-                    parent,
-                    registry,
-                    feed_logger,
-                    config,
-                    next_retry_delay(delay),
-                  )
-                LinkedProcessExited(_) ->
-                  supervise_pairs(
-                    parent,
-                    registry,
-                    feed_logger,
-                    config,
-                    next_retry_delay(delay),
-                  )
-              }
-            }
-          }
+      case ensured {
+        Ok(None) -> Nil
+        Ok(Some(conn)) ->
+          run_pair_attempt(
+            parent,
+            registry_store,
+            conn,
+            feed_logger,
+            config,
+            retry_delay_ms,
+          )
+        Error(reason) -> worker_exit_with(reason)
       }
     }
   }
 }
 
+fn run_pair_attempt(
+  parent: Pid,
+  registry_store: SingleValueStore(RegistrySnapshot),
+  conn: ConnectedRegistry,
+  feed_logger: Logger,
+  config: Config,
+  retry_delay_ms: Int,
+) -> Nil {
+  let started_at = time.monotonic_time_ms()
+  let outcome = case single_value_store.new(Public) {
+    Ok(handoff) -> {
+      let pair_started = process.new_subject()
+      let supervisor =
+        pair_supervisor(
+          conn,
+          process.self(),
+          config.start_catalog,
+          handoff,
+          pair_started,
+        )
+      case static_supervisor.start(supervisor) {
+        Ok(started) -> {
+          // Handoff is complete once both child start callbacks return.
+          single_value_store.delete(handoff)
+          let #(current, catalog_pid) = process.receive_forever(pair_started)
+          case check_parent_exit(parent) {
+            Some(reason) -> {
+              drain_pair_supervisor(Some(conn), started.pid)
+              PairShutdown(reason)
+            }
+            None -> {
+              process.send(
+                conn.inbox,
+                PublishRunning(process.self(), current, catalog_pid),
+              )
+              supervise_running_pair(
+                parent,
+                registry_store,
+                conn,
+                started.pid,
+                current,
+                catalog_pid,
+              )
+            }
+          }
+        }
+        Error(error) -> {
+          single_value_store.delete(handoff)
+          case registry_is_down(conn.monitor) {
+            True -> PairRestartOnRegistryLoss
+            False -> {
+              process.send(conn.inbox, Withdraw(process.self()))
+              PairFailed(Some(conn), string.inspect(error))
+            }
+          }
+        }
+      }
+    }
+    Error(reason) ->
+      PairFailed(Some(conn), "Market feed handoff store failed: " <> reason)
+  }
+
+  case outcome {
+    PairShutdown(reason) -> worker_exit_with(reason)
+    PairRestartOnRegistryLoss ->
+      supervise_pairs(
+        parent,
+        registry_store,
+        None,
+        feed_logger,
+        config,
+        retry_delay_ms,
+      )
+    PairFailed(next_registry, failure_reason) ->
+      case check_parent_exit(parent) {
+        Some(reason) -> worker_exit_with(reason)
+        None -> {
+          feed_logger
+          |> logger.with("reason", failure_reason)
+          |> logger.error("Market feed supervisor failed. Retrying")
+
+          let delay =
+            retry_delay(time.monotonic_time_ms() - started_at, retry_delay_ms)
+          let retry = process.new_subject()
+          let cancel_retry = config.schedule_retry(delay, retry)
+          case await_retry_or_parent_exit(parent, retry, next_registry) {
+            Ok(retry_registry) ->
+              supervise_pairs(
+                parent,
+                registry_store,
+                retry_registry,
+                feed_logger,
+                config,
+                next_retry_delay(delay),
+              )
+            Error(reason) -> {
+              cancel_retry()
+              worker_exit_with(reason)
+            }
+          }
+        }
+      }
+  }
+}
+
+fn supervise_running_pair(
+  parent: Pid,
+  registry_store: SingleValueStore(RegistrySnapshot),
+  conn: ConnectedRegistry,
+  supervisor_pid: Pid,
+  current: Publisher,
+  catalog_pid: Pid,
+) -> PairOutcome {
+  case await_pair_or_parent_exit(parent, supervisor_pid, conn.monitor) {
+    ShutdownRequested(reason) -> {
+      drain_pair_supervisor(Some(conn), supervisor_pid)
+      PairShutdown(reason)
+    }
+    LinkedProcessExited(exit) -> {
+      process.send(conn.inbox, Withdraw(process.self()))
+      PairFailed(Some(conn), string.inspect(exit.reason))
+    }
+    RegistryExited ->
+      reclaim_running_pair(
+        parent,
+        registry_store,
+        supervisor_pid,
+        current,
+        catalog_pid,
+      )
+    RetryReady -> PairFailed(Some(conn), "unexpected retry")
+  }
+}
+
+type ReclaimEvent {
+  ReclaimReply(Bool)
+  ReclaimRegistryDown
+  ReclaimParentExit(process.ExitReason)
+  ReclaimPairExit(ExitMessage)
+  ReclaimIgnore
+}
+
+fn reclaim_running_pair(
+  parent: Pid,
+  registry_store: SingleValueStore(RegistrySnapshot),
+  supervisor_pid: Pid,
+  current: Publisher,
+  catalog_pid: Pid,
+) -> PairOutcome {
+  case lookup_registry_inbox(registry_store) {
+    Ok(#(inbox, pid)) -> {
+      let monitor = process.monitor(pid)
+      let reply = process.new_subject()
+      process.send(
+        inbox,
+        ReclaimRunning(
+          worker: process.self(),
+          pair_supervisor: supervisor_pid,
+          publisher: current,
+          catalog_pid:,
+          supervisor_pid: parent,
+          reply:,
+        ),
+      )
+      case await_reclaim_reply(parent, supervisor_pid, reply, monitor) {
+        ReclaimReply(True) ->
+          supervise_running_pair(
+            parent,
+            registry_store,
+            ConnectedRegistry(inbox:, pid:, monitor:),
+            supervisor_pid,
+            current,
+            catalog_pid,
+          )
+        ReclaimReply(False) -> {
+          process.demonitor_process(monitor)
+          drain_pair_supervisor(None, supervisor_pid)
+          PairFailed(None, "Market feed registry rejected pair reclaim")
+        }
+        ReclaimRegistryDown ->
+          reclaim_running_pair(
+            parent,
+            registry_store,
+            supervisor_pid,
+            current,
+            catalog_pid,
+          )
+        ReclaimParentExit(reason) -> {
+          process.demonitor_process(monitor)
+          drain_pair_supervisor(None, supervisor_pid)
+          PairShutdown(reason)
+        }
+        ReclaimPairExit(exit) -> {
+          process.demonitor_process(monitor)
+          PairFailed(None, string.inspect(exit.reason))
+        }
+        ReclaimIgnore ->
+          reclaim_running_pair(
+            parent,
+            registry_store,
+            supervisor_pid,
+            current,
+            catalog_pid,
+          )
+      }
+    }
+
+    Error(Nil) -> {
+      let selector =
+        process.new_selector()
+        |> process.select_trapped_exits(fn(exit) { exit })
+      case process.selector_receive(selector, registry_reconnect_poll_ms) {
+        Ok(ExitMessage(pid, reason)) if pid == parent -> {
+          drain_pair_supervisor(None, supervisor_pid)
+          PairShutdown(reason)
+        }
+        Ok(ExitMessage(pid, _) as exit) if pid == supervisor_pid ->
+          PairFailed(None, string.inspect(exit.reason))
+        Ok(_) | Error(Nil) ->
+          reclaim_running_pair(
+            parent,
+            registry_store,
+            supervisor_pid,
+            current,
+            catalog_pid,
+          )
+      }
+    }
+  }
+}
+
+fn await_reclaim_reply(
+  parent: Pid,
+  supervisor_pid: Pid,
+  reply: Subject(Bool),
+  registry_monitor: Monitor,
+) -> ReclaimEvent {
+  let selector =
+    process.new_selector()
+    |> process.select_map(reply, ReclaimReply)
+    |> process.select_specific_monitor(registry_monitor, fn(_) {
+      ReclaimRegistryDown
+    })
+    |> process.select_trapped_exits(fn(exit) {
+      case exit.pid == parent, exit.pid == supervisor_pid {
+        True, _ -> ReclaimParentExit(exit.reason)
+        _, True -> ReclaimPairExit(exit)
+        _, _ -> ReclaimIgnore
+      }
+    })
+
+  case process.selector_receive_forever(selector) {
+    ReclaimIgnore ->
+      await_reclaim_reply(parent, supervisor_pid, reply, registry_monitor)
+    event -> event
+  }
+}
+
 fn drain_pair_supervisor(
-  registry: Subject(RegistryMessage),
+  registry: Option(ConnectedRegistry),
   supervisor_pid: Pid,
 ) -> Nil {
   // Withdraw before waiting for catalog cleanup so /ws/market returns 503
   // immediately during shutdown.
-  process.send(registry, Withdraw(process.self()))
+  withdraw_if_connected(registry)
   process.send_abnormal_exit(supervisor_pid, atom.create("shutdown"))
   await_supervisor_exit(supervisor_pid)
 }
 
 fn pair_supervisor(
-  registry: Subject(RegistryMessage),
+  registry: ConnectedRegistry,
   worker: Pid,
   start_catalog: CatalogStarter,
   publisher_handoff: SingleValueStore(Publisher),
@@ -909,9 +1328,16 @@ fn pair_supervisor(
   let publisher_child =
     supervision.worker(fn() {
       let reply = process.new_subject()
-      process.send(registry, RegisterPair(worker, process.self(), reply))
+      let reg_monitor = process.monitor(registry.pid)
+      process.send(registry.inbox, RegisterPair(worker, process.self(), reply))
+      let registered =
+        process.new_selector()
+        |> process.select(reply)
+        |> process.select_specific_monitor(reg_monitor, fn(_) { False })
+        |> process.selector_receive(1000)
+      process.demonitor_process(reg_monitor)
       use <- bool.guard(
-        process.receive(reply, 1000) != Ok(True),
+        registered != Ok(True),
         Error(actor.InitFailed("Market feed pair registration failed")),
       )
 
@@ -963,16 +1389,28 @@ fn check_parent_exit(parent: Pid) -> Option(process.ExitReason) {
   }
 }
 
-fn await_pair_or_parent_exit(parent: Pid, supervisor_pid: Pid) -> WorkerEvent {
+fn await_pair_or_parent_exit(
+  parent: Pid,
+  supervisor_pid: Pid,
+  registry_monitor: Monitor,
+) -> WorkerEvent {
   let selector =
     process.new_selector()
-    |> process.select_trapped_exits(fn(exit) { exit })
+    |> process.select_specific_monitor(registry_monitor, fn(_) {
+      RegistryExited
+    })
+    |> process.select_trapped_exits(fn(exit) {
+      case exit.pid == parent, exit.pid == supervisor_pid {
+        True, _ -> ShutdownRequested(exit.reason)
+        _, True -> LinkedProcessExited(exit)
+        _, _ -> RetryReady
+      }
+    })
 
   case process.selector_receive_forever(selector) {
-    ExitMessage(pid, reason) if pid == parent -> ShutdownRequested(reason)
-    ExitMessage(pid, _) as exit if pid == supervisor_pid ->
-      LinkedProcessExited(exit)
-    ExitMessage(_, _) -> await_pair_or_parent_exit(parent, supervisor_pid)
+    RetryReady ->
+      await_pair_or_parent_exit(parent, supervisor_pid, registry_monitor)
+    event -> event
   }
 }
 
@@ -987,7 +1425,11 @@ fn await_supervisor_exit(supervisor_pid: Pid) -> Nil {
   }
 }
 
-fn await_retry_or_parent_exit(parent: Pid, retry: Subject(Nil)) -> WorkerEvent {
+fn await_retry_or_parent_exit(
+  parent: Pid,
+  retry: Subject(Nil),
+  registry: Option(ConnectedRegistry),
+) -> Result(Option(ConnectedRegistry), process.ExitReason) {
   let selector =
     process.new_selector()
     |> process.select_map(retry, fn(_) { RetryReady })
@@ -998,9 +1440,19 @@ fn await_retry_or_parent_exit(parent: Pid, retry: Subject(Nil)) -> WorkerEvent {
       }
     })
 
+  let selector = case registry {
+    Some(conn) ->
+      selector
+      |> process.select_specific_monitor(conn.monitor, fn(_) { RegistryExited })
+    None -> selector
+  }
+
   case process.selector_receive_forever(selector) {
-    LinkedProcessExited(_) -> await_retry_or_parent_exit(parent, retry)
-    event -> event
+    RetryReady -> Ok(registry)
+    ShutdownRequested(reason) -> Error(reason)
+    RegistryExited -> await_retry_or_parent_exit(parent, retry, None)
+    LinkedProcessExited(_) ->
+      await_retry_or_parent_exit(parent, retry, registry)
   }
 }
 

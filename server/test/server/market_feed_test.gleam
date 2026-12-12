@@ -418,6 +418,26 @@ pub fn exhausting_worker_restart_budget_logs_and_keeps_registry_alive_test() {
   assert process.receive(fixture.attempts, 150) == Error(Nil)
 }
 
+pub fn registry_crash_during_retry_reclaims_replacement_registry_test() {
+  use fixture <- with_feed
+  let #(_, pending) = fail_first_catalog_attempt(fixture)
+  let assert [first_registry] = monitoring_processes(pending.worker)
+  process.send(pending.resume, fn() { Nil })
+
+  let scheduled = receive(fixture.scheduled_retries, 1000)
+  kill_process(first_registry)
+  process.send(scheduled.resume, Nil)
+
+  let next_attempt = receive(fixture.attempts, 1000)
+  assert attempt_worker(next_attempt) == pending.worker
+  let assert [second_registry] = monitoring_processes(pending.worker)
+  assert second_registry != first_registry
+  process.send(next_attempt.reply, start_catalog)
+
+  let _ = await_ready_publisher(fixture.feed)
+  Nil
+}
+
 fn await_error_log(logs: Subject(LogEntry), expected: String) -> Bool {
   case process.receive(logs, 1000) {
     Ok(entry) if entry.level == glight.Error && entry.message == expected -> True

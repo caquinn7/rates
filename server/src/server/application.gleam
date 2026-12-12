@@ -307,7 +307,6 @@ pub fn pid(app: Application) -> Pid {
 /// idempotent when called repeatedly.
 pub fn stop(app: Application) -> Nil {
   case process.subject_owner(app.controller) {
-    Error(Nil) -> Nil
     Ok(controller_pid) -> {
       let monitor = process.monitor(controller_pid)
       let reply = process.new_subject()
@@ -320,6 +319,7 @@ pub fn stop(app: Application) -> Nil {
       process.demonitor_process(monitor)
       Nil
     }
+    Error(Nil) -> Nil
   }
 }
 
@@ -484,11 +484,12 @@ fn start_runtime_supervisor(
 fn start_service_registry(
   name: Name(RegistryMessage),
 ) -> actor.StartResult(Subject(RegistryMessage)) {
-  actor.new(RegistryState(
+  RegistryState(
     currency_repository: None,
     currency_symbol_cache: None,
     kraken_client: None,
-  ))
+  )
+  |> actor.new
   |> actor.named(name)
   |> actor.on_message(handle_registry_message)
   |> actor.start
