@@ -99,7 +99,8 @@ fn handle_text(
             }
             Error(_) ->
               create_rate_subscriber(id, subject)
-              |> result.map(fn(subscriber) {
+              |> result.map(fn(started) {
+                let subscriber = started.data
                 rate_subscriber.subscribe(subscriber, request.rate_request)
                 dict.insert(subscribers, id, subscriber)
               })

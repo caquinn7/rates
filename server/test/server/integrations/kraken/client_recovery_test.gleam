@@ -1,5 +1,7 @@
 import exception
 import gleam/dict
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/json
@@ -21,6 +23,8 @@ import server/integrations/kraken/internal/session.{
 }
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
+import server/integrations/kraken/symbol as kraken_symbol
+import server/rates/internal/kraken_interface
 import server/support/kraken_fixture
 import server/utils/logger.{type LogEntry, LogEntry}
 import server/utils/retry
@@ -438,16 +442,16 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
     kraken_fixture.Accept(False),
   ])
   let second_logs = process.new_subject()
-  let second_owner = process.new_subject()
   let second_logger =
     logger.new_with_sink(glight.Info, process.send(second_logs, _))
-  let create_store = fn() {
-    process.send(second_owner, process.self())
-    price_store.new()
-  }
-  let second =
-    unwrap(kraken_client.new_with_url(second_logger, create_store, second_url))
-  let second_pid = unwrap(process.receive(second_owner, 1000))
+  let started_second =
+    unwrap(kraken_client.start_with_url(
+      second_logger,
+      price_store.new,
+      second_url,
+    ))
+  let second = started_second.data
+  let second_pid = started_second.pid
   use <- exception.defer(fn() { kraken_fixture.stop_process(second_pid) })
 
   let second_socket = kraken_fixture.await_open(second_fixture, 0)
@@ -463,7 +467,7 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
   let _ = kraken_fixture.await_ready(second_logs, second_pid, 0)
   assert !kraken_client.has_supported_pairs(second)
 
-  kraken_client.subscribe(second, symbol)
+  kraken_client.replace_ticker_interests(second, set.from_list([symbol]))
   process.send(
     second_socket.control,
     kraken_fixture.Send(
@@ -1216,6 +1220,80 @@ pub fn shutdown_during_reconnect_handshake_cleans_up_the_attempt_test() {
 
   await_dead(worker, 150)
   await_dead(socket, 150)
+}
+
+pub fn supervisor_shutdown_stops_active_worker_and_exits_with_shutdown_test() {
+  use fixture, url <- kraken_fixture.with_server([
+    kraken_fixture.Accept(True),
+    kraken_fixture.DelayedAccept(200),
+  ])
+  use client, first, _ <- kraken_fixture.with_client(
+    fixture,
+    url,
+    kraken_fixture.config(),
+  )
+
+  process.send(first.control, kraken_fixture.Close)
+  let _ = await_attempt(fixture, 1)
+
+  let assert [worker] = monitored_processes(client.pid)
+  let assert [socket] = linked_processes(worker)
+
+  process.unlink(client.pid)
+  let monitor = process.monitor(client.pid)
+  let shutdown = atom.create("shutdown")
+  process.send_abnormal_exit(client.pid, shutdown)
+
+  let down =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down })
+    |> process.selector_receive(1000)
+
+  let assert Ok(process.ProcessDown(_, _, process.Abnormal(reason))) = down
+  assert decode.run(reason, atom.decoder()) == Ok(shutdown)
+  assert !process.is_alive(worker)
+  await_dead(socket, 150)
+}
+
+pub fn kraken_interface_releases_ticker_interest_when_subscriber_exits_test() {
+  use fixture, url <- kraken_fixture.with_server([])
+  let assert Ok(started) =
+    kraken_client.start_with_config(
+      logger.new(),
+      price_store.new,
+      url,
+      kraken_fixture.config(),
+    )
+  use <- exception.defer(fn() { kraken_fixture.stop_process(started.pid) })
+
+  let _ = kraken_fixture.await_open(fixture, 0)
+  let assert Ok(Nil) =
+    retry.attempt(
+      fn() {
+        case kraken_client.has_supported_pairs(started.data) {
+          True -> Ok(Nil)
+          False -> Error(Nil)
+        }
+      },
+      100,
+      10,
+    )
+
+  let interface = kraken_interface.new(started.data)
+  let assert Ok(symbol) = interface.get_kraken_symbol(#(1, 2781))
+  assert kraken_symbol.to_string(symbol) == "BTC/USD"
+
+  let owner =
+    process.spawn_unlinked(fn() {
+      interface.subscribe(symbol)
+      process.sleep_forever()
+    })
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(fixture.requests)
+
+  kraken_fixture.stop_process(owner)
+  let assert kraken_fixture.TickerUnsubscribe(["BTC/USD"], _) =
+    kraken_fixture.await_ticker_request(fixture.requests)
 }
 
 pub fn normal_close_preserves_cache_counts_and_ignores_old_connection_events_test() {

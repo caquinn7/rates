@@ -1,3 +1,4 @@
+import gleam/set
 import server/integrations/kraken/client.{type KrakenClient}
 import server/integrations/kraken/price_store.{type PriceEntry}
 import server/integrations/kraken/symbol.{type KrakenSymbol}
@@ -23,19 +24,21 @@ pub type KrakenInterface {
 
 /// Creates an interface backed by one Kraken session. Missing prices are retried
 /// up to five times with a 50 ms delay between attempts.
+///
+/// Uses process-monitored ticker interest so subscriber exits release upstream
+/// Kraken interest automatically even when graceful unsubscribe does not run.
 pub fn new(client: KrakenClient) -> KrakenInterface {
   let get_kraken_symbol = symbol.new(_, client.supports_symbol(client, _))
 
   let subscribe = fn(kraken_symbol) {
-    kraken_symbol
-    |> symbol.to_string
-    |> client.subscribe(client, _)
+    client.replace_ticker_interests(
+      client,
+      set.from_list([symbol.to_string(kraken_symbol)]),
+    )
   }
 
-  let unsubscribe = fn(kraken_symbol) {
-    kraken_symbol
-    |> symbol.to_string
-    |> client.unsubscribe(client, _)
+  let unsubscribe = fn(_kraken_symbol) {
+    client.replace_ticker_interests(client, set.new())
   }
 
   let check_for_price = fn(kraken_symbol) {

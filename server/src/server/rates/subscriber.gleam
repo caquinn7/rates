@@ -10,8 +10,7 @@ import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
 import gleam/int
 import gleam/option.{type Option, None, Some}
-import gleam/otp/actor.{type Initialised, type Next, type StartError}
-import gleam/result
+import gleam/otp/actor.{type Initialised, type Next}
 import server/rates/internal/rate_source_strategy.{
   type KrakenFallbackReason, type RateSourceStrategy, CmcStrategy,
   KrakenStrategy, PriceUnavailable, ReciprocalOutOfRange, StrategyConfig,
@@ -83,37 +82,40 @@ type State {
   )
 }
 
-/// Starts an actor; call `subscribe` to begin fetching a currency pair.
+/// Starts a linked subscriber actor, returning both the actor PID and
+/// subscriber handle; call `subscribe` to begin fetching a currency pair.
 /// Sends results to `reply_to` paired with the returned subscriber handle.
 ///
 /// Kraken refreshes use the base interval from the validated config.
 /// CMC refreshes wait at least 30 seconds, retaining longer configured intervals.
-/// Returns `Error(StartError)` if actor initialization fails.
-pub fn new(
+/// Returns `Error(actor.StartError)` if actor initialization fails.
+pub fn start(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
   config: SubscriberConfig,
-) -> Result(RateSubscriber, StartError) {
-  start(subscription_id, reply_to, config, None)
+) -> actor.StartResult(RateSubscriber) {
+  do_start(subscription_id, reply_to, config, None)
 }
 
-/// Creates a subscriber with custom scheduling, for example a manually advanced
-/// scheduler in tests. Source selection and interval policy are unchanged.
-pub fn new_with_scheduler(
+/// Starts a linked subscriber actor with custom scheduling, for example a
+/// manually advanced scheduler in tests. Source selection and interval policy
+/// are unchanged.
+@internal
+pub fn start_with_scheduler(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
   config: SubscriberConfig,
   scheduler: Scheduler,
-) -> Result(RateSubscriber, StartError) {
-  start(subscription_id, reply_to, config, Some(scheduler))
+) -> actor.StartResult(RateSubscriber) {
+  do_start(subscription_id, reply_to, config, Some(scheduler))
 }
 
-fn start(
+fn do_start(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
   config: SubscriberConfig,
   scheduler: Option(Scheduler),
-) -> Result(RateSubscriber, StartError) {
+) -> actor.StartResult(RateSubscriber) {
   actor.new_with_initialiser(100, initialiser(
     _,
     subscription_id,
@@ -122,7 +124,6 @@ fn start(
   ))
   |> actor.on_message(fn(state, msg) { handle_msg(config, state, msg) })
   |> actor.start
-  |> result.map(fn(started) { started.data })
 }
 
 fn initialiser(

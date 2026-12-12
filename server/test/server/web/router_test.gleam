@@ -85,8 +85,8 @@ fn with_router(run: fn(String, Subject(CacheCall)) -> a) -> a {
   let cache_ready = process.new_subject()
   let cache_owner =
     process.spawn(fn() {
-      let assert Ok(cache) =
-        currency_symbol_cache.new(
+      let assert Ok(started) =
+        currency_symbol_cache.start(
           fn(symbol) {
             process.send(cache_calls, Read(symbol))
             [fixture_currency(symbol)]
@@ -96,7 +96,7 @@ fn with_router(run: fn(String, Subject(CacheCall)) -> a) -> a {
             Error(Nil)
           },
         )
-      process.send(cache_ready, cache)
+      process.send(cache_ready, started.data)
       process.sleep_forever()
     })
   use <- exception.defer(fn() { stop_process(cache_owner) })

@@ -468,11 +468,11 @@ fn with_cmc_provider(
         logger.new(),
       )
 
-    use target <- result.try(
-      subscriber.new_with_scheduler(id, reply_to, config, fn(_, _) { Nil }),
+    use started <- result.try(
+      subscriber.start_with_scheduler(id, reply_to, config, fn(_, _) { Nil }),
     )
-    process.send(reply_targets, #(target, reply_to))
-    Ok(target)
+    process.send(reply_targets, #(started.data, reply_to))
+    Ok(started)
   }
 
   use url <- with_application_factory(factory, socket_logger)
