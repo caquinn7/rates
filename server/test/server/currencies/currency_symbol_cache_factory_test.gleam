@@ -44,7 +44,7 @@ pub fn missing_data_reports_error_and_keeps_cache_available_test() {
       _ -> panic as "Unexpected symbol request"
     }
   }
-  let name = process.new_name("currency_symbol_cache_factory_test")
+  let name = currency_symbol_cache.new_name()
   let assert Ok(started) =
     currency_symbol_cache_factory.start_named(
       name,
@@ -83,7 +83,7 @@ pub fn symbol_request_timeout_reports_error_and_returns_lookup_failure_test() {
     assert symbol == Some("BTC")
     Error(timeout)
   }
-  let name = process.new_name("currency_symbol_cache_factory_test")
+  let name = currency_symbol_cache.new_name()
   let assert Ok(started) =
     currency_symbol_cache_factory.start_named(
       name,

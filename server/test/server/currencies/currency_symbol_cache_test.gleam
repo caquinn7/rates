@@ -277,6 +277,43 @@ pub fn unavailable_actor_returns_error_but_cached_hits_still_succeed_test() {
   assert currency_symbol_cache.get_by_symbol(cache, "ETH") == Ok([eth])
 }
 
+pub fn named_cache_returns_error_when_stopped_and_recovers_after_restart_test() {
+  let btc = Crypto(1, "Bitcoin", "BTC", None)
+  let eth = Crypto(1027, "Ethereum", "ETH", None)
+  let get_cached = fn(symbol) {
+    case symbol {
+      "ETH" -> [eth]
+      _ -> []
+    }
+  }
+  let name = currency_symbol_cache.new_name()
+  let assert Ok(first) =
+    currency_symbol_cache.start_named(name, get_cached, fn(_) { Ok([btc]) })
+  let cache = first.data
+  assert currency_symbol_cache.get_by_symbol(cache, "BTC") == Ok([btc])
+
+  process.unlink(first.pid)
+  let monitor = process.monitor(first.pid)
+  process.kill(first.pid)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(1000)
+
+  assert currency_symbol_cache.get_by_symbol(cache, "BTC") == Error(Nil)
+  assert currency_symbol_cache.get_by_symbol(cache, "ETH") == Ok([eth])
+
+  let assert Ok(second) =
+    currency_symbol_cache.start_named(name, get_cached, fn(_) { Ok([btc]) })
+  use <- exception.defer(fn() {
+    process.unlink(second.pid)
+    process.kill(second.pid)
+  })
+
+  assert second.pid != first.pid
+  assert currency_symbol_cache.get_by_symbol(cache, "BTC") == Ok([btc])
+}
+
 fn start_lookup(
   cache: CurrencySymbolCache,
   symbol: String,

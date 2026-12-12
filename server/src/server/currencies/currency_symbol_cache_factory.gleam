@@ -1,4 +1,3 @@
-import gleam/erlang/process
 import gleam/option.{type Option, Some}
 import gleam/otp/actor
 import gleam/result
@@ -24,10 +23,11 @@ pub type RequestCmcCryptosBySymbol =
 /// Cache hits read the repository directly; misses are serialized through the
 /// named actor and fetched via `request_cmc_cryptos(Some(symbol))`, inserting
 /// successful results before replying. Fetch failures invoke `on_fetch_failed`
-/// and return `Error(Nil)`. Because the handle uses a named subject, callers
-/// keep resolving the replacement actor after in-place restarts.
+/// and return `Error(Nil)`. Because the handle resolves its target from the
+/// actor's named store, callers keep resolving the replacement actor after
+/// in-place restarts.
 pub fn start_named(
-  name: process.Name(currency_symbol_cache.Message),
+  name: currency_symbol_cache.Name,
   currency_repository: CurrencyRepository,
   request_cmc_cryptos: RequestCmcCryptosBySymbol,
   on_fetch_failed: fn(FetchError) -> Nil,

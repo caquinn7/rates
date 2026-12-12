@@ -11,25 +11,36 @@
 //// the cache after their callers time out; their late replies are discarded.
 
 import gleam/erlang/process.{type Subject}
+import gleam/option.{Some}
 import gleam/otp/actor
 import gleam/result
 import server/currencies/internal/cache_request.{type Reply}
+import server/utils/single_value_store.{type SingleValueStore, Protected}
 import server/utils/time
 import shared/currency.{type Currency}
 
-/// A shareable handle for currency symbol lookups.
-///
-/// Holds a callback for direct cache reads and an actor subject for serialized
-/// cache misses. Copies of the handle share the same actor and backing cache.
-pub opaque type CurrencySymbolCache {
-  CurrencySymbolCache(
-    subject: Subject(Message),
-    get_cached: fn(String) -> List(Currency),
-  )
+/// Pre-allocated name for a supervised `CurrencySymbolCache` actor.
+/// Allocate once at startup and reuse across restarts so handles keep resolving
+/// replacement actors without allocating new Erlang atoms on restart.
+pub opaque type Name {
+  Name(single_value_store.Name(Subject(Message)))
 }
 
-/// Internal actor message type exposed opaquely for named supervision.
-pub opaque type Message {
+type Target {
+  Direct(Subject(Message))
+  Named(SingleValueStore(Subject(Message)))
+}
+
+/// A shareable handle for currency symbol lookups.
+///
+/// Holds a callback for direct cache reads and a target actor subject for
+/// serialized cache misses. Copies of the handle share the same actor and
+/// backing cache.
+pub opaque type CurrencySymbolCache {
+  CurrencySymbolCache(target: Target, get_cached: fn(String) -> List(Currency))
+}
+
+type Message {
   GetBySymbol(
     reply_to: Reply(Result(List(Currency), Nil)),
     symbol: String,
@@ -37,26 +48,39 @@ pub opaque type Message {
   )
 }
 
-/// Starts a named cache actor suitable for OTP supervision. Because the handle
-/// holds a named subject, callers keep resolving the replacement actor after
-/// in-place restarts.
+/// Allocates a unique name for a supervised `CurrencySymbolCache`.
+pub fn new_name() -> Name {
+  Name(single_value_store.new_name("currency_symbol_cache"))
+}
+
+/// Starts a named cache actor suitable for OTP supervision.
+///
+/// The actor publishes its PID-bound subject in a named `Protected` ETS store
+/// owned by the actor process, so callers resolve a single destination PID for
+/// both monitoring and sending and automatically follow replacement actors
+/// after in-place restarts.
 pub fn start_named(
-  name: process.Name(Message),
+  name: Name,
   get_cached: fn(String) -> List(Currency),
   fetch_and_cache: fn(String) -> Result(List(Currency), Nil),
 ) -> actor.StartResult(CurrencySymbolCache) {
-  actor.new(Nil)
-  |> actor.named(name)
+  let Name(store_name) = name
+
+  actor.new_with_initialiser(1000, fn(self) {
+    use store <- result.try(single_value_store.new_named(store_name, Protected))
+    single_value_store.write(store, self)
+
+    actor.initialised(Nil)
+    |> actor.returning(CurrencySymbolCache(
+      target: Named(single_value_store.named(store_name)),
+      get_cached:,
+    ))
+    |> Ok
+  })
   |> actor.on_message(fn(_, msg) {
     handle_msg(get_cached, fetch_and_cache, msg)
   })
   |> actor.start
-  |> result.map(fn(started) {
-    actor.Started(
-      pid: started.pid,
-      data: CurrencySymbolCache(started.data, get_cached),
-    )
-  })
 }
 
 /// Starts an unnamed linked cache actor for lightweight tests and stubs,
@@ -79,7 +103,7 @@ pub fn start(
   |> result.map(fn(started) {
     actor.Started(
       pid: started.pid,
-      data: CurrencySymbolCache(started.data, get_cached),
+      data: CurrencySymbolCache(target: Direct(started.data), get_cached:),
     )
   })
 }
@@ -103,13 +127,14 @@ pub fn get_by_symbol_with_timeout(
   symbol: String,
   timeout_ms: Int,
 ) -> Result(List(Currency), Nil) {
-  let CurrencySymbolCache(subject:, get_cached:) = cache
+  let CurrencySymbolCache(target:, get_cached:) = cache
 
   case get_cached(symbol) {
     [] ->
       case timeout_ms <= 0 {
         True -> Error(Nil)
         False -> {
+          use subject <- result.try(resolve_subject(target))
           use pid <- result.try(process.subject_owner(subject))
           let deadline_ms = time.monotonic_time_ms() + timeout_ms
 
@@ -120,6 +145,17 @@ pub fn get_by_symbol_with_timeout(
         }
       }
     currencies -> Ok(currencies)
+  }
+}
+
+fn resolve_subject(target: Target) -> Result(Subject(Message), Nil) {
+  case target {
+    Direct(subject) -> Ok(subject)
+    Named(store) ->
+      case single_value_store.read(store) {
+        Ok(Some(subject)) -> Ok(subject)
+        _ -> Error(Nil)
+      }
   }
 }
 

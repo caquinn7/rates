@@ -1,4 +1,3 @@
-import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -74,14 +73,12 @@ pub fn supervised(
 @internal
 pub fn supervised_with_dependencies(
   load_catalog: fn() -> currency_catalog_loader.CurrenciesResult,
-  start_cache_named: fn(
-    process.Name(currency_symbol_cache.Message),
-    CurrencyRepository,
-  ) -> actor.StartResult(CurrencySymbolCache),
+  start_cache_named: fn(currency_symbol_cache.Name, CurrencyRepository) ->
+    actor.StartResult(CurrencySymbolCache),
   logger: Logger,
   hooks: RegistryHooks,
 ) -> ChildSpecification(Supervisor) {
-  let cache_name = process.new_name("currency_symbol_cache")
+  let cache_name = currency_symbol_cache.new_name()
 
   let store_child =
     supervision.worker(fn() {
