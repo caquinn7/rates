@@ -1049,6 +1049,12 @@ fn supervise_pairs(
   }
 }
 
+type PairStartupExit {
+  StartupParentExit(process.ExitReason)
+  StartupPairExit(process.ExitReason)
+  StartupReady
+}
+
 fn run_pair_attempt(
   parent: Pid,
   registry_store: SingleValueStore(RegistrySnapshot),
@@ -1071,15 +1077,22 @@ fn run_pair_attempt(
         )
       case static_supervisor.start(supervisor) {
         Ok(started) -> {
+          let pair_monitor = process.monitor(started.pid)
           // Handoff is complete once both child start callbacks return.
           single_value_store.delete(handoff)
           let #(current, catalog_pid) = process.receive_forever(pair_started)
-          case check_parent_exit(parent) {
-            Some(reason) -> {
-              drain_pair_supervisor(Some(conn), started.pid)
+          let result = case
+            check_pair_startup_exit(parent, started.pid, pair_monitor)
+          {
+            StartupParentExit(reason) -> {
+              drain_pair_supervisor(Some(conn), started.pid, pair_monitor)
               PairShutdown(reason)
             }
-            None -> {
+            StartupPairExit(reason) -> {
+              process.send(conn.inbox, Withdraw(process.self()))
+              PairFailed(Some(conn), string.inspect(reason))
+            }
+            StartupReady -> {
               process.send(
                 conn.inbox,
                 PublishRunning(process.self(), current, catalog_pid),
@@ -1089,11 +1102,14 @@ fn run_pair_attempt(
                 registry_store,
                 conn,
                 started.pid,
+                pair_monitor,
                 current,
                 catalog_pid,
               )
             }
           }
+          process.demonitor_process(pair_monitor)
+          result
         }
         Error(error) -> {
           single_value_store.delete(handoff)
@@ -1159,12 +1175,20 @@ fn supervise_running_pair(
   registry_store: SingleValueStore(RegistrySnapshot),
   conn: ConnectedRegistry,
   supervisor_pid: Pid,
+  pair_monitor: Monitor,
   current: Publisher,
   catalog_pid: Pid,
 ) -> PairOutcome {
-  case await_pair_or_parent_exit(parent, supervisor_pid, conn.monitor) {
+  case
+    await_pair_or_parent_exit(
+      parent,
+      supervisor_pid,
+      pair_monitor,
+      conn.monitor,
+    )
+  {
     ShutdownRequested(reason) -> {
-      drain_pair_supervisor(Some(conn), supervisor_pid)
+      drain_pair_supervisor(Some(conn), supervisor_pid, pair_monitor)
       PairShutdown(reason)
     }
     LinkedProcessExited(exit) -> {
@@ -1176,6 +1200,7 @@ fn supervise_running_pair(
         parent,
         registry_store,
         supervisor_pid,
+        pair_monitor,
         current,
         catalog_pid,
       )
@@ -1187,7 +1212,7 @@ type ReclaimEvent {
   ReclaimReply(Bool)
   ReclaimRegistryDown
   ReclaimParentExit(process.ExitReason)
-  ReclaimPairExit(ExitMessage)
+  ReclaimPairExit(process.ExitReason)
   ReclaimIgnore
 }
 
@@ -1195,6 +1220,7 @@ fn reclaim_running_pair(
   parent: Pid,
   registry_store: SingleValueStore(RegistrySnapshot),
   supervisor_pid: Pid,
+  pair_monitor: Monitor,
   current: Publisher,
   catalog_pid: Pid,
 ) -> PairOutcome {
@@ -1213,19 +1239,28 @@ fn reclaim_running_pair(
           reply:,
         ),
       )
-      case await_reclaim_reply(parent, supervisor_pid, reply, monitor) {
+      case
+        await_reclaim_reply(
+          parent,
+          supervisor_pid,
+          pair_monitor,
+          reply,
+          monitor,
+        )
+      {
         ReclaimReply(True) ->
           supervise_running_pair(
             parent,
             registry_store,
             ConnectedRegistry(inbox:, pid:, monitor:),
             supervisor_pid,
+            pair_monitor,
             current,
             catalog_pid,
           )
         ReclaimReply(False) -> {
           process.demonitor_process(monitor)
-          drain_pair_supervisor(None, supervisor_pid)
+          drain_pair_supervisor(None, supervisor_pid, pair_monitor)
           PairFailed(None, "Market feed registry rejected pair reclaim")
         }
         ReclaimRegistryDown ->
@@ -1233,23 +1268,25 @@ fn reclaim_running_pair(
             parent,
             registry_store,
             supervisor_pid,
+            pair_monitor,
             current,
             catalog_pid,
           )
         ReclaimParentExit(reason) -> {
           process.demonitor_process(monitor)
-          drain_pair_supervisor(None, supervisor_pid)
+          drain_pair_supervisor(None, supervisor_pid, pair_monitor)
           PairShutdown(reason)
         }
-        ReclaimPairExit(exit) -> {
+        ReclaimPairExit(reason) -> {
           process.demonitor_process(monitor)
-          PairFailed(None, string.inspect(exit.reason))
+          PairFailed(None, string.inspect(reason))
         }
         ReclaimIgnore ->
           reclaim_running_pair(
             parent,
             registry_store,
             supervisor_pid,
+            pair_monitor,
             current,
             catalog_pid,
           )
@@ -1259,19 +1296,28 @@ fn reclaim_running_pair(
     Error(Nil) -> {
       let selector =
         process.new_selector()
-        |> process.select_trapped_exits(fn(exit) { exit })
+        |> process.select_specific_monitor(pair_monitor, fn(down) {
+          ReclaimPairExit(down.reason)
+        })
+        |> process.select_trapped_exits(fn(exit) {
+          case exit.pid == parent, exit.pid == supervisor_pid {
+            True, _ -> ReclaimParentExit(exit.reason)
+            _, True -> ReclaimPairExit(exit.reason)
+            _, _ -> ReclaimIgnore
+          }
+        })
       case process.selector_receive(selector, registry_reconnect_poll_ms) {
-        Ok(ExitMessage(pid, reason)) if pid == parent -> {
-          drain_pair_supervisor(None, supervisor_pid)
+        Ok(ReclaimParentExit(reason)) -> {
+          drain_pair_supervisor(None, supervisor_pid, pair_monitor)
           PairShutdown(reason)
         }
-        Ok(ExitMessage(pid, _) as exit) if pid == supervisor_pid ->
-          PairFailed(None, string.inspect(exit.reason))
+        Ok(ReclaimPairExit(reason)) -> PairFailed(None, string.inspect(reason))
         Ok(_) | Error(Nil) ->
           reclaim_running_pair(
             parent,
             registry_store,
             supervisor_pid,
+            pair_monitor,
             current,
             catalog_pid,
           )
@@ -1283,6 +1329,7 @@ fn reclaim_running_pair(
 fn await_reclaim_reply(
   parent: Pid,
   supervisor_pid: Pid,
+  pair_monitor: Monitor,
   reply: Subject(Bool),
   registry_monitor: Monitor,
 ) -> ReclaimEvent {
@@ -1292,17 +1339,26 @@ fn await_reclaim_reply(
     |> process.select_specific_monitor(registry_monitor, fn(_) {
       ReclaimRegistryDown
     })
+    |> process.select_specific_monitor(pair_monitor, fn(down) {
+      ReclaimPairExit(down.reason)
+    })
     |> process.select_trapped_exits(fn(exit) {
       case exit.pid == parent, exit.pid == supervisor_pid {
         True, _ -> ReclaimParentExit(exit.reason)
-        _, True -> ReclaimPairExit(exit)
+        _, True -> ReclaimPairExit(exit.reason)
         _, _ -> ReclaimIgnore
       }
     })
 
   case process.selector_receive_forever(selector) {
     ReclaimIgnore ->
-      await_reclaim_reply(parent, supervisor_pid, reply, registry_monitor)
+      await_reclaim_reply(
+        parent,
+        supervisor_pid,
+        pair_monitor,
+        reply,
+        registry_monitor,
+      )
     event -> event
   }
 }
@@ -1310,12 +1366,15 @@ fn await_reclaim_reply(
 fn drain_pair_supervisor(
   registry: Option(ConnectedRegistry),
   supervisor_pid: Pid,
+  pair_monitor: Monitor,
 ) -> Nil {
   // Withdraw before waiting for catalog cleanup so /ws/market returns 503
   // immediately during shutdown.
   withdraw_if_connected(registry)
   process.send_abnormal_exit(supervisor_pid, atom.create("shutdown"))
-  await_supervisor_exit(supervisor_pid)
+  process.new_selector()
+  |> process.select_specific_monitor(pair_monitor, fn(_) { Nil })
+  |> process.selector_receive_forever
 }
 
 fn pair_supervisor(
@@ -1377,6 +1436,31 @@ fn pair_supervisor(
   |> static_supervisor.add(catalog_child)
 }
 
+fn check_pair_startup_exit(
+  parent: Pid,
+  supervisor_pid: Pid,
+  pair_monitor: Monitor,
+) -> PairStartupExit {
+  let selector =
+    process.new_selector()
+    |> process.select_specific_monitor(pair_monitor, fn(down) {
+      Some(StartupPairExit(down.reason))
+    })
+    |> process.select_trapped_exits(fn(exit) {
+      case exit.pid == parent, exit.pid == supervisor_pid {
+        True, _ -> Some(StartupParentExit(exit.reason))
+        _, True -> Some(StartupPairExit(exit.reason))
+        _, _ -> None
+      }
+    })
+
+  case process.selector_receive(selector, 0) {
+    Ok(Some(event)) -> event
+    Ok(None) -> check_pair_startup_exit(parent, supervisor_pid, pair_monitor)
+    Error(Nil) -> StartupReady
+  }
+}
+
 fn check_parent_exit(parent: Pid) -> Option(process.ExitReason) {
   let selector =
     process.new_selector()
@@ -1392,12 +1476,16 @@ fn check_parent_exit(parent: Pid) -> Option(process.ExitReason) {
 fn await_pair_or_parent_exit(
   parent: Pid,
   supervisor_pid: Pid,
+  pair_monitor: Monitor,
   registry_monitor: Monitor,
 ) -> WorkerEvent {
   let selector =
     process.new_selector()
     |> process.select_specific_monitor(registry_monitor, fn(_) {
       RegistryExited
+    })
+    |> process.select_specific_monitor(pair_monitor, fn(down) {
+      LinkedProcessExited(ExitMessage(supervisor_pid, down.reason))
     })
     |> process.select_trapped_exits(fn(exit) {
       case exit.pid == parent, exit.pid == supervisor_pid {
@@ -1409,19 +1497,13 @@ fn await_pair_or_parent_exit(
 
   case process.selector_receive_forever(selector) {
     RetryReady ->
-      await_pair_or_parent_exit(parent, supervisor_pid, registry_monitor)
+      await_pair_or_parent_exit(
+        parent,
+        supervisor_pid,
+        pair_monitor,
+        registry_monitor,
+      )
     event -> event
-  }
-}
-
-fn await_supervisor_exit(supervisor_pid: Pid) -> Nil {
-  let selector =
-    process.new_selector()
-    |> process.select_trapped_exits(fn(exit) { exit })
-
-  case process.selector_receive_forever(selector) {
-    ExitMessage(pid, _) if pid == supervisor_pid -> Nil
-    ExitMessage(_, _) -> await_supervisor_exit(supervisor_pid)
   }
 }
 

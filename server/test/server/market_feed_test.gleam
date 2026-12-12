@@ -177,6 +177,51 @@ pub fn shutdown_during_startup_never_advertises_the_pair_test() {
   assert process.receive(fixture.attempts, 0) == Error(Nil)
 }
 
+pub fn pair_exit_during_startup_schedules_retry_and_recovers_test() {
+  use fixture <- with_feed
+  let attempt = receive(fixture.attempts, 1000)
+  let worker = attempt_worker(attempt)
+  let supervisor_exit = observe_exit(attempt.supervisor)
+  let catalog_started = process.new_subject()
+
+  {
+    // Pause FeedWorker across the startup window so PairSupervisor finishes
+    // starting and then exits before FeedWorker checks for parent shutdown.
+    assert suspend_process(worker)
+    use <- exception.defer(fn() {
+      let _ = resume_process(worker)
+      Nil
+    })
+
+    process.send(attempt.reply, fn(on_publish) {
+      use started <- result.try(start_catalog(on_publish))
+      process.send(catalog_started, started.pid)
+      Ok(started)
+    })
+    let catalog = receive(catalog_started, 1000)
+    let _ = system.get_state(attempt.supervisor)
+
+    kill_process(catalog)
+    let assert Ok(_) = process.selector_receive(supervisor_exit, 1000)
+    Nil
+  }
+
+  let pending = receive(fixture.retries, 1000)
+  assert pending.worker == worker
+  assert market_feed.current_publisher(fixture.feed) == None
+  process.send(pending.resume, fn() { Nil })
+
+  let scheduled = receive(fixture.scheduled_retries, 1000)
+  assert scheduled.delay == 1000
+  process.send(scheduled.resume, Nil)
+
+  let replacement = receive(fixture.attempts, 1000)
+  assert attempt_worker(replacement) == worker
+  process.send(replacement.reply, start_catalog)
+  let _ = await_ready_publisher(fixture.feed)
+  Nil
+}
+
 pub fn shutdown_during_failed_startup_does_not_retry_test() {
   use fixture <- with_feed
   let attempt = receive(fixture.attempts, 1000)
