@@ -2,14 +2,17 @@
 ////
 //// - `OptionalFeedSupervisor` (`OneForAll`) isolates feed startup and restart
 ////   budgets from sibling services (such as Mist). It supervises `FeedFactory`
-////   and a `Transient` `FeedLauncher` that starts `MarketFeedSupervisor`
-////   asynchronously and logs if its restart budget is exhausted.
+////   and a `Transient` `FeedLauncher` that waits for any draining feed subtree
+////   before launching `MarketFeedSupervisor` asynchronously and logs if its
+////   restart budget is exhausted.
 //// - `MarketFeedSupervisor` (`OneForAll`, `intensity: 3, period: 60`)
-////   supervises `PairFactory` and `FeedWorker`. Because `OneForAll` tears down
-////   `PairFactory` before restarting `FeedWorker`, old publisher/catalog pairs
-////   always drain completely before any replacement starts. On shutdown, OTP
-////   stops `FeedWorker` first (deleting its ETS store immediately so `/ws/market`
-////   returns 503) and then drains `PairFactory` while Kraken is still alive.
+////   supervises `PairFactory` and `FeedWorker`. `PairFactory` runs each
+////   `PairSupervisor` as `Temporary` and `FeedWorker` waits for any draining
+////   pair before starting a replacement, so old publisher/catalog pairs always
+////   drain completely before any replacement starts—even after a factory crash.
+////   On shutdown, OTP stops `FeedWorker` first (deleting its ETS store
+////   immediately so `/ws/market` returns 503) and then drains `PairFactory`
+////   while Kraken is still alive.
 //// - `FeedWorker` owns the named `Protected` publisher lookup store and retries
 ////   failed `PairSupervisor` (`OneForOne`, `AnySignificant`) instances via
 ////   `PairFactory` with 1–30s exponential backoff.
@@ -50,6 +53,14 @@ const default_worker_restart_intensity = 3
 /// Restart period in seconds for the feed worker supervisor.
 const default_worker_restart_period_s = 60
 
+/// Shutdown timeout for `PairSupervisor` under `PairFactory`, exceeding
+/// sequential teardown of `MarketCatalog` (5s) and `Publisher` (5s).
+const pair_shutdown_timeout_ms = 12_000
+
+/// Internal sentinel returned by `start_pair_supervisor` when a previous
+/// pair is still draining and holds a pair registration name.
+const pair_draining_error = "Previous market feed pair is still draining"
+
 /// Pre-allocated names for the market feed supervision subtree.
 /// Allocate once at application startup and reuse across supervisor restarts
 /// to avoid creating new Erlang atoms on restart.
@@ -58,6 +69,9 @@ pub opaque type Names {
     publisher: single_value_store.Name(PublisherState),
     feed_factory: Name(factory.Message(Nil, Supervisor)),
     pair_factory: Name(factory.Message(Pid, PairHandle)),
+    worker: Name(WorkerMessage),
+    pair_supervisor: Name(Nil),
+    pair_catalog: Name(Nil),
   )
 }
 
@@ -67,6 +81,9 @@ pub fn new_names() -> Names {
     publisher: single_value_store.new_name("market_feed_publisher"),
     feed_factory: process.new_name("market_feed_factory"),
     pair_factory: process.new_name("market_feed_pair_factory"),
+    worker: process.new_name("market_feed_worker"),
+    pair_supervisor: process.new_name("market_feed_pair_supervisor"),
+    pair_catalog: process.new_name("market_feed_pair_catalog"),
   )
 }
 
@@ -85,6 +102,11 @@ type PublisherState {
 
 type PairHandle {
   PairHandle(publisher: Publisher, catalog_pid: Pid)
+}
+
+type PairStartEvent {
+  PairReady(PairHandle)
+  PairDraining
 }
 
 /// Configuration for the supervised market feed subtree.
@@ -112,21 +134,24 @@ pub type Config {
   )
 }
 
+type LauncherPhase {
+  LauncherIdle
+  WaitingForDrain(pid: Pid, monitor: Monitor)
+  WatchingFeed(pid: Pid, monitor: Monitor)
+}
+
 type LauncherMessage {
   Launch
-  FeedSupervisorDown(process.Down)
+  MonitoredProcessDown(process.Down)
 }
 
 type LauncherState {
-  LauncherState(
-    target: Result(Name(factory.Message(Nil, Supervisor)), String),
-    logger: Logger,
-    watched: Option(#(Pid, Monitor)),
-  )
+  LauncherState(names: Names, logger: Logger, phase: LauncherPhase)
 }
 
 type WorkerPhase {
   Idle
+  WaitingForOldPair(pid: Pid, monitor: Monitor)
   RunningPair(pair_pid: Pid, pair_monitor: Monitor, started_at: Int)
   WaitingToRetry(cancel: fn() -> Nil)
 }
@@ -140,8 +165,9 @@ type WorkerMessage {
 type WorkerState {
   WorkerState(
     parent: Pid,
+    self: Subject(WorkerMessage),
     store: SingleValueStore(PublisherState),
-    pair_factory: Name(factory.Message(Pid, PairHandle)),
+    names: Names,
     retry_trigger: Subject(Nil),
     config: Config,
     retry_delay_ms: Int,
@@ -189,9 +215,8 @@ pub fn worker_pid(feed: MarketFeed) -> Option(Pid) {
 
 /// Builds the `OptionalFeedSupervisor` child specification for production use.
 ///
-/// If the refresh interval is invalid or the feed subtree fails to start,
-/// `FeedLauncher` logs an error and exits normally so sibling services (such as
-/// Mist) remain healthy.
+/// If the refresh interval is invalid or the feed subtree fails to start, the
+/// error is logged and sibling services (such as Mist) remain healthy.
 pub fn supervised_optional(
   names: Names,
   kraken: KrakenClient,
@@ -201,20 +226,15 @@ pub fn supervised_optional(
   refresh_interval_ms: Option(Int),
 ) -> ChildSpecification(Supervisor) {
   case refresh_interval_ms {
-    Some(interval) if interval <= 0 -> {
-      let launcher =
-        supervision.worker(fn() {
-          start_feed_launcher(
-            Error("Market catalog refresh interval must be a positive integer"),
-            feed_logger,
-          )
-        })
-        |> supervision.restart(Transient)
-
-      static_supervisor.new(OneForOne)
-      |> static_supervisor.add(launcher)
-      |> static_supervisor.supervised
-    }
+    Some(interval) if interval <= 0 ->
+      supervision.supervisor(fn() {
+        log_start_error(
+          feed_logger,
+          "Market catalog refresh interval must be a positive integer",
+        )
+        static_supervisor.new(OneForOne)
+        |> static_supervisor.start
+      })
 
     _ ->
       Config(
@@ -249,9 +269,7 @@ pub fn supervised_optional_with_config(
     |> factory.supervised
 
   let launcher =
-    supervision.worker(fn() {
-      start_feed_launcher(Ok(names.feed_factory), config.logger)
-    })
+    supervision.worker(fn() { start_feed_launcher(names, config.logger) })
     |> supervision.restart(Transient)
 
   static_supervisor.new(OneForAll)
@@ -281,7 +299,7 @@ pub fn start_supervised_with_config(
 // -----------------------------------------------------------------------------
 
 fn start_feed_launcher(
-  target: Result(Name(factory.Message(Nil, Supervisor)), String),
+  names: Names,
   feed_logger: Logger,
 ) -> actor.StartResult(Nil) {
   actor.new_with_initialiser(1000, fn(self) {
@@ -289,9 +307,9 @@ fn start_feed_launcher(
     let selector =
       process.new_selector()
       |> process.select(self)
-      |> process.select_monitors(FeedSupervisorDown)
+      |> process.select_monitors(MonitoredProcessDown)
 
-    LauncherState(target:, logger: feed_logger, watched: None)
+    LauncherState(names:, logger: feed_logger, phase: LauncherIdle)
     |> actor.initialised
     |> actor.selecting(selector)
     |> actor.returning(Nil)
@@ -307,31 +325,18 @@ fn handle_launcher_message(
 ) -> actor.Next(LauncherState, LauncherMessage) {
   case message {
     Launch ->
-      case state.target {
-        Ok(factory_name) -> {
-          let feed_factory = factory.get_by_name(factory_name)
-          case factory.start_child(feed_factory, Nil) {
-            Ok(started) -> {
-              let monitor = process.monitor(started.pid)
-              actor.continue(
-                LauncherState(..state, watched: Some(#(started.pid, monitor))),
-              )
-            }
-            Error(error) -> {
-              log_start_error(state.logger, string.inspect(error))
-              actor.stop()
-            }
-          }
-        }
-        Error(reason) -> {
-          log_start_error(state.logger, reason)
-          actor.stop()
-        }
+      case state.phase {
+        LauncherIdle -> launch_feed(state)
+        WaitingForDrain(..) | WatchingFeed(..) -> actor.continue(state)
       }
 
-    FeedSupervisorDown(process.ProcessDown(monitor, pid, reason)) ->
-      case state.watched {
-        Some(#(watched_pid, watched_monitor))
+    MonitoredProcessDown(process.ProcessDown(monitor, pid, reason)) ->
+      case state.phase {
+        WaitingForDrain(pid: watched_pid, monitor: watched_monitor)
+          if watched_pid == pid && watched_monitor == monitor
+        -> launch_feed(LauncherState(..state, phase: LauncherIdle))
+
+        WatchingFeed(pid: watched_pid, monitor: watched_monitor)
           if watched_pid == pid && watched_monitor == monitor
         -> {
           state.logger
@@ -341,11 +346,52 @@ fn handle_launcher_message(
           )
           actor.stop()
         }
+
         _ -> actor.continue(state)
       }
 
-    FeedSupervisorDown(_) -> actor.continue(state)
+    MonitoredProcessDown(_) -> actor.continue(state)
   }
+}
+
+fn launch_feed(
+  state: LauncherState,
+) -> actor.Next(LauncherState, LauncherMessage) {
+  case draining_feed_pid(state.names) {
+    Some(old_pid) -> wait_for_feed_drain(state, old_pid)
+    None -> {
+      let feed_factory = factory.get_by_name(state.names.feed_factory)
+      case factory.start_child(feed_factory, Nil) {
+        Ok(started) -> {
+          let monitor = process.monitor(started.pid)
+          actor.continue(
+            LauncherState(
+              ..state,
+              phase: WatchingFeed(pid: started.pid, monitor:),
+            ),
+          )
+        }
+        Error(error) ->
+          case draining_feed_pid(state.names) {
+            Some(old_pid) -> wait_for_feed_drain(state, old_pid)
+            None -> {
+              log_start_error(state.logger, string.inspect(error))
+              actor.stop()
+            }
+          }
+      }
+    }
+  }
+}
+
+fn wait_for_feed_drain(
+  state: LauncherState,
+  old_pid: Pid,
+) -> actor.Next(LauncherState, LauncherMessage) {
+  let monitor = process.monitor(old_pid)
+  actor.continue(
+    LauncherState(..state, phase: WaitingForDrain(pid: old_pid, monitor:)),
+  )
 }
 
 fn log_start_error(feed_logger: Logger, reason: String) -> Nil {
@@ -359,11 +405,16 @@ fn start_feed_supervisor(
   names: Names,
   config: Config,
 ) -> actor.StartResult(Supervisor) {
+  // gleam_otp's factory.restart_strategy ignores supervisor_child, so use
+  // worker_child with an explicit shutdown timeout to keep PairSupervisor
+  // Temporary and route abnormal pair exits through FeedWorker backoff.
   let pair_factory =
-    factory.supervisor_child(fn(worker) {
-      start_pair_supervisor(worker, config.start_catalog)
+    factory.worker_child(fn(worker) {
+      start_pair_supervisor(worker, names, config.start_catalog)
     })
     |> factory.named(names.pair_factory)
+    |> factory.restart_strategy(Temporary)
+    |> factory.timeout(pair_shutdown_timeout_ms)
     |> factory.restart_tolerance(intensity: 0, period: 1)
     |> factory.supervised
 
@@ -412,8 +463,9 @@ fn start_feed_worker(names: Names, config: Config) -> actor.StartResult(Nil) {
 
     WorkerState(
       parent:,
+      self:,
       store:,
-      pair_factory: names.pair_factory,
+      names:,
       retry_trigger:,
       config:,
       retry_delay_ms: initial_retry_delay_ms,
@@ -424,6 +476,7 @@ fn start_feed_worker(names: Names, config: Config) -> actor.StartResult(Nil) {
     |> actor.returning(Nil)
     |> Ok
   })
+  |> actor.named(names.worker)
   |> actor.on_message(handle_worker_message)
   |> actor.start
 }
@@ -436,11 +489,19 @@ fn handle_worker_message(
     StartPair ->
       case state.phase {
         Idle | WaitingToRetry(_) -> start_pair(state)
-        RunningPair(..) -> actor.continue(state)
+        WaitingForOldPair(..) | RunningPair(..) -> actor.continue(state)
       }
 
     PairDown(process.ProcessDown(monitor, pid, reason)) ->
       case state.phase {
+        WaitingForOldPair(pid: old_pid, monitor: old_monitor)
+          if old_pid == pid && old_monitor == monitor
+        ->
+          case check_parent_exit(state.parent) {
+            Some(exit_reason) -> stop_with_reason(exit_reason)
+            None -> start_pair(WorkerState(..state, phase: Idle))
+          }
+
         RunningPair(pair_pid:, pair_monitor:, started_at:)
           if pair_pid == pid && pair_monitor == monitor
         -> {
@@ -459,7 +520,7 @@ fn handle_worker_message(
     LinkedExit(ExitMessage(pid, reason)) if pid == state.parent -> {
       case state.phase {
         WaitingToRetry(cancel:) -> cancel()
-        Idle | RunningPair(..) -> Nil
+        Idle | WaitingForOldPair(..) | RunningPair(..) -> Nil
       }
       stop_with_reason(reason)
     }
@@ -471,15 +532,29 @@ fn handle_worker_message(
 fn start_pair(state: WorkerState) -> actor.Next(WorkerState, WorkerMessage) {
   case check_parent_exit(state.parent) {
     Some(reason) -> stop_with_reason(reason)
-    None -> start_pair_attempt(state)
+    None ->
+      case draining_pair_pid(state.names) {
+        Some(old_pid) -> wait_for_old_pair(state, old_pid)
+        None -> start_pair_attempt(state)
+      }
   }
+}
+
+fn wait_for_old_pair(
+  state: WorkerState,
+  old_pid: Pid,
+) -> actor.Next(WorkerState, WorkerMessage) {
+  let monitor = process.monitor(old_pid)
+  actor.continue(
+    WorkerState(..state, phase: WaitingForOldPair(pid: old_pid, monitor:)),
+  )
 }
 
 fn start_pair_attempt(
   state: WorkerState,
 ) -> actor.Next(WorkerState, WorkerMessage) {
   let started_at = time.monotonic_time_ms()
-  let pair_factory = factory.get_by_name(state.pair_factory)
+  let pair_factory = factory.get_by_name(state.names.pair_factory)
 
   case factory.start_child(pair_factory, process.self()) {
     Ok(actor.Started(
@@ -522,7 +597,18 @@ fn start_pair_attempt(
     Error(error) ->
       case check_parent_exit(state.parent) {
         Some(reason) -> stop_with_reason(reason)
-        None -> schedule_next_retry(state, started_at, string.inspect(error))
+        None ->
+          case error {
+            actor.InitFailed(reason) if reason == pair_draining_error ->
+              case draining_pair_pid(state.names) {
+                Some(old_pid) -> wait_for_old_pair(state, old_pid)
+                None -> {
+                  process.send(state.self, StartPair)
+                  actor.continue(WorkerState(..state, phase: Idle))
+                }
+              }
+            _ -> schedule_next_retry(state, started_at, string.inspect(error))
+          }
       }
   }
 }
@@ -550,6 +636,7 @@ fn schedule_next_retry(
 
 fn start_pair_supervisor(
   worker: Pid,
+  names: Names,
   start_catalog: fn(fn(List(Entry)) -> Nil) ->
     Result(actor.Started(Nil), market_catalog.StartError),
 ) -> actor.StartResult(PairHandle) {
@@ -557,19 +644,27 @@ fn start_pair_supervisor(
     !process.is_alive(worker),
     Error(actor.InitFailed("Market feed worker exited before pair startup")),
   )
+  use <- bool.guard(
+    draining_pair_pid(names) != None,
+    Error(actor.InitFailed(pair_draining_error)),
+  )
   use handoff <- result.try(
     single_value_store.new(Public)
     |> result.map_error(fn(reason) {
       actor.InitFailed("Market feed handoff store failed: " <> reason)
     }),
   )
-  let pair_started = process.new_subject()
+  let pair_event = process.new_subject()
 
   let publisher_child =
     supervision.worker(fn() {
       use <- bool.guard(
         !process.is_alive(worker),
         Error(actor.InitFailed("Market feed worker exited before pair startup")),
+      )
+      use <- bool.lazy_guard(
+        process.register(process.self(), names.pair_supervisor) == Error(Nil),
+        fn() { signal_pair_draining(pair_event) },
       )
       use started <- result.try(publisher.start())
       single_value_store.write(handoff, started.data)
@@ -582,6 +677,10 @@ fn start_pair_supervisor(
     supervision.worker(fn() {
       case single_value_store.read(handoff) {
         Ok(Some(current)) -> {
+          use <- bool.lazy_guard(
+            process.named(names.pair_catalog) != Error(Nil),
+            fn() { signal_pair_draining(pair_event) },
+          )
           use started <- result.try(
             start_catalog(publisher.publish(current, _))
             |> result.map_error(fn(error) {
@@ -590,7 +689,8 @@ fn start_pair_supervisor(
               )
             }),
           )
-          process.send(pair_started, PairHandle(current, started.pid))
+          let _ = process.register(started.pid, names.pair_catalog)
+          process.send(pair_event, PairReady(PairHandle(current, started.pid)))
           Ok(started)
         }
         _ -> Error(actor.InitFailed("Market publisher unavailable"))
@@ -612,10 +712,45 @@ fn start_pair_supervisor(
 
   case result {
     Ok(started) -> {
-      let handle = process.receive_forever(pair_started)
+      let assert PairReady(handle) = process.receive_forever(pair_event)
       Ok(actor.Started(pid: started.pid, data: handle))
     }
-    Error(error) -> Error(error)
+    Error(error) ->
+      case process.receive(pair_event, 0) {
+        Ok(PairDraining) -> Error(actor.InitFailed(pair_draining_error))
+        _ -> Error(error)
+      }
+  }
+}
+
+fn signal_pair_draining(
+  pair_event: Subject(PairStartEvent),
+) -> actor.StartResult(a) {
+  process.send(pair_event, PairDraining)
+  Error(actor.InitFailed(pair_draining_error))
+}
+
+fn draining_feed_pid(names: Names) -> Option(Pid) {
+  first_named([
+    process.named(names.pair_factory),
+    process.named(names.worker),
+    process.named(names.pair_supervisor),
+    process.named(names.pair_catalog),
+  ])
+}
+
+fn draining_pair_pid(names: Names) -> Option(Pid) {
+  first_named([
+    process.named(names.pair_supervisor),
+    process.named(names.pair_catalog),
+  ])
+}
+
+fn first_named(results: List(Result(Pid, Nil))) -> Option(Pid) {
+  case results {
+    [] -> None
+    [Ok(pid), ..] -> Some(pid)
+    [Error(Nil), ..rest] -> first_named(rest)
   }
 }
 
