@@ -808,10 +808,7 @@ fn start_catalog_for_kraken(
   ),
   cleanups: Subject(Subject(Nil)),
   hold_cleanup: Bool,
-) -> Result(
-  actor.Started(market_catalog.MarketCatalog),
-  market_catalog.StartError,
-) {
+) -> Result(actor.Started(Nil), market_catalog.StartError) {
   let dependencies =
     market_catalog.Dependencies(
       fetch_listings: fn() {
@@ -851,7 +848,10 @@ fn await_kraken_pairs(kraken: kraken_client.KrakenClient) -> Nil {
   let assert Ok(Nil) =
     retry.attempt(
       fn() {
-        case kraken_client.has_supported_pairs(kraken) {
+        case
+          kraken_client.supports_symbol(kraken, "BTC/USD")
+          && kraken_client.supports_symbol(kraken, "ETH/USD")
+        {
           True -> Ok(Nil)
           False -> Error(Nil)
         }

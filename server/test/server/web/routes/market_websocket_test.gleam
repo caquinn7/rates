@@ -393,7 +393,7 @@ pub fn market_upgrade_against_exited_publisher_closes_with_websocket_frame_test(
   // Exercises the race where the route checks is_ready, the publisher exits,
   // and Mist runs on_init after sending 101 Switching Protocols.
   let assert Ok(started) = publisher.start()
-  publisher.stop(started.data)
+  websocket_fixture.stop_process(started.pid)
 
   use _, port <- websocket_fixture.with_http_application(fn(request) {
     market_websocket.upgrade(request, started.data, fn(_) { Nil })

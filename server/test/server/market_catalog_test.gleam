@@ -318,13 +318,13 @@ pub fn refreshes_kraken_through_a_blocked_fetch_and_recovers_after_worker_exit_t
     == Some(Quote(positive(12.0), CoinMarketCap, 180_004))
 }
 
-pub fn stop_waits_for_blocked_worker_and_cleans_up_test() {
+pub fn shutdown_waits_for_blocked_worker_and_cleans_up_test() {
   use catalog, fixture <- with_catalog(None)
   let _ = await_timer(fixture, kraken_refresh_ms)
   let blocked_fetch = receive(fixture.fetches)
   assert process.is_alive(blocked_fetch.worker)
 
-  market_catalog.stop(catalog.data)
+  shutdown_catalog(catalog.pid)
   assert !process.is_alive(blocked_fetch.worker)
   assert !process.is_alive(catalog.pid)
   assert receive(fixture.cancellations) == kraken_refresh_ms
@@ -518,11 +518,22 @@ fn with_catalog(interval, run) {
       Some(scheduler),
     )
   use <- exception.defer(fn() {
-    market_catalog.stop(catalog.data)
+    shutdown_catalog(catalog.pid)
     process.unlink(market.pid)
     process.kill(market.pid)
   })
   run(catalog, fixture)
+}
+
+fn shutdown_catalog(pid: Pid) -> Nil {
+  process.unlink(pid)
+  let monitor = process.monitor(pid)
+  process.send_abnormal_exit(pid, atom.create("shutdown"))
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(1000)
+  Nil
 }
 
 fn read_market(fixture: Fixture) -> Market {

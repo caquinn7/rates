@@ -103,12 +103,6 @@ pub fn supports_symbol(client: KrakenClient, symbol: String) -> Bool {
   pair_store.exists(handle.pair_store, symbol)
 }
 
-/// Checks whether this session currently has at least one eligible symbol.
-pub fn has_supported_pairs(client: KrakenClient) -> Bool {
-  let KrakenClient(handle) = client
-  pair_store.count(handle.pair_store) > 0
-}
-
 /// Replaces the calling process's ticker interests asynchronously. Each symbol
 /// contributes one reference shared with other consumers of the session. An
 /// empty set releases the references, as does the calling process's exit.

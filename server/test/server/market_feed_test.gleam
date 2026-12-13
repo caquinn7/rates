@@ -22,10 +22,7 @@ import server/utils/retry
 
 type CatalogStarter =
   fn(fn(List(market_catalog.Entry)) -> Nil) ->
-    Result(
-      actor.Started(market_catalog.MarketCatalog),
-      market_catalog.StartError,
-    )
+    Result(actor.Started(Nil), market_catalog.StartError)
 
 type CatalogAttempt {
   CatalogAttempt(

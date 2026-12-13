@@ -7,8 +7,8 @@ import server/integrations/kraken/pair_store
 
 pub fn new_store_starts_empty_test() {
   let assert Ok(store) = pair_store.new()
-  assert pair_store.count(store) == 0
   assert !pair_store.exists(store, "BTC/USD")
+  assert !pair_store.exists(store, "ETH/USD")
 }
 
 pub fn membership_changes_are_local_to_one_store_test() {
@@ -31,12 +31,11 @@ pub fn membership_changes_are_local_to_one_store_test() {
     removed: set.from_list(["BTC/USD"]),
   )
 
-  assert pair_store.count(first) == 2
   assert pair_store.exists(first, "ETH/USD")
   assert pair_store.exists(first, "XRP/USD")
   assert !pair_store.exists(first, "BTC/USD")
-  assert pair_store.count(second) == 1
   assert pair_store.exists(second, "BTC/USD")
+  assert !pair_store.exists(second, "ETH/USD")
   assert !pair_store.exists(second, "XRP/USD")
 }
 
@@ -66,6 +65,6 @@ pub fn non_owner_can_read_but_cannot_write_pairs_test() {
   let assert Ok(#(True, Error(exception.Errored(reason)))) =
     process.receive(replies, 1000)
   assert decode.run(reason, atom.decoder()) == Ok(atom.create("badarg"))
-  assert pair_store.count(store) == 1
+  assert pair_store.exists(store, "BTC/USD")
   assert !pair_store.exists(store, "ETH/USD")
 }

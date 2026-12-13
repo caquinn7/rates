@@ -52,11 +52,6 @@ const kraken_interval_ms = 10_000
 /// this age, a strictly newer CoinMarketCap quote takes precedence.
 const kraken_preference_ms = 60_000
 
-/// A shareable handle to one catalog process.
-pub opaque type MarketCatalog {
-  MarketCatalog(pid: Pid, subject: Subject(Message))
-}
-
 /// Ranked crypto metadata with a quote when either provider has a usable price.
 pub type Entry {
   Entry(currency: Currency, quote: Option(Quote))
@@ -117,10 +112,6 @@ type Message {
   /// next refresh.
   RefreshKraken
 
-  /// Requests graceful shutdown. The actor cancels timers, stops any active
-  /// fetch worker, and asks Kraken to release the catalog's ticker interests.
-  Stop
-
   /// Carries a trapped exit reason, including OTP supervisor shutdown.
   LinkedExit(process.ExitReason)
 }
@@ -143,7 +134,8 @@ type Listing {
 
 type State {
   State(
-    catalog: MarketCatalog,
+    pid: Pid,
+    subject: Subject(Message),
     listings: List(Listing),
     listings_fetch: ListingsFetchState,
     cancel_kraken_refresh: CancelTimer,
@@ -164,7 +156,7 @@ pub fn start(
   logger: Logger,
   cmc_refresh_interval_ms: Option(Int),
   on_publish: fn(List(Entry)) -> Nil,
-) -> Result(actor.Started(MarketCatalog), StartError) {
+) -> Result(actor.Started(Nil), StartError) {
   Dependencies(
     fetch_listings: fn() {
       cmc_client.get_latest_crypto_currency_listings(
@@ -190,7 +182,7 @@ pub fn start_with_dependencies(
   logger: Logger,
   cmc_refresh_interval_ms: Option(Int),
   scheduler: Option(Scheduler),
-) -> Result(actor.Started(MarketCatalog), StartError) {
+) -> Result(actor.Started(Nil), StartError) {
   let interval = option.unwrap(cmc_refresh_interval_ms, default_cmc_interval_ms)
   case interval > 0 {
     True ->
@@ -213,7 +205,6 @@ pub fn start_with_dependencies(
 }
 
 fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
-  let catalog = MarketCatalog(process.self(), subject)
   process.trap_exits(True)
   let selector =
     process.new_selector()
@@ -224,7 +215,8 @@ fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
   process.send(subject, FetchListings)
 
   State(
-    catalog:,
+    pid: process.self(),
+    subject:,
     listings: [],
     listings_fetch: Waiting(None),
     cancel_kraken_refresh: schedule(
@@ -236,17 +228,8 @@ fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
   )
   |> actor.initialised
   |> actor.selecting(selector)
-  |> actor.returning(catalog)
+  |> actor.returning(Nil)
   |> Ok
-}
-
-/// Waits for catalog exit. On graceful shutdown the catalog stops its fetch
-/// worker and sends the Kraken release before exiting. Kraken applies the
-/// release asynchronously. Calling stop on an exited handle returns.
-pub fn stop(catalog: MarketCatalog) -> Nil {
-  let monitor = process.monitor(catalog.pid)
-  process.send(catalog.subject, Stop)
-  await_exit(monitor)
 }
 
 fn handle_message(
@@ -258,24 +241,18 @@ fn handle_message(
   scheduler: Option(Scheduler),
 ) -> actor.Next(State, Message) {
   case message, state.listings_fetch {
-    Stop, _ -> shutdown(state, dependencies, process.Normal)
     LinkedExit(process.Normal), _ -> actor.continue(state)
     LinkedExit(reason), _ -> shutdown(state, dependencies, reason)
     RefreshKraken, _ -> {
       refresh_snapshot(state, dependencies)
       let cancel =
-        schedule(
-          state.catalog.subject,
-          kraken_interval_ms,
-          RefreshKraken,
-          scheduler,
-        )
+        schedule(state.subject, kraken_interval_ms, RefreshKraken, scheduler)
       actor.continue(State(..state, cancel_kraken_refresh: cancel))
     }
 
     FetchListings, Waiting(_) -> {
-      let owner = state.catalog.pid
-      let subject = state.catalog.subject
+      let owner = state.pid
+      let subject = state.subject
       let #(pid, monitor) =
         spawn_monitor(fn() {
           // The fetch may block, so a separate process watches its owner.
@@ -316,8 +293,7 @@ fn handle_message(
           state
         }
       }
-      let cancel =
-        schedule(state.catalog.subject, interval, FetchListings, scheduler)
+      let cancel = schedule(state.subject, interval, FetchListings, scheduler)
       actor.continue(State(..state, listings_fetch: Waiting(Some(cancel))))
     }
 

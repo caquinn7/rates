@@ -46,11 +46,6 @@ pub fn exists(store: PairStore, symbol: String) -> Bool {
   member(table, symbol)
 }
 
-pub fn count(store: PairStore) -> Int {
-  let PairStore(table) = store
-  size(table)
-}
-
 @external(erlang, "pair_store_ffi", "create_table")
 fn create_table() -> Result(TableId, String)
 
@@ -63,8 +58,3 @@ fn delete_row(table: TableId, symbol: String) -> Bool
 /// Checks whether the table contains a row keyed by `symbol`.
 @external(erlang, "ets", "member")
 fn member(table: TableId, symbol: String) -> Bool
-
-/// Returns the number of rows in the table. The adapter raises `badarg` if the
-/// table ID has expired.
-@external(erlang, "pair_store_ffi", "size")
-fn size(table: TableId) -> Int

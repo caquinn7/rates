@@ -54,9 +54,6 @@ type Message {
   /// Reports a monitored process exit. The publisher removes the subscription
   /// when the PID and monitor match the registered socket.
   SocketExited(process.Down)
-
-  /// Stops the publisher, deleting its readiness table on process exit.
-  Stop
 }
 
 type State {
@@ -158,16 +155,6 @@ pub fn detach(publisher: Publisher) -> Nil {
   process.send(publisher.subject, Detach(process.self()))
 }
 
-/// Requests shutdown and waits for the publisher to exit. Its readiness table
-/// is deleted on exit, and monitoring sockets receive an exit notification.
-pub fn stop(publisher: Publisher) -> Nil {
-  let monitor = process.monitor(publisher.pid)
-  process.send(publisher.subject, Stop)
-  process.new_selector()
-  |> process.select_specific_monitor(monitor, fn(_) { Nil })
-  |> process.selector_receive_forever
-}
-
 fn handle_msg(
   state: State,
   message: Message,
@@ -188,7 +175,6 @@ fn handle_msg(
       actor.continue(state)
     }
     SocketExited(_) -> actor.continue(state)
-    Stop -> actor.stop()
   }
 }
 

@@ -31,7 +31,7 @@ import gleam/otp/supervision.{
 import gleam/result
 import gleam/string
 import server/integrations/kraken/client.{type KrakenClient}
-import server/market_catalog.{type Entry, type MarketCatalog}
+import server/market_catalog.{type Entry}
 import server/market_feed/publisher.{type Publisher}
 import server/utils/logger.{type Logger}
 import server/utils/single_value_store.{type SingleValueStore, Protected, Public}
@@ -90,7 +90,7 @@ type PairHandle {
 /// Starts a catalog with a callback that publishes its entries to the feed.
 pub type CatalogStarter =
   fn(fn(List(Entry)) -> Nil) ->
-    Result(actor.Started(MarketCatalog), market_catalog.StartError)
+    Result(actor.Started(Nil), market_catalog.StartError)
 
 /// Sends `Nil` to the retry subject after the delay in milliseconds and
 /// returns a function that cancels the pending send.
