@@ -162,8 +162,8 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
   let third = start_catalog()
   use <- exception.defer(fn() { market_catalog.stop(third.data) })
   assert process.is_alive(subscriber)
-  assert market_catalog.snapshot(first.data) == Error(market_catalog.Stopped)
-  assert market_catalog.snapshot(second.data) == Error(market_catalog.Stopped)
+  assert !process.is_alive(first.pid)
+  assert !process.is_alive(second.pid)
 
   // The restarted catalog now holds BTC/USD even after the browser closes.
   websocket_fixture.close(browser)
