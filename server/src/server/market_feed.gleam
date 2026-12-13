@@ -87,26 +87,27 @@ type PairHandle {
   PairHandle(publisher: Publisher, catalog_pid: Pid)
 }
 
-/// Starts a catalog with a callback that publishes its entries to the feed.
-pub type CatalogStarter =
-  fn(fn(List(Entry)) -> Nil) ->
-    Result(actor.Started(Nil), market_catalog.StartError)
-
-/// Sends `Nil` to the retry subject after the delay in milliseconds and
-/// returns a function that cancels the pending send.
-@internal
-pub type RetryScheduler =
-  fn(Int, Subject(Nil)) -> fn() -> Nil
-
 /// Configuration for the supervised market feed subtree.
 @internal
 pub type Config {
   Config(
-    start_catalog: CatalogStarter,
+    /// Starts a catalog with a callback that publishes its entries to the feed.
+    start_catalog: fn(fn(List(Entry)) -> Nil) ->
+      Result(actor.Started(Nil), market_catalog.StartError),
+    /// Logger used by the feed launcher and worker for startup failures,
+    /// retries, and supervisor stops.
     logger: Logger,
-    schedule_retry: RetryScheduler,
+    /// Sends `Nil` to the retry subject after the delay in milliseconds and
+    /// returns a function that cancels the pending send.
+    schedule_retry: fn(Int, Subject(Nil)) -> fn() -> Nil,
+    /// Maximum number of feed worker restarts allowed within
+    /// `worker_restart_period_s` before the feed supervisor stops.
     worker_restart_intensity: Int,
+    /// Rolling window in seconds for `worker_restart_intensity`.
     worker_restart_period_s: Int,
+    /// Optional override for starting the feed worker child. When `None`, the
+    /// normal feed worker starts; injectable for tests that simulate worker
+    /// startup failures.
     on_start_worker: Option(fn() -> actor.StartResult(Nil)),
   )
 }
@@ -549,7 +550,8 @@ fn schedule_next_retry(
 
 fn start_pair_supervisor(
   worker: Pid,
-  start_catalog: CatalogStarter,
+  start_catalog: fn(fn(List(Entry)) -> Nil) ->
+    Result(actor.Started(Nil), market_catalog.StartError),
 ) -> actor.StartResult(PairHandle) {
   use <- bool.guard(
     !process.is_alive(worker),
