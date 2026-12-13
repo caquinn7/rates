@@ -210,7 +210,7 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
   assert process.is_alive(websocket_fixture.pid(converter))
 }
 
-pub fn feed_registry_crash_recovers_market_without_restarting_mist_test() {
+pub fn feed_launcher_crash_recovers_market_without_restarting_mist_test() {
   use kraken_server, kraken_url <- kraken_fixture.with_server([])
   use harness <- with_app(
     kraken_url,
@@ -238,76 +238,46 @@ pub fn feed_registry_crash_recovers_market_without_restarting_mist_test() {
   )
   assert market_frame(receive(market_frames, 2000)) == #("snapshot", 1, 1)
 
-  // Kill FeedRegistry while Mist and the live market feed pair are running.
-  let assert [first_registry] = monitoring_processes(first_attempt.worker)
-  process.kill(first_registry)
-  websocket_fixture.await_dead(first_registry)
+  // Kill FeedLauncher while Mist and the live market feed pair are running.
+  // OptionalFeedSupervisor (OneForAll) stops FeedWorker immediately (503) and
+  // drains the old pair before restarting the market feed, leaving Mist and
+  // Kraken untouched.
+  let assert [first_feed_sup] = linked_processes(first_attempt.worker)
+  let assert [first_launcher] = monitoring_processes(first_feed_sup)
+  process.kill(first_launcher)
+  websocket_fixture.await_dead(first_launcher)
 
-  // Replacement FeedRegistry starts and the live FeedWorker reclaims it
-  // without restarting Mist, Kraken, or the running publisher/catalog pair.
-  let assert Ok(second_registry) =
-    retry.attempt(
-      fn() {
-        case monitoring_processes(first_attempt.worker) {
-          [pid] if pid != first_registry -> Ok(pid)
-          _ -> Error(Nil)
-        }
-      },
-      100,
-      10,
-    )
-  assert second_registry != first_registry
-  assert process.is_alive(mist_sup)
-  assert process.is_alive(kraken_pid)
-  assert process.is_alive(first_attempt.worker)
-  assert process.is_alive(first_attempt.publisher)
-  assert process.is_alive(first_catalog)
-  assert process.is_alive(websocket_fixture.pid(market))
-  assert process.receive(harness.mist_starts, 50) == Error(Nil)
-  assert process.receive(harness.feed_attempts, 50) == Error(Nil)
-
-  // New /ws/market upgrades work immediately on the same Mist listener.
-  let assert Ok(Nil) =
-    retry.attempt(
-      fn() {
-        case
-          string.starts_with(
-            market_socket_fixture.upgrade_headers(port),
-            "HTTP/1.1 101 ",
-          )
-        {
-          True -> Ok(Nil)
-          False -> Error(Nil)
-        }
-      },
-      100,
-      10,
-    )
-  use _, after_restart_frames <- websocket_fixture.with_browser(
-    url <> "/ws/market",
-  )
-  assert market_frame(receive(after_restart_frames, 2000))
-    == #("snapshot", 1, 1)
-
-  // Verify the replacement FeedRegistry also tracks the reclaimed pair:
-  // killing FeedWorker while cleanup is held must withdraw the publisher and
-  // serialize old-pair teardown before starting a replacement pair.
-  process.kill(first_attempt.worker)
   let resume_cleanup = receive(harness.feed_cleanups, 2000)
   use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
 
   assert market_upgrade_status(url) == 503
   assert process.is_alive(first_catalog)
+  assert process.is_alive(mist_sup)
+  assert process.is_alive(kraken_pid)
+  assert process.is_alive(websocket_fixture.pid(converter))
+  assert process.receive(harness.mist_starts, 50) == Error(Nil)
   assert process.receive(harness.feed_attempts, 200) == Error(Nil)
 
   process.send(resume_cleanup, Nil)
   websocket_fixture.await_dead(first_catalog)
+  websocket_fixture.await_dead(first_attempt.publisher)
+  websocket_fixture.await_dead(websocket_fixture.pid(market))
+
   let replacement = receive(harness.feed_attempts, 2000)
+  assert replacement.worker != first_attempt.worker
+  assert replacement.publisher != first_attempt.publisher
+  let assert [second_feed_sup] = linked_processes(replacement.worker)
+  let assert [second_launcher] = monitoring_processes(second_feed_sup)
+  assert second_launcher != first_launcher
+
   let _ = start_and_ready_feed(harness, replacement, port)
 
   use _, recovered_frames <- websocket_fixture.with_browser(url <> "/ws/market")
   assert market_frame(receive(recovered_frames, 2000)) == #("snapshot", 1, 1)
+  assert process.is_alive(mist_sup)
+  assert process.is_alive(kraken_pid)
   assert process.is_alive(websocket_fixture.pid(converter))
+  assert process.receive(harness.mist_starts, 50) == Error(Nil)
 }
 
 pub fn repeated_worker_crashes_exhaust_budget_and_keep_converter_live_test() {
@@ -731,15 +701,16 @@ fn with_app(
           }
         }
 
+        let feed = market_feed.lookup_feed(names)
         let feed_config =
           market_feed.Config(
             start_catalog: fn(on_publish) {
               let pair_supervisor = process.self()
-              let links = linked_processes(pair_supervisor)
-              let assert [worker] =
-                list.filter(links, fn(pid) { monitoring_processes(pid) != [] })
+              let assert Some(worker) = market_feed.worker_pid(feed)
               let assert [publisher] =
-                list.filter(links, fn(pid) { pid != worker })
+                list.filter(linked_processes(pair_supervisor), fn(pid) {
+                  linked_processes(pid) == [pair_supervisor]
+                })
               let reply = process.new_subject()
               process.send(
                 feed_attempts,

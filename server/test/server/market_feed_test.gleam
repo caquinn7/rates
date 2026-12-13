@@ -30,7 +30,8 @@ type CatalogStarter =
 type CatalogAttempt {
   CatalogAttempt(
     supervisor: Pid,
-    links: List(Pid),
+    worker: Pid,
+    publisher: Pid,
     reply: Subject(CatalogStarter),
   )
 }
@@ -73,10 +74,6 @@ pub fn rejects_nonpositive_refresh_intervals_test() {
     let names = market_feed.new_names()
     let assert Ok(started) =
       static_supervisor.new(OneForOne)
-      |> static_supervisor.add(market_feed.supervised_registry(
-        names,
-        feed_logger,
-      ))
       |> static_supervisor.add(market_feed.supervised_optional(
         names,
         kraken,
@@ -134,7 +131,7 @@ pub fn shutdown_cancels_a_pending_pair_retry_test() {
 pub fn shutdown_during_startup_never_advertises_the_pair_test() {
   use fixture <- with_feed
   let attempt = receive(fixture.attempts, 1000)
-  let worker = attempt_worker(attempt)
+  let worker = attempt.worker
   let worker_exit = observe_exit(worker)
   let supervisor_exit = observe_exit(attempt.supervisor)
   let catalog_started = process.new_subject()
@@ -182,7 +179,7 @@ pub fn shutdown_during_startup_never_advertises_the_pair_test() {
 pub fn pair_exit_during_startup_schedules_retry_and_recovers_test() {
   use fixture <- with_feed
   let attempt = receive(fixture.attempts, 1000)
-  let worker = attempt_worker(attempt)
+  let worker = attempt.worker
   let supervisor_exit = observe_exit(attempt.supervisor)
   let catalog_started = process.new_subject()
 
@@ -218,7 +215,7 @@ pub fn pair_exit_during_startup_schedules_retry_and_recovers_test() {
   process.send(scheduled.resume, Nil)
 
   let replacement = receive(fixture.attempts, 1000)
-  assert attempt_worker(replacement) == worker
+  assert replacement.worker == worker
   process.send(replacement.reply, start_catalog)
   let _ = await_ready_publisher(fixture.feed)
   Nil
@@ -227,7 +224,7 @@ pub fn pair_exit_during_startup_schedules_retry_and_recovers_test() {
 pub fn shutdown_during_failed_startup_does_not_retry_test() {
   use fixture <- with_feed
   let attempt = receive(fixture.attempts, 1000)
-  let worker = attempt_worker(attempt)
+  let worker = attempt.worker
   let worker_exit = observe_exit(worker)
 
   stop_supervisor_async(fixture.supervisor)
@@ -295,15 +292,8 @@ pub fn unrelated_linked_exit_keeps_the_running_feed_pair_test() {
   assert market_feed.current_publisher(fixture.feed) == Some(current)
 }
 
-pub fn unrelated_linked_exit_keeps_the_worker_waiting_for_shutdown_test() {
+pub fn shutdown_withdraws_publisher_before_draining_catalog_cleanup_test() {
   use fixture <- with_feed
-  let #(_, pending) = fail_first_catalog_attempt(fixture)
-  let helper = resume_with_linked_helper(pending)
-  use <- exception.defer(fn() { process.kill(helper) })
-
-  let scheduled = receive(fixture.scheduled_retries, 1000)
-  process.send(scheduled.resume, Nil)
-
   let attempt = receive(fixture.attempts, 1000)
   let fetches = process.new_subject()
   let cleanup = process.new_subject()
@@ -325,74 +315,75 @@ pub fn unrelated_linked_exit_keeps_the_worker_waiting_for_shutdown_test() {
   })
   let _ = receive(fetches, 1000)
 
-  let worker_exit = observe_exit(pending.worker)
-  let supervisor_exit = observe_exit(attempt.supervisor)
+  let root_exit = observe_exit(fixture.supervisor)
+  let worker_exit = observe_exit(attempt.worker)
+  let pair_exit = observe_exit(attempt.supervisor)
   stop_supervisor_async(fixture.supervisor)
+
+  // FeedWorker exits and deletes the publisher store before PairFactory
+  // drains MarketCatalog cleanup.
+  let assert Ok(_) = process.selector_receive(worker_exit, 1000)
   let resume_cleanup = receive(cleanup, 1000)
   use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
-
-  stop_linked_helper(helper)
-  assert process.selector_receive(worker_exit, 250) == Error(Nil)
+  assert market_feed.current_publisher(fixture.feed) == None
   assert process.is_alive(attempt.supervisor)
+  assert process.selector_receive(root_exit, 100) == Error(Nil)
 
   process.send(resume_cleanup, Nil)
-  let assert Ok(_) = process.selector_receive(supervisor_exit, 1000)
-  let assert Ok(_) = process.selector_receive(worker_exit, 1000)
+  let assert Ok(_) = process.selector_receive(pair_exit, 1000)
+  let assert Ok(_) = process.selector_receive(root_exit, 1000)
 }
 
-pub fn worker_death_before_registration_prevents_that_pair_from_starting_test() {
+pub fn worker_death_before_pair_startup_skips_orphaned_pair_and_recovers_test() {
   use fixture <- with_feed
-  let #(_, pending) = fail_first_catalog_attempt(fixture)
-  let assert [registry] = monitoring_processes(pending.worker)
+  let first_attempt = receive(fixture.attempts, 1000)
+  let assert [pair_factory] =
+    list.filter(linked_processes(first_attempt.supervisor), fn(pid) {
+      pid != first_attempt.publisher
+    })
+  process.send(first_attempt.reply, fn(_) {
+    Error(market_catalog.InvalidRefreshInterval)
+  })
+  let pending = receive(fixture.retries, 1000)
+  process.send(pending.resume, fn() { Nil })
+  let scheduled = receive(fixture.scheduled_retries, 1000)
 
-  let supervisor_exit = {
-    // Hold the registry so the next pair cannot get its registration reply.
-    assert suspend_process(registry)
+  {
+    // Hold PairFactory so FeedWorker queues its start_child call before dying.
+    assert suspend_process(pair_factory)
     use <- exception.defer(fn() {
-      let _ = resume_process(registry)
+      let _ = resume_process(pair_factory)
       Nil
     })
-    process.send(pending.resume, fn() { Nil })
-    let scheduled = receive(fixture.scheduled_retries, 1000)
     process.send(scheduled.resume, Nil)
-
-    let assert Ok(supervisor) =
+    let assert Ok(Nil) =
       retry.attempt(
         fn() {
-          case
-            list.filter(linked_processes(pending.worker), fn(pid) {
-              // FeedWorker is also linked to its OTP parent supervisor.
-              !list.contains(monitoring_processes(pending.worker), pid)
-              && pid != feed_worker_parent(pending.worker)
-            })
-          {
-            [supervisor] -> Ok(supervisor)
-            _ -> Error(Nil)
+          case mailbox_size(pair_factory) > 0 {
+            True -> Ok(Nil)
+            False -> Error(Nil)
           }
         },
-        200,
+        100,
         10,
       )
-    assert linked_processes(supervisor) == [pending.worker]
-    let supervisor_exit = observe_exit(supervisor)
     kill_process(pending.worker)
-    supervisor_exit
   }
 
-  let assert Ok(_) = process.selector_receive(supervisor_exit, 1500)
+  // The queued attempt from the dead worker must not reach start_catalog; the
+  // next attempt comes from the replacement worker started by OneForAll.
   let replacement = receive(fixture.attempts, 1000)
-  assert attempt_worker(replacement) != pending.worker
+  assert replacement.worker != pending.worker
   process.send(replacement.reply, start_catalog)
   let _ = await_ready_publisher(fixture.feed)
   Nil
 }
 
-pub fn worker_death_during_registered_pair_startup_waits_for_teardown_test() {
+pub fn worker_death_during_pair_startup_waits_for_teardown_test() {
   use fixture <- with_feed
   let attempt = receive(fixture.attempts, 1000)
-  let worker = attempt_worker(attempt)
-  let assert [first_publisher] =
-    list.filter(attempt.links, fn(pid) { pid != worker })
+  let worker = attempt.worker
+  let first_publisher = attempt.publisher
   let catalog_started = process.new_subject()
   kill_process(worker)
 
@@ -412,7 +403,7 @@ pub fn worker_death_during_registered_pair_startup_waits_for_teardown_test() {
   assert !process.is_alive(catalog)
   assert !process.is_alive(first_publisher)
   assert market_feed.current_publisher(fixture.feed) == None
-  assert attempt_worker(replacement) != worker
+  assert replacement.worker != worker
 
   process.send(replacement.reply, start_catalog)
   let _ = await_ready_publisher(fixture.feed)
@@ -442,15 +433,14 @@ pub fn pair_failures_back_off_exponentially_to_the_cap_test() {
   assert process.receive(fixture.scheduled_retries, 0) == Error(Nil)
 }
 
-pub fn exhausting_worker_restart_budget_logs_and_keeps_registry_alive_test() {
+pub fn exhausting_worker_restart_budget_logs_and_keeps_supervisor_alive_test() {
   use fixture <- with_feed
 
   // Default intensity is 3 restarts within 60s, so 4 crashes exhaust it.
   [1, 2, 3, 4]
   |> list.each(fn(_) {
     let attempt = receive(fixture.attempts, 1000)
-    let worker = attempt_worker(attempt)
-    kill_process(worker)
+    kill_process(attempt.worker)
     process.send(attempt.reply, fn(_) {
       Error(market_catalog.InvalidRefreshInterval)
     })
@@ -462,27 +452,30 @@ pub fn exhausting_worker_restart_budget_logs_and_keeps_registry_alive_test() {
   )
   assert process.is_alive(fixture.supervisor)
   assert market_feed.current_publisher(fixture.feed) == None
+  assert market_feed.worker_pid(fixture.feed) == None
   assert process.receive(fixture.attempts, 150) == Error(Nil)
 }
 
-pub fn registry_crash_during_retry_reclaims_replacement_registry_test() {
+pub fn launcher_crash_restarts_feed_and_recovers_test() {
   use fixture <- with_feed
-  let #(_, pending) = fail_first_catalog_attempt(fixture)
-  let assert [first_registry] = monitoring_processes(pending.worker)
-  process.send(pending.resume, fn() { Nil })
+  let first_attempt = receive(fixture.attempts, 1000)
+  process.send(first_attempt.reply, start_catalog)
+  let first_publisher = await_ready_publisher(fixture.feed)
 
-  let scheduled = receive(fixture.scheduled_retries, 1000)
-  kill_process(first_registry)
-  process.send(scheduled.resume, Nil)
+  let assert [feed_supervisor] = linked_processes(first_attempt.worker)
+  let assert [launcher] = monitoring_processes(feed_supervisor)
+  kill_process(launcher)
 
-  let next_attempt = receive(fixture.attempts, 1000)
-  assert attempt_worker(next_attempt) == pending.worker
-  let assert [second_registry] = monitoring_processes(pending.worker)
-  assert second_registry != first_registry
-  process.send(next_attempt.reply, start_catalog)
+  let replacement = receive(fixture.attempts, 1000)
+  assert !process.is_alive(first_attempt.worker)
+  assert !process.is_alive(publisher.process_id(first_publisher))
+  assert replacement.worker != first_attempt.worker
 
-  let _ = await_ready_publisher(fixture.feed)
-  Nil
+  process.send(replacement.reply, start_catalog)
+  let replacement_publisher = await_ready_publisher(fixture.feed)
+  assert publisher.process_id(replacement_publisher)
+    != publisher.process_id(first_publisher)
+  assert process.receive(fixture.logs, 100) == Error(Nil)
 }
 
 fn await_error_log(logs: Subject(LogEntry), expected: String) -> Bool {
@@ -499,24 +492,6 @@ fn kill_process(pid: Pid) -> Nil {
   assert process.selector_receive(exit, 1000) == Ok(process.Killed)
 }
 
-fn attempt_worker(attempt: CatalogAttempt) -> Pid {
-  // PairSupervisor links to its FeedWorker parent and the started Publisher.
-  // The FeedWorker is monitored by FeedRegistry.
-  let assert [worker] =
-    list.filter(attempt.links, fn(pid) { monitoring_processes(pid) != [] })
-  worker
-}
-
-fn feed_worker_parent(worker: Pid) -> Pid {
-  let assert [parent] =
-    list.filter(linked_processes(worker), fn(pid) {
-      // MarketFeedSupervisor is linked to FeedWorker and FeedFactory, whereas
-      // a PairSupervisor only links to FeedWorker before Publisher starts.
-      list.length(linked_processes(pid)) >= 2
-    })
-  parent
-}
-
 fn fail_first_catalog_attempt(fixture: Fixture) -> #(Pid, PendingRetry) {
   let first_attempt = receive(fixture.attempts, 1000)
   assert market_feed.current_publisher(fixture.feed) == None
@@ -525,12 +500,9 @@ fn fail_first_catalog_attempt(fixture: Fixture) -> #(Pid, PendingRetry) {
   })
 
   let pending = receive(fixture.retries, 1000)
-  // The supervisor links to its worker and the publisher it has started.
-  let assert [first_publisher] =
-    list.filter(first_attempt.links, fn(pid) { pid != pending.worker })
-  assert !process.is_alive(first_publisher)
+  assert !process.is_alive(first_attempt.publisher)
   assert market_feed.current_publisher(fixture.feed) == None
-  #(first_publisher, pending)
+  #(first_attempt.publisher, pending)
 }
 
 fn resume_with_linked_helper(pending: PendingRetry) -> Pid {
@@ -596,18 +568,22 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
     fn() { process.send(retry_cancelled, Nil) }
   }
 
+  let names = market_feed.new_names()
+  let feed = market_feed.lookup_feed(names)
+
   let config =
     market_feed.Config(
       start_catalog: fn(on_publish) {
         let supervisor = process.self()
+        let assert Some(worker) = market_feed.worker_pid(feed)
+        let assert [publisher] =
+          list.filter(linked_processes(supervisor), fn(pid) {
+            linked_processes(pid) == [supervisor]
+          })
         let reply = process.new_subject()
         process.send(
           attempts,
-          CatalogAttempt(
-            supervisor:,
-            links: linked_processes(supervisor),
-            reply:,
-          ),
+          CatalogAttempt(supervisor:, worker:, publisher:, reply:),
         )
         case process.receive(reply, 3000) {
           Ok(start) -> start(on_publish)
@@ -622,7 +598,7 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
     )
 
   let assert Ok(started) =
-    market_feed.start_supervised_with_config(market_feed.new_names(), config)
+    market_feed.start_supervised_with_config(names, config)
   use <- exception.defer(fn() { stop_supervisor(started.pid) })
 
   run(Fixture(

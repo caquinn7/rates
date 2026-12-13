@@ -11,21 +11,22 @@
 ////     │   └── CurrencySymbolCache (Permanent, named)
 ////     ├── KrakenSession (Permanent worker, timeout: 5000ms)
 ////     └── RuntimeSupervisor (OneForOne, intensity: 5, period: 60)
-////         ├── FeedRegistry (Permanent worker)                [when feed enabled]
-////         ├── OptionalFeedSupervisor (OneForOne)             [when feed enabled]
-////         │   ├── FeedFactory (Temporary supervisor_child)
-////         │   │   └── MarketFeedSupervisor (intensity: 3, period: 60)
-////         │   │       └── FeedWorker (Permanent, timeout: 12_000ms)
-////         │   │           └── PairSupervisor (OneForOne, AnySignificant)
-////         │   │               ├── Publisher (Temporary, significant)
-////         │   │               └── Catalog (Temporary, significant)
-////         │   └── FeedBootstrap (Transient worker)
+////         ├── OptionalFeedSupervisor (OneForAll)             [when feed enabled]
+////         │   ├── FeedFactory (Permanent, intensity: 0, period: 1)
+////         │   │   └── MarketFeedSupervisor (OneForAll, intensity: 3, period: 60)
+////         │   │       ├── PairFactory (Permanent, intensity: 0, period: 1)
+////         │   │       │   └── PairSupervisor (OneForOne, AnySignificant)
+////         │   │       │       ├── Publisher (Temporary, significant)
+////         │   │       │       └── Catalog (Temporary, significant)
+////         │   │       └── FeedWorker (Permanent, owns named publisher store)
+////         │   └── FeedLauncher (Transient worker)
 ////         └── Mist (Permanent supervisor via mist.start)
 //// ```
 ////
 //// Because OTP terminates children in reverse start order, shutdown stops Mist
-//// first, then drains the market feed while Kraken is still alive, then stops
-//// FeedRegistry, Kraken, CurrencySupervisor, and ServiceRegistry.
+//// first, then stops `FeedLauncher` and `FeedWorker` (deleting the publisher
+//// store immediately), drains `PairFactory` while Kraken is still alive, and
+//// finally stops Kraken, CurrencySupervisor, and ServiceRegistry.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -472,10 +473,6 @@ fn start_runtime_supervisor(
   let builder = case feed_names {
     Some(feed_names) ->
       builder
-      |> static_supervisor.add(market_feed.supervised_registry(
-        feed_names,
-        logger.with_source(options.logger_factory, "market_feed"),
-      ))
       |> static_supervisor.add(options.optional_feed_child(feed_names, kraken))
     None -> builder
   }
