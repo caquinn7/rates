@@ -52,6 +52,8 @@ const kraken_interval_ms = 10_000
 /// this age, a strictly newer CoinMarketCap quote takes precedence.
 const kraken_preference_ms = 60_000
 
+const already_registered_error = "market catalog name already registered"
+
 /// Ranked crypto metadata with a quote when either provider has a usable price.
 pub type Entry {
   Entry(currency: Currency, quote: Option(Quote))
@@ -67,6 +69,8 @@ pub type Quote {
 pub type StartError {
   /// The supplied CoinMarketCap refresh interval is zero or negative.
   InvalidRefreshInterval
+  /// The supplied process name is already registered by a running catalog.
+  AlreadyRegistered
   /// The catalog actor failed to start. Carries the underlying actor error.
   ActorStartFailed(actor.StartError)
 }
@@ -147,7 +151,9 @@ type State {
 ///
 /// The first listings request runs after initialisation. The optional refresh
 /// interval is in milliseconds and defaults to five minutes between attempts;
-/// non-positive intervals return `Error(InvalidRefreshInterval)`. The
+/// non-positive intervals return `Error(InvalidRefreshInterval)`. When `name`
+/// is `Some`, the catalog registers itself before trapping exits and returns
+/// `Error(AlreadyRegistered)` if another process still holds that name. The
 /// `on_publish` callback runs in the catalog actor and should only enqueue
 /// work.
 pub fn start(
@@ -155,6 +161,7 @@ pub fn start(
   cmc_api_key: String,
   logger: Logger,
   cmc_refresh_interval_ms: Option(Int),
+  name: Option(process.Name(Nil)),
   on_publish: fn(List(Entry)) -> Nil,
 ) -> Result(actor.Started(Nil), StartError) {
   Dependencies(
@@ -172,21 +179,23 @@ pub fn start(
     now_ms: time.system_time_ms,
     on_publish:,
   )
-  |> start_with_dependencies(logger, cmc_refresh_interval_ms, None)
+  |> start_with_dependencies(logger, cmc_refresh_interval_ms, name, None)
 }
 
-/// Starts a catalog with injected provider functions and optional scheduling.
+/// Starts a catalog with injected provider functions and optional registration
+/// and scheduling.
 @internal
 pub fn start_with_dependencies(
   dependencies: Dependencies,
   logger: Logger,
   cmc_refresh_interval_ms: Option(Int),
+  name: Option(process.Name(Nil)),
   scheduler: Option(Scheduler),
 ) -> Result(actor.Started(Nil), StartError) {
   let interval = option.unwrap(cmc_refresh_interval_ms, default_cmc_interval_ms)
   case interval > 0 {
     True ->
-      actor.new_with_initialiser(1000, initialise(_, scheduler))
+      actor.new_with_initialiser(1000, initialise(_, name, scheduler))
       |> actor.on_message(fn(state, message) {
         handle_message(
           state,
@@ -198,13 +207,29 @@ pub fn start_with_dependencies(
         )
       })
       |> actor.start
-      |> result.map_error(ActorStartFailed)
+      |> result.map_error(fn(error) {
+        case error {
+          actor.InitFailed(reason) if reason == already_registered_error ->
+            AlreadyRegistered
+          _ -> ActorStartFailed(error)
+        }
+      })
 
     False -> Error(InvalidRefreshInterval)
   }
 }
 
-fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
+fn initialise(
+  subject: Subject(Message),
+  name: Option(process.Name(Nil)),
+  scheduler: Option(Scheduler),
+) {
+  use _ <- result.try(case name {
+    Some(name) ->
+      process.register(process.self(), name)
+      |> result.replace_error(already_registered_error)
+    None -> Ok(Nil)
+  })
   process.trap_exits(True)
   let selector =
     process.new_selector()

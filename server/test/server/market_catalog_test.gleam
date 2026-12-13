@@ -445,9 +445,60 @@ pub fn rejects_nonpositive_refresh_intervals_test() {
         logger.noop(),
         Some(value),
         None,
+        None,
       )
       == Error(market_catalog.InvalidRefreshInterval)
   })
+}
+
+pub fn rejects_already_registered_name_until_previous_catalog_exits_test() {
+  let dependencies =
+    Dependencies(
+      fetch_listings: fn() { process.receive_forever(process.new_subject()) },
+      supports_symbol: fn(_) { False },
+      get_price: fn(_) { Error(Nil) },
+      replace_ticker_interests: fn(_) { Nil },
+      now_ms: fn() { 0 },
+      on_publish: fn(_) { Nil },
+    )
+  let name = process.new_name("market_catalog_collision_test")
+  let assert Ok(first) =
+    market_catalog.start_with_dependencies(
+      dependencies,
+      logger.noop(),
+      None,
+      Some(name),
+      None,
+    )
+  use <- exception.defer(fn() {
+    case process.is_alive(first.pid) {
+      True -> shutdown_catalog(first.pid)
+      False -> Nil
+    }
+  })
+
+  assert process.named(name) == Ok(first.pid)
+  assert market_catalog.start_with_dependencies(
+      dependencies,
+      logger.noop(),
+      None,
+      Some(name),
+      None,
+    )
+    == Error(market_catalog.AlreadyRegistered)
+
+  shutdown_catalog(first.pid)
+  let assert Ok(second) =
+    market_catalog.start_with_dependencies(
+      dependencies,
+      logger.noop(),
+      None,
+      Some(name),
+      None,
+    )
+  use <- exception.defer(fn() { shutdown_catalog(second.pid) })
+  assert process.named(name) == Ok(second.pid)
+  assert second.pid != first.pid
 }
 
 fn with_catalog(interval, run) {
@@ -515,6 +566,7 @@ fn with_catalog(interval, run) {
       dependencies,
       logger,
       interval,
+      None,
       Some(scheduler),
     )
   use <- exception.defer(fn() {

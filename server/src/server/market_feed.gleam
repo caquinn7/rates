@@ -113,8 +113,9 @@ type PairStartEvent {
 @internal
 pub type Config {
   Config(
-    /// Starts a catalog with a callback that publishes its entries to the feed.
-    start_catalog: fn(fn(List(Entry)) -> Nil) ->
+    /// Starts a catalog registered under the supplied process name, with a
+    /// callback that publishes its entries to the feed.
+    start_catalog: fn(Name(Nil), fn(List(Entry)) -> Nil) ->
       Result(actor.Started(Nil), market_catalog.StartError),
     /// Logger used by the feed launcher and worker for startup failures,
     /// retries, and supervisor stops.
@@ -238,13 +239,16 @@ pub fn supervised_optional(
 
     _ ->
       Config(
-        start_catalog: market_catalog.start(
-          kraken,
-          api_key,
-          catalog_logger,
-          refresh_interval_ms,
-          _,
-        ),
+        start_catalog: fn(name, on_publish) {
+          market_catalog.start(
+            kraken,
+            api_key,
+            catalog_logger,
+            refresh_interval_ms,
+            Some(name),
+            on_publish,
+          )
+        },
         logger: feed_logger,
         schedule_retry:,
         worker_restart_intensity: default_worker_restart_intensity,
@@ -637,7 +641,7 @@ fn schedule_next_retry(
 fn start_pair_supervisor(
   worker: Pid,
   names: Names,
-  start_catalog: fn(fn(List(Entry)) -> Nil) ->
+  start_catalog: fn(Name(Nil), fn(List(Entry)) -> Nil) ->
     Result(actor.Started(Nil), market_catalog.StartError),
 ) -> actor.StartResult(PairHandle) {
   use <- bool.guard(
@@ -681,17 +685,27 @@ fn start_pair_supervisor(
             process.named(names.pair_catalog) != Error(Nil),
             fn() { signal_pair_draining(pair_event) },
           )
-          use started <- result.try(
-            start_catalog(publisher.publish(current, _))
-            |> result.map_error(fn(error) {
-              actor.InitFailed(
-                "Market catalog startup failed\n" <> string.inspect(error),
+          case
+            start_catalog(names.pair_catalog, publisher.publish(current, _))
+          {
+            Ok(started) -> {
+              process.send(
+                pair_event,
+                PairReady(PairHandle(current, started.pid)),
               )
-            }),
-          )
-          let _ = process.register(started.pid, names.pair_catalog)
-          process.send(pair_event, PairReady(PairHandle(current, started.pid)))
-          Ok(started)
+              Ok(started)
+            }
+            Error(market_catalog.AlreadyRegistered) ->
+              signal_pair_draining(pair_event)
+            Error(error) ->
+              case process.named(names.pair_catalog) {
+                Ok(_) -> signal_pair_draining(pair_event)
+                Error(Nil) ->
+                  Error(actor.InitFailed(
+                    "Market catalog startup failed\n" <> string.inspect(error),
+                  ))
+              }
+          }
         }
         _ -> Error(actor.InitFailed("Market publisher unavailable"))
       }

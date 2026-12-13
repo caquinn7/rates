@@ -21,7 +21,7 @@ import server/utils/logger.{type LogEntry}
 import server/utils/retry
 
 type CatalogStarter =
-  fn(fn(List(market_catalog.Entry)) -> Nil) ->
+  fn(process.Name(Nil), fn(List(market_catalog.Entry)) -> Nil) ->
     Result(actor.Started(Nil), market_catalog.StartError)
 
 type CatalogAttempt {
@@ -144,9 +144,9 @@ pub fn shutdown_during_startup_never_advertises_the_pair_test() {
     })
 
     stop_supervisor_async(fixture.supervisor)
-    process.send(attempt.reply, fn(on_publish) {
+    process.send(attempt.reply, fn(name, on_publish) {
       use started <- result.try(
-        start_catalog_with(on_publish, blocked_fetch, fn(_) {
+        start_catalog_with(name, on_publish, blocked_fetch, fn(_) {
           let resume = process.new_subject()
           process.send(cleanup, resume)
           let _ = process.receive(resume, 3000)
@@ -189,8 +189,8 @@ pub fn pair_exit_during_startup_schedules_retry_and_recovers_test() {
       Nil
     })
 
-    process.send(attempt.reply, fn(on_publish) {
-      use started <- result.try(start_catalog(on_publish))
+    process.send(attempt.reply, fn(name, on_publish) {
+      use started <- result.try(start_catalog(name, on_publish))
       process.send(catalog_started, started.pid)
       Ok(started)
     })
@@ -237,7 +237,7 @@ pub fn shutdown_during_failed_startup_does_not_retry_test() {
       100,
       10,
     )
-  process.send(attempt.reply, fn(_) {
+  process.send(attempt.reply, fn(_, _) {
     Error(market_catalog.InvalidRefreshInterval)
   })
 
@@ -250,8 +250,8 @@ pub fn catalog_exit_makes_the_live_publisher_unavailable_test() {
   use fixture <- with_feed
   let attempt = receive(fixture.attempts, 1000)
   let catalog_started = process.new_subject()
-  process.send(attempt.reply, fn(on_publish) {
-    use started <- result.try(start_catalog(on_publish))
+  process.send(attempt.reply, fn(name, on_publish) {
+    use started <- result.try(start_catalog(name, on_publish))
     process.send(catalog_started, started.pid)
     Ok(started)
   })
@@ -294,8 +294,9 @@ pub fn shutdown_withdraws_publisher_before_draining_catalog_cleanup_test() {
   let attempt = receive(fixture.attempts, 1000)
   let fetches = process.new_subject()
   let cleanup = process.new_subject()
-  process.send(attempt.reply, fn(on_publish) {
+  process.send(attempt.reply, fn(name, on_publish) {
     start_catalog_with(
+      name,
       on_publish,
       fn() {
         let reply = process.new_subject()
@@ -338,7 +339,7 @@ pub fn worker_death_before_pair_startup_skips_orphaned_pair_and_recovers_test() 
     list.filter(linked_processes(first_attempt.supervisor), fn(pid) {
       pid != first_attempt.publisher
     })
-  process.send(first_attempt.reply, fn(_) {
+  process.send(first_attempt.reply, fn(_, _) {
     Error(market_catalog.InvalidRefreshInterval)
   })
   let pending = receive(fixture.retries, 1000)
@@ -388,8 +389,8 @@ pub fn worker_death_during_pair_startup_waits_for_teardown_test() {
   // for the old pair supervisor to exit before starting a replacement pair.
   assert process.is_alive(first_publisher)
   assert process.receive(fixture.attempts, 100) == Error(Nil)
-  process.send(attempt.reply, fn(on_publish) {
-    use started <- result.try(start_catalog(on_publish))
+  process.send(attempt.reply, fn(name, on_publish) {
+    use started <- result.try(start_catalog(name, on_publish))
     process.send(catalog_started, started.pid)
     Ok(started)
   })
@@ -413,7 +414,7 @@ pub fn pair_failures_back_off_exponentially_to_the_cap_test() {
   [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]
   |> list.each(fn(delay) {
     let attempt = receive(fixture.attempts, 1000)
-    process.send(attempt.reply, fn(_) {
+    process.send(attempt.reply, fn(_, _) {
       Error(market_catalog.InvalidRefreshInterval)
     })
     let pending = receive(fixture.retries, 1000)
@@ -438,7 +439,7 @@ pub fn exhausting_worker_restart_budget_logs_and_keeps_supervisor_alive_test() {
   |> list.each(fn(_) {
     let attempt = receive(fixture.attempts, 1000)
     kill_process(attempt.worker)
-    process.send(attempt.reply, fn(_) {
+    process.send(attempt.reply, fn(_, _) {
       Error(market_catalog.InvalidRefreshInterval)
     })
   })
@@ -573,8 +574,11 @@ pub fn pair_supervisor_crashes_back_off_without_exhausting_worker_budget_test() 
 
   let fourth_attempt = receive(fixture.attempts, 1000)
   assert fourth_attempt.worker == worker
-  process.send(fourth_attempt.reply, fn(on_publish) {
-    use started <- result.try(start_pausable_catalog(interests)(on_publish))
+  process.send(fourth_attempt.reply, fn(name, on_publish) {
+    use started <- result.try(start_pausable_catalog(interests)(
+      name,
+      on_publish,
+    ))
     process.send(catalog_started, started.pid)
     Ok(started)
   })
@@ -659,6 +663,63 @@ pub fn pair_factory_crash_waits_for_old_pair_to_drain_before_starting_replacemen
   assert process.receive(fixture.logs, 100) == Error(Nil)
 }
 
+pub fn pair_supervisor_crash_during_catalog_startup_waits_for_catalog_drain_test() {
+  use fixture <- with_feed
+  let first_attempt = receive(fixture.attempts, 1000)
+  let interests = process.new_subject()
+  let catalog_started = process.new_subject()
+  let hold_return = process.new_subject()
+
+  process.send(first_attempt.reply, fn(name, on_publish) {
+    use started <- result.try(
+      start_catalog_with(name, on_publish, blocked_fetch, fn(_) {
+        let resume = process.new_subject()
+        process.send(interests, resume)
+        let _ = process.receive(resume, 3000)
+        Nil
+      }),
+    )
+    process.send(catalog_started, started.pid)
+    // Hold PairSupervisor before start_catalog returns so a crash happens
+    // before any post-start supervisor work runs.
+    let _ = process.receive(hold_return, 3000)
+    Ok(started)
+  })
+
+  let first_catalog = receive(catalog_started, 1000)
+  let first_catalog_exit = observe_exit(first_catalog)
+  kill_process(first_attempt.supervisor)
+
+  let resume_cleanup = receive(interests, 1000)
+  use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
+
+  let pending = receive(fixture.retries, 1000)
+  assert pending.worker == first_attempt.worker
+  process.send(pending.resume, fn() { Nil })
+  let scheduled = receive(fixture.scheduled_retries, 1000)
+  assert scheduled.worker == first_attempt.worker
+  assert scheduled.delay == 1000
+  process.send(scheduled.resume, Nil)
+
+  assert process.is_alive(first_catalog)
+  assert market_feed.current_publisher(fixture.feed) == None
+  assert process.receive(fixture.attempts, 150) == Error(Nil)
+
+  process.send(resume_cleanup, Nil)
+  let assert Ok(_) = process.selector_receive(first_catalog_exit, 1000)
+
+  let replacement = receive(fixture.attempts, 1000)
+  assert replacement.worker == first_attempt.worker
+  process.send(replacement.reply, start_catalog)
+  let replacement_publisher = await_ready_publisher(fixture.feed)
+  assert publisher.process_id(replacement_publisher) != first_attempt.publisher
+  assert await_error_log(
+    fixture.logs,
+    "Market feed supervisor failed. Retrying",
+  )
+  assert process.receive(fixture.logs, 100) == Error(Nil)
+}
+
 fn feed_factories(attempt: CatalogAttempt) -> #(Pid, Pid, Pid) {
   let assert [feed_supervisor] = linked_processes(attempt.worker)
   let pair_links = linked_processes(attempt.supervisor)
@@ -678,8 +739,9 @@ fn feed_factories(attempt: CatalogAttempt) -> #(Pid, Pid, Pid) {
 }
 
 fn start_pausable_catalog(interests: Subject(Subject(Nil))) -> CatalogStarter {
-  fn(on_publish) {
+  fn(name, on_publish) {
     start_catalog_with(
+      name,
       on_publish,
       fn() {
         Ok(CmcApiSuccess(CmcStatus(0, None), cmc_listings.complete_listings([])))
@@ -711,7 +773,7 @@ fn kill_process(pid: Pid) -> Nil {
 fn fail_first_catalog_attempt(fixture: Fixture) -> #(Pid, PendingRetry) {
   let first_attempt = receive(fixture.attempts, 1000)
   assert market_feed.current_publisher(fixture.feed) == None
-  process.send(first_attempt.reply, fn(_) {
+  process.send(first_attempt.reply, fn(_, _) {
     Error(market_catalog.InvalidRefreshInterval)
   })
 
@@ -789,7 +851,7 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
 
   let config =
     market_feed.Config(
-      start_catalog: fn(on_publish) {
+      start_catalog: fn(name, on_publish) {
         let supervisor = process.self()
         let assert Some(worker) = market_feed.worker_pid(feed)
         let assert [publisher] =
@@ -802,7 +864,7 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
           CatalogAttempt(supervisor:, worker:, publisher:, reply:),
         )
         case process.receive(reply, 3000) {
-          Ok(start) -> start(on_publish)
+          Ok(start) -> start(name, on_publish)
           Error(Nil) -> Error(market_catalog.InvalidRefreshInterval)
         }
       },
@@ -828,8 +890,9 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
   ))
 }
 
-fn start_catalog(on_publish) {
+fn start_catalog(name, on_publish) {
   start_catalog_with(
+    name,
     on_publish,
     fn() {
       Ok(CmcApiSuccess(CmcStatus(0, None), cmc_listings.complete_listings([])))
@@ -842,7 +905,12 @@ fn blocked_fetch() {
   process.receive_forever(process.new_subject())
 }
 
-fn start_catalog_with(on_publish, fetch_listings, replace_ticker_interests) {
+fn start_catalog_with(
+  name,
+  on_publish,
+  fetch_listings,
+  replace_ticker_interests,
+) {
   market_catalog.start_with_dependencies(
     market_catalog.Dependencies(
       fetch_listings:,
@@ -854,6 +922,7 @@ fn start_catalog_with(on_publish, fetch_listings, replace_ticker_interests) {
     ),
     logger.noop(),
     None,
+    Some(name),
     None,
   )
 }

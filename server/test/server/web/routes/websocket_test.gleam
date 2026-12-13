@@ -134,6 +134,7 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
         dependencies,
         logger.noop(),
         None,
+        None,
         Some(scheduler),
       ))
     // Only ETH/USD needs a new upstream subscription.

@@ -700,7 +700,7 @@ fn with_app(
         let feed = market_feed.lookup_feed(names)
         let feed_config =
           market_feed.Config(
-            start_catalog: fn(on_publish) {
+            start_catalog: fn(name, on_publish) {
               let pair_supervisor = process.self()
               let assert Some(worker) = market_feed.worker_pid(feed)
               let assert [publisher] =
@@ -716,6 +716,7 @@ fn with_app(
                 Ok(StartDefaultCatalog) ->
                   start_catalog_for_kraken(
                     kraken,
+                    name,
                     on_publish,
                     feed_fetches,
                     feed_cleanups,
@@ -796,6 +797,7 @@ fn start_and_ready_feed(
 
 fn start_catalog_for_kraken(
   kraken: kraken_client.KrakenClient,
+  name: process.Name(Nil),
   on_publish: fn(List(market_catalog.Entry)) -> Nil,
   fetches: Subject(
     Subject(
@@ -836,6 +838,7 @@ fn start_catalog_for_kraken(
     dependencies,
     logger.noop(),
     None,
+    Some(name),
     Some(scheduler),
   )
 }

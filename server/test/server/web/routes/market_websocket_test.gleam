@@ -627,7 +627,7 @@ fn with_market_fixture_on_shutdown(
   let listings_refreshes = process.new_subject()
   let config =
     market_feed.Config(
-      start_catalog: fn(on_publish) {
+      start_catalog: fn(name, on_publish) {
         let started_at = time.monotonic_time_ms()
         let dependencies =
           market_catalog.Dependencies(
@@ -662,6 +662,7 @@ fn with_market_fixture_on_shutdown(
           dependencies,
           logger.noop(),
           None,
+          Some(name),
           Some(scheduler),
         )
         |> result.map(fn(catalog) {
