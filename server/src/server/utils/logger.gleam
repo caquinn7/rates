@@ -1,8 +1,11 @@
 //// Structured logging with immutable context fields and an optional event sink.
 ////
-//// Each emitted event sets `"pid"` to the emitting process's PID, overriding any
-//// supplied value. The PID is captured at log time, so a logger can be shared
-//// across processes.
+//// Callers create a `LoggerFactory` at the composition root and finalize a
+//// component `Logger` via `with_source` before passing it into a module.
+////
+//// Each emitted event sets `"source"` from the finalized logger and `"pid"` to
+//// the emitting process's PID, overriding any supplied values. The PID is
+//// captured at log time, so a logger can be shared across processes.
 
 import gleam/dict.{type Dict}
 import gleam/erlang/atom.{type Atom}
@@ -12,7 +15,8 @@ import gleam/string
 import glight
 
 /// A structured event delivered to an injected sink.
-/// The explicit message is separate from the fields, which include the emitting PID.
+/// The explicit message is separate from the fields, which include `"source"`
+/// and the emitting `"pid"`.
 pub type LogEntry {
   LogEntry(
     level: glight.LogLevel,
@@ -21,39 +25,53 @@ pub type LogEntry {
   )
 }
 
-/// Immutable logging context and its destination.
+/// Unfinalized logging destination used at composition boundaries to construct
+/// component loggers via `with_source`.
+pub opaque type LoggerFactory {
+  LoggerFactory(backend: Backend)
+}
+
+/// Immutable, source-scoped logging context and its destination.
 pub opaque type Logger {
-  Logger(context: glight.LoggerContext, backend: Backend)
+  Logger(source: String, context: glight.LoggerContext, backend: Backend)
 }
 
 type Backend {
   Erlang
   Sink(minimum_level: glight.LogLevel, emit: fn(LogEntry) -> Nil)
+  Noop
 }
 
-/// Creates an empty logging context that uses Erlang's logger.
-pub fn new() -> Logger {
-  Logger(glight.logger(), Erlang)
+/// Creates a logger factory backed by Erlang's logger.
+pub fn factory() -> LoggerFactory {
+  LoggerFactory(Erlang)
 }
 
-/// Creates an empty logging context that delivers events at or above the minimum
-/// level to the supplied sink. The sink runs synchronously in the emitting process.
-pub fn new_with_sink(
+/// Creates a logger factory that delivers events at or above the minimum level
+/// to the supplied sink. The sink runs synchronously in the emitting process.
+pub fn factory_with_sink(
   minimum_level: glight.LogLevel,
   emit: fn(LogEntry) -> Nil,
-) -> Logger {
-  Logger(glight.logger(), Sink(minimum_level, emit))
+) -> LoggerFactory {
+  LoggerFactory(Sink(minimum_level, emit))
+}
+
+/// Finalizes a component logger with a fixed `"source"` field.
+pub fn with_source(factory: LoggerFactory, source: String) -> Logger {
+  Logger(source:, context: glight.logger(), backend: factory.backend)
+}
+
+/// Creates a silent logger that discards all events and skips lazy debug
+/// builders. Intended for tests that do not assert on logs.
+pub fn noop() -> Logger {
+  Logger(source: "", context: glight.logger(), backend: Noop)
 }
 
 /// Returns a new logger with the field added or its previous value replaced.
-/// The original logger is unchanged.
+/// The original logger is unchanged. Reserved fields (`"source"`, `"pid"`, and
+/// `"msg"`) are always set by the logger at emission time.
 pub fn with(logger: Logger, key: String, value: String) -> Logger {
   Logger(..logger, context: glight.with(logger.context, key, value))
-}
-
-/// Returns a new logger with the `"source"` field set or replaced.
-pub fn with_source(logger: Logger, source: String) -> Logger {
-  with(logger, "source", source)
 }
 
 pub fn debug(logger: Logger, message: String) -> Nil {
@@ -61,26 +79,35 @@ pub fn debug(logger: Logger, message: String) -> Nil {
 }
 
 /// Builds and logs a debug event only when the given logger permits it. The
-/// builder supplies the fields and message and runs once in the emitting process.
-/// Keep field construction and message formatting inside it to defer that work.
+/// builder receives the finalized logger, supplies the fields and message, and
+/// runs once in the emitting process. Keep field construction and message
+/// formatting inside it to defer that work.
 ///
 /// With the Erlang backend, later filters may still discard the event. Erlang
 /// reports builder failures as diagnostic log events.
-pub fn debug_lazy(logger: Logger, build: fn() -> #(Logger, String)) -> Nil {
+pub fn debug_lazy(
+  logger: Logger,
+  build: fn(Logger) -> #(Logger, String),
+) -> Nil {
   case logger.backend {
     Erlang ->
       erlang_log_lazy(glight.Debug, fn(_) {
-        let #(context, message) = build()
-        report(context, message)
+        let #(context, message) = build(logger)
+        report(Logger(..context, source: logger.source), message)
       })
 
     Sink(glight.Debug, emit) -> {
-      let #(context, message) = build()
-      emit_entry(emit, glight.Debug, context, message)
+      let #(context, message) = build(logger)
+      emit_entry(
+        emit,
+        glight.Debug,
+        Logger(..context, source: logger.source),
+        message,
+      )
     }
 
-    // The sink's minimum level is above Debug, so skip the builder.
-    Sink(_, _) -> Nil
+    // The sink's minimum level is above Debug (or the logger is a noop), so skip the builder.
+    Sink(_, _) | Noop -> Nil
   }
 }
 
@@ -105,11 +132,15 @@ fn log(logger: Logger, level: glight.LogLevel, message: String) -> Nil {
         Lt -> Nil
         _ -> emit_entry(emit, level, logger, message)
       }
+
+    Noop -> Nil
   }
 }
 
 fn context_for_log(logger: Logger) -> glight.LoggerContext {
-  glight.with(logger.context, "pid", string.inspect(process.self()))
+  logger.context
+  |> glight.with("source", logger.source)
+  |> glight.with("pid", string.inspect(process.self()))
 }
 
 fn report(logger: Logger, message: String) -> glight.LoggerContext {

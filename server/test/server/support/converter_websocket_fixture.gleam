@@ -92,7 +92,7 @@ pub fn create_rate_subscriber(
       kraken_interface,
       fn(_) { panic as "Kraken fixture must supply the price" },
       1000,
-      logger.new(),
+      logger.noop(),
     )
 
   subscriber.start(id, reply_to, config)

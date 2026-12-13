@@ -444,7 +444,7 @@ pub fn rejects_nonpositive_refresh_intervals_test() {
   |> list.each(fn(value) {
     assert market_catalog.start_with_dependencies(
         dependencies,
-        logger.new(),
+        logger.noop(),
         Some(value),
         None,
       )
@@ -505,7 +505,8 @@ fn with_catalog(interval, run) {
       on_publish: fn(_) { Nil },
     )
   let logger =
-    logger.new_with_sink(glight.Warning, process.send(fixture.warnings, _))
+    logger.factory_with_sink(glight.Warning, process.send(fixture.warnings, _))
+    |> logger.with_source("market_catalog")
   let scheduler = fn(delay, callback) {
     process.send(fixture.timers, #(delay, callback))
     fn() { process.send(fixture.cancellations, delay) }

@@ -81,7 +81,7 @@ pub fn subscribe_subscribes_to_kraken_and_returns_rate_response_test() {
       kraken_interface,
       fn(_) { panic },
       1000,
-      logger.new(),
+      logger.noop(),
     )
   let subscriber_factory = subscriber_factory.from_config(config)
 
@@ -132,7 +132,7 @@ pub fn shared_factory_creates_independent_subscribers_test() {
       ),
       fn(_) { panic },
       60_000,
-      logger.new(),
+      logger.noop(),
     )
   let create_subscriber = subscriber_factory.from_config(config)
   let first_id = subscription_id.from_string_unsafe("first")
@@ -225,7 +225,8 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
         ))
       },
       1000,
-      logger.new_with_sink(glight.Debug, process.send(logs, _)),
+      logger.factory_with_sink(glight.Debug, process.send(logs, _))
+        |> logger.with_source("subscriber"),
     )
   let subscriber_factory = subscriber_factory.from_config(config)
 
@@ -292,7 +293,8 @@ pub fn subscribe_falls_back_to_cmc_when_price_not_found_test() {
         ))
       },
       1000,
-      logger.new_with_sink(glight.Warning, process.send(logs, _)),
+      logger.factory_with_sink(glight.Warning, process.send(logs, _))
+        |> logger.with_source("subscriber"),
     )
   let subscriber_factory = subscriber_factory.from_config(config)
 
@@ -375,7 +377,7 @@ fn assert_failed_fallback_releases_interest(start_with_kraken_price: Bool) {
       ),
       fn(_) { Ok(CmcApiError(CmcStatus(1001, Some("error")), None)) },
       1000,
-      logger.new(),
+      logger.noop(),
     )
   let assert Ok(actor.Started(data: target, ..)) =
     subscriber.start_with_scheduler(
@@ -468,7 +470,8 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
         }
       },
       1000,
-      logger.new_with_sink(glight.Warning, process.send(logs, _)),
+      logger.factory_with_sink(glight.Warning, process.send(logs, _))
+        |> logger.with_source("subscriber"),
     )
   let assert Ok(actor.Started(data: target, ..)) =
     subscriber.start_with_scheduler(
@@ -585,7 +588,7 @@ fn assert_cmc_fallback_and_recovery(
         ))
       },
       base_refresh_interval_ms,
-      logger.new(),
+      logger.noop(),
     )
   let assert Ok(actor.Started(data: target, ..)) =
     subscriber.start_with_scheduler(
@@ -648,7 +651,7 @@ pub fn subscribe_returns_error_when_currency_id_not_found_test() {
       kraken_interface,
       fn(_) { panic },
       1000,
-      logger.new(),
+      logger.noop(),
     )
   let subscriber_factory = subscriber_factory.from_config(config)
 
@@ -699,7 +702,7 @@ pub fn subscribe_returns_error_when_both_sources_fail_test() {
         Ok(CmcApiError(CmcStatus(1001, Some("error")), None))
       },
       1000,
-      logger.new(),
+      logger.noop(),
     )
   let subscriber_factory = scheduled_subscriber_factory(config, updates)
 
@@ -763,7 +766,7 @@ pub fn subscribe_schedules_get_latest_rate_test() {
       kraken_interface,
       fn(_) { panic },
       1000,
-      logger.new(),
+      logger.noop(),
     )
   let updates = process.new_subject()
   let subscriber_factory = scheduled_subscriber_factory(config, updates)
@@ -831,7 +834,7 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
       kraken_interface,
       fn(_) { panic },
       1000,
-      logger.new(),
+      logger.noop(),
     )
   let updates = process.new_subject()
   let subscriber_factory = scheduled_subscriber_factory(config, updates)
@@ -1018,7 +1021,7 @@ pub fn scheduled_update_downgrades_from_kraken_to_cmc_test() {
         ))
       },
       1000,
-      logger.new(),
+      logger.noop(),
     )
   let updates = process.new_subject()
   let subscriber_factory = scheduled_subscriber_factory(config, updates)
@@ -1075,7 +1078,7 @@ pub fn stop_unsubscribes_from_kraken_test() {
       kraken_interface,
       fn(_) { panic },
       1000,
-      logger.new(),
+      logger.noop(),
     )
   let subscriber_factory = subscriber_factory.from_config(config)
 
@@ -1147,7 +1150,7 @@ fn new_refresh_test(source: Source) -> RefreshTest {
         ))
       },
       1000,
-      logger.new(),
+      logger.noop(),
     )
   let assert Ok(actor.Started(data: target, ..)) =
     subscriber.start_with_scheduler(

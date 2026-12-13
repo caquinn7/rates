@@ -248,10 +248,8 @@ pub fn supervised_registry(
 
 fn start_registry(
   names: Names,
-  logger: Logger,
+  feed_logger: Logger,
 ) -> actor.StartResult(MarketFeed) {
-  let feed_logger = logger.with_source(logger, "market_feed")
-
   actor.new_with_initialiser(1000, fn(self) {
     process.trap_exits(True)
     use store <- result.try(single_value_store.new_named(
@@ -305,12 +303,12 @@ pub fn supervised_optional(
   names: Names,
   kraken: KrakenClient,
   api_key: String,
-  logger: Logger,
+  feed_logger: Logger,
+  catalog_logger: Logger,
   refresh_interval_ms: Option(Int),
 ) -> ChildSpecification(Supervisor) {
   case refresh_interval_ms {
     Some(interval) if interval <= 0 -> {
-      let feed_logger = logger.with_source(logger, "market_feed")
       let bootstrap =
         supervision.worker(fn() {
           actor.new_with_initialiser(1000, fn(self) {
@@ -343,11 +341,11 @@ pub fn supervised_optional(
         start_catalog: market_catalog.start(
           kraken,
           api_key,
-          logger,
+          catalog_logger,
           refresh_interval_ms,
           _,
         ),
-        logger:,
+        logger: feed_logger,
         schedule_retry:,
         worker_restart_intensity: default_worker_restart_intensity,
         worker_restart_period_s: default_worker_restart_period_s,
@@ -364,8 +362,6 @@ pub fn supervised_optional_with_config(
   config: Config,
   names: Names,
 ) -> ChildSpecification(Supervisor) {
-  let feed_logger = logger.with_source(config.logger, "market_feed")
-
   let feed_factory =
     factory.supervisor_child(fn(_) {
       start_feed_supervisor(names.registry, config)
@@ -376,7 +372,7 @@ pub fn supervised_optional_with_config(
 
   let bootstrap =
     supervision.worker(fn() {
-      start_feed_bootstrap(names.registry, names.factory, feed_logger)
+      start_feed_bootstrap(names.registry, names.factory, config.logger)
     })
     |> supervision.restart(Transient)
 
@@ -839,7 +835,6 @@ fn start_feed_worker(
 ) -> actor.StartResult(Nil) {
   let parent = process.self()
   let ack = process.new_subject()
-  let feed_logger = logger.with_source(config.logger, "market_feed")
 
   let pid =
     process.spawn(fn() {
@@ -847,7 +842,7 @@ fn start_feed_worker(
       // Acknowledge startup immediately so supervisor startup never blocks on
       // old pair teardown or CMC catalog fetches.
       process.send(ack, Nil)
-      run_worker(parent, registry_name, feed_logger, config)
+      run_worker(parent, registry_name, config.logger, config)
     })
 
   let monitor = process.monitor(pid)

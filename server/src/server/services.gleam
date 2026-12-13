@@ -3,7 +3,7 @@ import server/currencies/currency_repository.{type CurrencyRepository}
 import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
 import server/market_feed.{type MarketFeed}
 import server/rates/subscriber_factory.{type SubscriberFactory}
-import server/utils/logger.{type Logger}
+import server/utils/logger.{type LoggerFactory}
 
 /// Application services assembled at startup and shared by HTTP and WebSocket
 /// handlers.
@@ -13,6 +13,6 @@ pub type Services {
     currency_symbol_cache: CurrencySymbolCache,
     create_rate_subscriber: SubscriberFactory,
     market_feed: Option(MarketFeed),
-    logger: Logger,
+    logger_factory: LoggerFactory,
   )
 }

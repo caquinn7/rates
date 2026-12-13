@@ -212,7 +212,7 @@ pub fn start_with_dependencies(
           state,
           message,
           dependencies,
-          logger.with_source(logger, "market_catalog"),
+          logger,
           interval,
           scheduler,
         )

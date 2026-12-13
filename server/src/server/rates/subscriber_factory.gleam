@@ -31,7 +31,7 @@ pub fn from_dependencies(
     kraken_interface.new(kraken_client),
     cmc_client.get_conversion(cmc_api_key, _, cmc_conversion_timeout_ms),
     subscription_refresh_interval_ms,
-    logger.with_source(logger, "subscriber"),
+    logger,
   )
   |> result.map(from_config)
 }

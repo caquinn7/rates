@@ -18,7 +18,7 @@ pub fn startup_waits_for_websocket_handshake_test() {
   use url <- with_server(handler)
 
   let assert Ok(started) =
-    client.start_with_url(logger.new(), price_store.new, url)
+    client.start_with_url(logger.noop(), price_store.new, url)
   stop_process(started.pid)
 }
 
@@ -36,7 +36,7 @@ pub fn startup_returns_websocket_handshake_failure_test() {
   }
 
   let assert Error(actor.InitFailed(_)) =
-    client.start_with_url(logger.new(), create_store, url)
+    client.start_with_url(logger.noop(), create_store, url)
 }
 
 pub fn startup_returns_the_price_store_creation_error_test() {
@@ -45,7 +45,7 @@ pub fn startup_returns_the_price_store_creation_error_test() {
   let create_store = fn() { Error(diagnostic) }
 
   let assert Error(actor.InitFailed(reason)) =
-    client.start_with_url(logger.new(), create_store, url)
+    client.start_with_url(logger.noop(), create_store, url)
   assert reason == "Could not create Kraken price store\n" <> diagnostic
 }
 

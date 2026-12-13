@@ -269,7 +269,7 @@ pub fn start_client(
   cfg: session.Config,
   run: fn(actor.Started(session.SessionHandle)) -> a,
 ) -> a {
-  start_client_with_logger(url, cfg, logger.new(), run)
+  start_client_with_logger(url, cfg, logger.noop(), run)
 }
 
 pub fn start_client_with_logger(
@@ -293,12 +293,13 @@ pub fn with_client(
 ) -> a {
   let ready = process.new_subject()
   let client_logger =
-    logger.new_with_sink(glight.Info, fn(entry) {
+    logger.factory_with_sink(glight.Info, fn(entry) {
       case entry.message {
         "Kraken connection ready" -> process.send(ready, entry)
         _ -> Nil
       }
     })
+    |> logger.with_source("kraken")
 
   use client <- start_client_with_logger(url, cfg, client_logger)
   let opened = await_open(fixture, 0)

@@ -33,6 +33,6 @@ fn new_config(base_refresh_interval_ms: Int) {
     ),
     fn(_) { panic },
     base_refresh_interval_ms,
-    logger.new(),
+    logger.noop(),
   )
 }
