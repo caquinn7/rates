@@ -746,7 +746,13 @@ fn with_market_services(
   let cache_owner =
     process.spawn(fn() {
       let started =
-        unwrap(currency_symbol_cache.start(fn(_) { [] }, fn(_) { Error(Nil) }))
+        unwrap(
+          currency_symbol_cache.start(
+            currency_symbol_cache.new_name(),
+            fn(_) { [] },
+            fn(_) { Error(Nil) },
+          ),
+        )
       process.send(cache_ready, started.data)
       process.sleep_forever()
     })

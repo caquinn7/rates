@@ -55,8 +55,8 @@ pub fn supervised(
   let request_cryptos_by_symbol =
     make_symbol_requester(cmc_api_key, crypto_limit)
 
-  let start_cache_named = fn(name, repository) {
-    currency_symbol_cache_factory.start_named(
+  let start_cache = fn(name, repository) {
+    currency_symbol_cache_factory.start(
       name,
       repository,
       request_cryptos_by_symbol,
@@ -64,15 +64,15 @@ pub fn supervised(
     )
   }
 
-  supervised_with_dependencies(load_catalog, start_cache_named, logger, hooks)
+  supervised_with_dependencies(load_catalog, start_cache, logger, hooks)
 }
 
-/// Builds `CurrencySupervisor` with injectable catalog loader and named cache
+/// Builds `CurrencySupervisor` with injectable catalog loader and cache
 /// starter for deterministic supervision tests.
 @internal
 pub fn supervised_with_dependencies(
   load_catalog: fn() -> currency_catalog_loader.CurrenciesResult,
-  start_cache_named: fn(currency_symbol_cache.Name, CurrencyRepository) ->
+  start_cache: fn(currency_symbol_cache.Name, CurrencyRepository) ->
     actor.StartResult(CurrencySymbolCache),
   logger: Logger,
   hooks: RegistryHooks,
@@ -96,7 +96,7 @@ pub fn supervised_with_dependencies(
           "Currency repository unavailable",
         )),
       )
-      use started <- result.try(start_cache_named(cache_name, repository))
+      use started <- result.try(start_cache(cache_name, repository))
       hooks.on_cache_ready(started.data)
       Ok(started)
     })

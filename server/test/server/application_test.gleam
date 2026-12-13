@@ -640,19 +640,15 @@ fn with_app(
             Ok(currencies)
           },
           fn(name, repo) {
-            currency_symbol_cache.start_named(
-              name,
-              repo.get_by_symbol,
-              fn(symbol) {
-                case symbol {
-                  "SOL" -> {
-                    repo.insert([solana])
-                    Ok([solana])
-                  }
-                  _ -> Error(Nil)
+            currency_symbol_cache.start(name, repo.get_by_symbol, fn(symbol) {
+              case symbol {
+                "SOL" -> {
+                  repo.insert([solana])
+                  Ok([solana])
                 }
-              },
-            )
+                _ -> Error(Nil)
+              }
+            })
             |> result.map(fn(started) {
               process.send(cache_starts, started.pid)
               started

@@ -87,6 +87,7 @@ fn with_router(run: fn(String, Subject(CacheCall)) -> a) -> a {
     process.spawn(fn() {
       let assert Ok(started) =
         currency_symbol_cache.start(
+          currency_symbol_cache.new_name(),
           fn(symbol) {
             process.send(cache_calls, Read(symbol))
             [fixture_currency(symbol)]

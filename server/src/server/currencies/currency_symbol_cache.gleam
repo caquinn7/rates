@@ -26,18 +26,17 @@ pub opaque type Name {
   Name(single_value_store.Name(Subject(Message)))
 }
 
-type Target {
-  Direct(Subject(Message))
-  Named(SingleValueStore(Subject(Message)))
-}
-
 /// A shareable handle for currency symbol lookups.
 ///
-/// Holds a callback for direct cache reads and a target actor subject for
-/// serialized cache misses. Copies of the handle share the same actor and
-/// backing cache.
+/// Holds a callback for direct cache reads and a named store referencing the
+/// actor subject for serialized cache misses. Copies of the handle share the
+/// same backing cache and automatically follow replacement actors after
+/// restarts.
 pub opaque type CurrencySymbolCache {
-  CurrencySymbolCache(target: Target, get_cached: fn(String) -> List(Currency))
+  CurrencySymbolCache(
+    store: SingleValueStore(Subject(Message)),
+    get_cached: fn(String) -> List(Currency),
+  )
 }
 
 type Message {
@@ -59,7 +58,11 @@ pub fn new_name() -> Name {
 /// owned by the actor process, so callers resolve a single destination PID for
 /// both monitoring and sending and automatically follow replacement actors
 /// after in-place restarts.
-pub fn start_named(
+///
+/// `get_cached` must support concurrent calls from different processes.
+/// `fetch_and_cache` must store successful results before returning them so that
+/// queued requests can find them when the actor checks the cache again.
+pub fn start(
   name: Name,
   get_cached: fn(String) -> List(Currency),
   fetch_and_cache: fn(String) -> Result(List(Currency), Nil),
@@ -72,7 +75,7 @@ pub fn start_named(
 
     actor.initialised(Nil)
     |> actor.returning(CurrencySymbolCache(
-      target: Named(single_value_store.named(store_name)),
+      store: single_value_store.named(store_name),
       get_cached:,
     ))
     |> Ok
@@ -81,31 +84,6 @@ pub fn start_named(
     handle_msg(get_cached, fetch_and_cache, msg)
   })
   |> actor.start
-}
-
-/// Starts an unnamed linked cache actor for lightweight tests and stubs,
-/// returning both the actor PID and cache handle. Production code should use
-/// `start_named` for OTP supervision.
-///
-/// `get_cached` must support concurrent calls from different processes.
-/// `fetch_and_cache` must store successful results before returning them so that
-/// queued requests can find them when the actor checks the cache again.
-@internal
-pub fn start(
-  get_cached: fn(String) -> List(Currency),
-  fetch_and_cache: fn(String) -> Result(List(Currency), Nil),
-) -> actor.StartResult(CurrencySymbolCache) {
-  actor.new(Nil)
-  |> actor.on_message(fn(_, msg) {
-    handle_msg(get_cached, fetch_and_cache, msg)
-  })
-  |> actor.start
-  |> result.map(fn(started) {
-    actor.Started(
-      pid: started.pid,
-      data: CurrencySymbolCache(target: Direct(started.data), get_cached:),
-    )
-  })
 }
 
 /// Returns cached currencies directly, or fetches them through the actor.
@@ -127,14 +105,14 @@ pub fn get_by_symbol_with_timeout(
   symbol: String,
   timeout_ms: Int,
 ) -> Result(List(Currency), Nil) {
-  let CurrencySymbolCache(target:, get_cached:) = cache
+  let CurrencySymbolCache(store:, get_cached:) = cache
 
   case get_cached(symbol) {
     [] ->
       case timeout_ms <= 0 {
         True -> Error(Nil)
         False -> {
-          use subject <- result.try(resolve_subject(target))
+          use subject <- result.try(read_subject(store))
           use pid <- result.try(process.subject_owner(subject))
           let deadline_ms = time.monotonic_time_ms() + timeout_ms
 
@@ -148,14 +126,12 @@ pub fn get_by_symbol_with_timeout(
   }
 }
 
-fn resolve_subject(target: Target) -> Result(Subject(Message), Nil) {
-  case target {
-    Direct(subject) -> Ok(subject)
-    Named(store) ->
-      case single_value_store.read(store) {
-        Ok(Some(subject)) -> Ok(subject)
-        _ -> Error(Nil)
-      }
+fn read_subject(
+  store: SingleValueStore(Subject(Message)),
+) -> Result(Subject(Message), Nil) {
+  case single_value_store.read(store) {
+    Ok(Some(subject)) -> Ok(subject)
+    _ -> Error(Nil)
   }
 }
 
