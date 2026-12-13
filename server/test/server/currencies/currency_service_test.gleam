@@ -39,7 +39,7 @@ pub fn catalog_load_failure_releases_the_allocated_store_test() {
         Error(reason)
       },
       fn(_, _) { panic as "Cache startup requires a loaded catalog" },
-      logger.new(),
+      logger.noop(),
       hooks,
     )
 
@@ -78,7 +78,7 @@ pub fn cache_start_failure_releases_the_allocated_store_test() {
         assert repository.get_by_id(currency.id) == Ok(currency)
         Error(actor.InitFailed("Cache initialization failed"))
       },
-      logger.new(),
+      logger.noop(),
       hooks,
     )
 
@@ -133,7 +133,7 @@ pub fn supervised_cache_crash_restarts_only_the_cache_in_place_test() {
           started
         })
       },
-      logger.new(),
+      logger.noop(),
       hooks,
     )
 
@@ -188,7 +188,7 @@ pub fn supervised_store_exit_shuts_down_currency_supervisor_test() {
           started
         })
       },
-      logger.new(),
+      logger.noop(),
       hooks,
     )
 

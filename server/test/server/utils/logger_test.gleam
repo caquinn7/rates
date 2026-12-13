@@ -13,12 +13,12 @@ pub fn disabled_debug_never_evaluates_builder_test() {
   |> list.each(fn(level) {
     use events <- with_log_capture(level)
     let calls = process.new_subject()
-    let context = logger.new()
+    let context = logger.new() |> logger.with_source("logger_test")
 
     let result =
-      logger.debug_lazy(context, fn() {
+      logger.debug_lazy(context, fn(log) {
         process.send(calls, Nil)
-        #(context, "Disabled debug event")
+        #(log, "Disabled debug event")
       })
 
     assert result == Nil
@@ -30,12 +30,12 @@ pub fn disabled_debug_never_evaluates_builder_test() {
 pub fn enabled_debug_evaluates_builder_once_in_caller_process_test() {
   use events <- with_log_capture(glight.Debug)
   let calls = process.new_subject()
-  let context = logger.new()
+  let context = logger.new() |> logger.with_source("logger_test")
 
   let result =
-    logger.debug_lazy(context, fn() {
+    logger.debug_lazy(context, fn(log) {
       process.send(calls, process.self())
-      #(context, "Enabled debug event")
+      #(log, "Enabled debug event")
     })
 
   assert result == Nil
@@ -43,6 +43,7 @@ pub fn enabled_debug_evaluates_builder_once_in_caller_process_test() {
   assert process.receive(calls, 0) == Error(Nil)
   let assert Ok(event) = process.receive(events, 0)
   assert dict.get(report(event), "msg") == Ok("Enabled debug event")
+  assert dict.get(report(event), "source") == Ok("logger_test")
   assert process.receive(events, 0) == Error(Nil)
 }
 
@@ -55,7 +56,7 @@ pub fn lazy_debug_preserves_eager_report_test() {
 
   assert logger.debug(context, "Received websocket message") == Nil
 
-  logger.debug_lazy(context, fn() { #(context, "Received websocket message") })
+  logger.debug_lazy(context, fn(log) { #(log, "Received websocket message") })
 
   let assert Ok(eager_event) = process.receive(events, 0)
   let assert Ok(lazy_event) = process.receive(events, 0)
@@ -73,20 +74,25 @@ pub fn lazy_debug_preserves_eager_report_test() {
   assert process.receive(events, 0) == Error(Nil)
 }
 
-pub fn logging_overrides_supplied_msg_and_pid_test() {
+pub fn logging_overrides_supplied_source_msg_and_pid_test() {
   use events <- with_log_capture(glight.Debug)
   let context =
     logger.new()
+    |> logger.with_source("logger_test")
+    |> logger.with("source", "supplied source")
     |> logger.with("msg", "supplied message")
     |> logger.with("pid", "supplied pid")
 
   logger.debug(context, "Explicit message")
-  logger.debug_lazy(context, fn() { #(context, "Explicit message") })
+  logger.debug_lazy(context, fn(log) {
+    #(logger.with(log, "source", "lazy override"), "Explicit message")
+  })
 
   let assert Ok(eager_event) = process.receive(events, 0)
   let assert Ok(lazy_event) = process.receive(events, 0)
   let expected =
     dict.from_list([
+      #("source", "logger_test"),
       #("msg", "Explicit message"),
       #("pid", string.inspect(process.self())),
     ])
@@ -99,10 +105,12 @@ pub fn logging_overrides_supplied_msg_and_pid_test() {
 pub fn lazy_debug_observes_runtime_level_changes_with_same_context_test() {
   use events <- with_log_capture(glight.Info)
   let calls = process.new_subject()
-  let context = logger.new()
-  let build = fn() {
+  let context =
+    logger.new()
+    |> logger.with_source("logger_test")
+  let build = fn(log) {
     process.send(calls, Nil)
-    #(context, "Runtime level event")
+    #(log, "Runtime level event")
   }
 
   logger.debug_lazy(context, build)
@@ -130,9 +138,12 @@ pub fn lazy_debug_observes_runtime_level_changes_with_same_context_test() {
 pub fn builder_failure_emits_native_diagnostic_without_propagating_test() {
   use events <- with_log_capture(glight.Debug)
   let calls = process.new_subject()
+  let context =
+    logger.new()
+    |> logger.with_source("logger_test")
 
   let result =
-    logger.debug_lazy(logger.new(), fn() {
+    logger.debug_lazy(context, fn(_) {
       process.send(calls, Nil)
       panic as "debug builder failed"
     })
@@ -151,18 +162,24 @@ pub fn builder_failure_emits_native_diagnostic_without_propagating_test() {
 pub fn sink_filters_events_and_skips_disabled_debug_builder_test() {
   let events = process.new_subject()
   let calls = process.new_subject()
-  let context = logger.new_with_sink(glight.Warning, process.send(events, _))
+  let context =
+    logger.new_with_sink(glight.Warning, process.send(events, _))
+    |> logger.with_source("logger_test")
 
   logger.debug(context, "Filtered debug")
-  logger.debug_lazy(context, fn() {
+  logger.debug_lazy(context, fn(log) {
     process.send(calls, Nil)
-    #(context, "Filtered lazy debug")
+    #(log, "Filtered lazy debug")
   })
   logger.info(context, "Filtered info")
   logger.warning(context, "At threshold")
   logger.error(context, "Above threshold")
 
-  let fields = dict.from_list([#("pid", string.inspect(process.self()))])
+  let fields =
+    dict.from_list([
+      #("source", "logger_test"),
+      #("pid", string.inspect(process.self())),
+    ])
   assert process.receive(calls, 0) == Error(Nil)
   assert process.receive(events, 0)
     == Ok(LogEntry(glight.Warning, "At threshold", fields))
@@ -180,15 +197,16 @@ pub fn sink_uses_the_emitting_pid_and_preserves_structured_fields_test() {
       process.send(events, #(process.self(), entry))
     })
     |> logger.with_source("logger_test")
+    |> logger.with("source", "supplied source")
     |> logger.with("pid", "supplied pid")
     |> logger.with("msg", "supplied message")
 
   let emitter =
     process.spawn(fn() {
       logger.debug(context, "Eager message")
-      logger.debug_lazy(context, fn() {
+      logger.debug_lazy(context, fn(log) {
         process.send(calls, process.self())
-        let built = logger.with(logger.new(), "detail", "built on demand")
+        let built = logger.with(log, "detail", "built on demand")
         #(built, "Lazy message")
       })
       process.send(done, Nil)
@@ -197,7 +215,11 @@ pub fn sink_uses_the_emitting_pid_and_preserves_structured_fields_test() {
   let pid = string.inspect(emitter)
   let eager_fields = dict.from_list([#("source", "logger_test"), #("pid", pid)])
   let lazy_fields =
-    dict.from_list([#("detail", "built on demand"), #("pid", pid)])
+    dict.from_list([
+      #("source", "logger_test"),
+      #("detail", "built on demand"),
+      #("pid", pid),
+    ])
 
   assert process.receive(done, 1000) == Ok(Nil)
   assert process.receive(events, 0)
@@ -205,6 +227,24 @@ pub fn sink_uses_the_emitting_pid_and_preserves_structured_fields_test() {
   assert process.receive(events, 0)
     == Ok(#(emitter, LogEntry(glight.Debug, "Lazy message", lazy_fields)))
   assert process.receive(calls, 0) == Ok(emitter)
+  assert process.receive(calls, 0) == Error(Nil)
+  assert process.receive(events, 0) == Error(Nil)
+}
+
+pub fn noop_discards_events_and_skips_debug_lazy_builder_test() {
+  use events <- with_log_capture(glight.Debug)
+  let calls = process.new_subject()
+  let silent = logger.noop()
+
+  logger.debug(silent, "Discarded debug")
+  logger.debug_lazy(silent, fn(log) {
+    process.send(calls, Nil)
+    #(log, "Discarded lazy debug")
+  })
+  logger.info(silent, "Discarded info")
+  logger.warning(silent, "Discarded warning")
+  logger.error(silent, "Discarded error")
+
   assert process.receive(calls, 0) == Error(Nil)
   assert process.receive(events, 0) == Error(Nil)
 }

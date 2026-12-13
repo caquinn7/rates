@@ -50,7 +50,6 @@ pub fn supervised(
   logger: Logger,
   hooks: RegistryHooks,
 ) -> ChildSpecification(Supervisor) {
-  let logger = logger.with_source(logger, "currency_service")
   let load_catalog =
     make_catalog_loader(cmc_api_key, crypto_limit, supported_fiat_symbols)
   let request_cryptos_by_symbol =

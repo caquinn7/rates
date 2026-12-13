@@ -269,7 +269,7 @@ pub fn start_client(
   cfg: session.Config,
   run: fn(actor.Started(session.SessionHandle)) -> a,
 ) -> a {
-  start_client_with_logger(url, cfg, logger.new(), run)
+  start_client_with_logger(url, cfg, logger.noop(), run)
 }
 
 pub fn start_client_with_logger(
@@ -299,6 +299,7 @@ pub fn with_client(
         _ -> Nil
       }
     })
+    |> logger.with_source("kraken")
 
   use client <- start_client_with_logger(url, cfg, client_logger)
   let opened = await_open(fixture, 0)

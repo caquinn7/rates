@@ -2,12 +2,12 @@ import gleam/string
 import glight
 import server/application
 import server/env_config.{type EnvConfig}
-import server/utils/logger.{type Logger}
+import server/utils/logger.{type LoggerFactory}
 
 pub fn main() {
   let env_config = load_env_config()
-  let logger = create_logger(env_config.log_level)
-  application.run(env_config, logger)
+  let logger_factory = create_logger_factory(env_config.log_level)
+  application.run(env_config, logger_factory)
 }
 
 fn load_env_config() -> EnvConfig {
@@ -17,7 +17,7 @@ fn load_env_config() -> EnvConfig {
   }
 }
 
-fn create_logger(log_level: String) -> Logger {
+fn create_logger_factory(log_level: String) -> LoggerFactory {
   let log_level = case string.lowercase(log_level) {
     "error" -> glight.Error
     "warn" -> glight.Warning
@@ -28,6 +28,7 @@ fn create_logger(log_level: String) -> Logger {
 
   let assert Ok(Nil) =
     glight.configure([glight.Console, glight.File("server.log")])
+
   glight.set_log_level(log_level)
   glight.set_is_color(True)
 

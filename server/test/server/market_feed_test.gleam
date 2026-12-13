@@ -58,7 +58,7 @@ type Fixture {
 pub fn rejects_nonpositive_refresh_intervals_test() {
   use _, url <- kraken_fixture.with_server([])
   let assert Ok(started_kraken) =
-    kraken_client.start_with_url(logger.new(), price_store.new, url)
+    kraken_client.start_with_url(logger.noop(), price_store.new, url)
   use <- exception.defer(fn() {
     kraken_fixture.stop_process(started_kraken.pid)
   })
@@ -69,6 +69,7 @@ pub fn rejects_nonpositive_refresh_intervals_test() {
     let logs_subject = process.new_subject()
     let feed_logger =
       logger.new_with_sink(glight.Error, process.send(logs_subject, _))
+      |> logger.with_source("market_feed")
     let names = market_feed.new_names()
     let assert Ok(started) =
       static_supervisor.new(OneForOne)
@@ -81,6 +82,7 @@ pub fn rejects_nonpositive_refresh_intervals_test() {
         kraken,
         "unused",
         feed_logger,
+        logger.noop(),
         Some(interval),
       ))
       |> static_supervisor.start
@@ -585,6 +587,7 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
         _ -> Nil
       }
     })
+    |> logger.with_source("market_feed")
   let schedule_retry = fn(delay, resume) {
     process.send(
       scheduled_retries,
@@ -657,7 +660,7 @@ fn start_catalog_with(on_publish, fetch_listings, replace_ticker_interests) {
       now_ms: fn() { 0 },
       on_publish:,
     ),
-    logger.new(),
+    logger.noop(),
     None,
     None,
   )

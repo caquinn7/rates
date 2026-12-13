@@ -37,7 +37,7 @@ fn handle_websocket_request(
     req,
     on_init: websocket.on_init(
       _,
-      logger.with_source(services.logger, "websocket"),
+      logger.with_source(services.logger_factory, "websocket"),
     ),
     handler: fn(state, message, conn) {
       websocket.handler(state, message, conn, services.create_rate_subscriber)

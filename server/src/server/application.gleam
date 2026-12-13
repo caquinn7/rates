@@ -46,7 +46,7 @@ import server/integrations/kraken/price_store
 import server/market_feed
 import server/rates/subscriber_factory.{type SubscriberFactory}
 import server/services.{Services}
-import server/utils/logger.{type Logger}
+import server/utils/logger.{type LoggerFactory}
 import server/web/router
 
 const root_restart_intensity = 3
@@ -77,7 +77,7 @@ pub type Options {
     port: Int,
     secret_key_base: String,
     cmc_api_key: String,
-    logger: Logger,
+    logger_factory: LoggerFactory,
     market_feed_enabled: Bool,
     on_mist_started: Option(fn(Pid, Int) -> Nil),
     currency_child: fn(currency_service.RegistryHooks) ->
@@ -129,9 +129,9 @@ type RunEvent {
 
 /// Starts the full Rates application supervision tree and blocks until either
 /// `SIGTERM` triggers graceful shutdown or the root supervisor exits.
-pub fn run(config: EnvConfig, logger: Logger) -> Nil {
-  let app_logger = logger.with_source(logger, "application")
-  let app = case start(config, logger) {
+pub fn run(config: EnvConfig, logger_factory: LoggerFactory) -> Nil {
+  let app_logger = logger.with_source(logger_factory, "application")
+  let app = case start(config, logger_factory) {
     Ok(app) -> app
     Error(error) ->
       panic as {
@@ -186,33 +186,36 @@ pub fn run(config: EnvConfig, logger: Logger) -> Nil {
 /// Starts the Rates application supervision tree with production dependencies.
 pub fn start(
   config: EnvConfig,
-  logger: Logger,
+  logger_factory: LoggerFactory,
 ) -> Result(Application, actor.StartError) {
-  let kraken_logger = logger.with_source(logger, "kraken")
-
   let options =
     Options(
       bind: "0.0.0.0",
       port: 8080,
       secret_key_base: config.secret_key_base,
       cmc_api_key: config.cmc_api_key,
-      logger:,
+      logger_factory:,
       market_feed_enabled: config.market_feed_enabled,
       on_mist_started: None,
       currency_child: currency_service.supervised(
         config.cmc_api_key,
         config.crypto_limit,
         config.supported_fiat_symbols,
-        logger,
+        logger.with_source(logger_factory, "currency_service"),
         _,
       ),
-      start_kraken: fn() { kraken_client.start(kraken_logger, price_store.new) },
+      start_kraken: fn() {
+        kraken_client.start(
+          logger.with_source(logger_factory, "kraken"),
+          price_store.new,
+        )
+      },
       create_subscriber_factory: fn(currency_repository, kraken) {
         subscriber_factory.from_dependencies(
           currency_repository.get_by_id,
           kraken,
           config.cmc_api_key,
-          logger,
+          logger.with_source(logger_factory, "subscriber"),
         )
       },
       optional_feed_child: fn(feed_names, kraken) {
@@ -220,7 +223,8 @@ pub fn start(
           feed_names,
           kraken,
           config.cmc_api_key,
-          logger,
+          logger.with_source(logger_factory, "market_feed"),
+          logger.with_source(logger_factory, "market_catalog"),
           config.market_catalog_cmc_refresh_interval_ms,
         )
       },
@@ -431,7 +435,7 @@ fn start_runtime_supervisor(
           currency_symbol_cache:,
           create_rate_subscriber:,
           market_feed: market_feed_handle,
-          logger: options.logger,
+          logger_factory: options.logger_factory,
         )
 
       let builder =
@@ -470,7 +474,7 @@ fn start_runtime_supervisor(
       builder
       |> static_supervisor.add(market_feed.supervised_registry(
         feed_names,
-        options.logger,
+        logger.with_source(options.logger_factory, "market_feed"),
       ))
       |> static_supervisor.add(options.optional_feed_child(feed_names, kraken))
     None -> builder

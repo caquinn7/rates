@@ -677,7 +677,7 @@ fn with_market_fixture_on_shutdown(
         }
         market_catalog.start_with_dependencies(
           dependencies,
-          logger.new(),
+          logger.noop(),
           None,
           Some(scheduler),
         )
@@ -686,7 +686,7 @@ fn with_market_fixture_on_shutdown(
           catalog
         })
       },
-      logger: logger.new(),
+      logger: logger.noop(),
       schedule_retry: fn(delay, retry) {
         let timer = process.send_after(retry, delay, Nil)
         fn() {
@@ -783,7 +783,7 @@ fn with_market_services(
         process.new_subject(),
       ),
       market_feed: feed,
-      logger: logger.new(),
+      logger_factory: logger.new(),
     )
   run(services)
 }

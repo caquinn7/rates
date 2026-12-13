@@ -640,7 +640,7 @@ fn with_app(
   let feed_retries = process.new_subject()
   let feed_retry_cancelled = process.new_subject()
 
-  let test_logger =
+  let test_logger_factory =
     logger.new_with_sink(glight.Error, fn(entry) { process.send(logs, entry) })
 
   let currencies = [
@@ -656,7 +656,7 @@ fn with_app(
       port: 0,
       secret_key_base: "test-secret-key-base",
       cmc_api_key: "test-cmc-key",
-      logger: test_logger,
+      logger_factory: test_logger_factory,
       market_feed_enabled: config.market_feed_enabled,
       on_mist_started: Some(fn(pid, port) {
         process.send(mist_starts, #(pid, port))
@@ -686,13 +686,13 @@ fn with_app(
               started
             })
           },
-          test_logger,
+          logger.with_source(test_logger_factory, "currency_service"),
           hooks,
         )
       },
       start_kraken: fn() {
         kraken_client.start_with_config(
-          test_logger,
+          logger.with_source(test_logger_factory, "kraken"),
           price_store.new,
           kraken_url,
           kraken_fixture.config(),
@@ -709,7 +709,7 @@ fn with_app(
           interface,
           fn(_) { panic as "Kraken fixture must supply the price" },
           1000,
-          test_logger,
+          logger.with_source(test_logger_factory, "subscriber"),
         ))
         fn(id, reply_to) { subscriber.start(id, reply_to, sub_config) }
       },
@@ -760,7 +760,7 @@ fn with_app(
                   Error(market_catalog.InvalidRefreshInterval)
               }
             },
-            logger: test_logger,
+            logger: logger.with_source(test_logger_factory, "market_feed"),
             schedule_retry:,
             worker_restart_intensity: config.worker_restart_intensity,
             worker_restart_period_s: 60,
@@ -868,7 +868,7 @@ fn start_catalog_for_kraken(
   }
   market_catalog.start_with_dependencies(
     dependencies,
-    logger.new(),
+    logger.noop(),
     None,
     Some(scheduler),
   )

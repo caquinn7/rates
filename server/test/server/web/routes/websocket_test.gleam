@@ -131,7 +131,7 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
     let catalog =
       unwrap(market_catalog.start_with_dependencies(
         dependencies,
-        logger.new(),
+        logger.noop(),
         None,
         Some(scheduler),
       ))
@@ -245,7 +245,7 @@ pub fn subscriber_start_failure_closes_socket_and_stops_partial_batch_test() {
         )
     }
   }
-  use url <- with_application_factory(factory, logger.new())
+  use url <- with_application_factory(factory, logger.noop())
   use browser, _ <- websocket_fixture.with_browser(url)
 
   converter_websocket_fixture.subscribe(browser, [
@@ -359,7 +359,7 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
 }
 
 pub fn unsubscribe_drops_in_flight_rate_result_test() {
-  use url, lookup_started, _ <- with_blocked_cmc_provider(logger.new())
+  use url, lookup_started, _ <- with_blocked_cmc_provider(logger.noop())
   use browser, replies <- websocket_fixture.with_browser(url)
 
   converter_websocket_fixture.subscribe(browser, [#("bitcoin", bitcoin_id)])
@@ -379,7 +379,7 @@ pub fn unsubscribe_drops_in_flight_rate_result_test() {
 }
 
 pub fn resubscribing_with_same_id_drops_in_flight_result_from_old_subscriber_test() {
-  use url, lookup_started, _ <- with_blocked_cmc_provider(logger.new())
+  use url, lookup_started, _ <- with_blocked_cmc_provider(logger.noop())
   use browser, replies <- websocket_fixture.with_browser(url)
 
   converter_websocket_fixture.subscribe(browser, [#("bitcoin", bitcoin_id)])
@@ -437,7 +437,7 @@ fn with_failing_provider(
   run: fn(String, Subject(#(RateSubscriber, Subject(SubscriptionResult)))) -> a,
 ) -> a {
   with_cmc_provider(
-    logger.new(),
+    logger.noop(),
     fn(_) { Error(HttpError(httpc.ResponseTimeout)) },
     run,
   )
@@ -465,7 +465,7 @@ fn with_cmc_provider(
         ),
         request_cmc_conversion,
         1000,
-        logger.new(),
+        logger.noop(),
       )
 
     use started <- result.try(
@@ -511,7 +511,7 @@ fn with_application(
   let factory =
     converter_websocket_fixture.kraken_subscriber_factory(kraken, subscribers)
 
-  use url <- with_application_factory(factory, logger.new())
+  use url <- with_application_factory(factory, logger.noop())
   run(url, subscribers)
 }
 
