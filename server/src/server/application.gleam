@@ -66,6 +66,7 @@ const default_shutdown_wait_ms = 20_000
 
 /// Opaque handle to a running Rates application, holding the root supervisor
 /// PID and its controller actor subject for orderly shutdown.
+@internal
 pub opaque type Application {
   Application(root_pid: Pid, controller: Subject(ControllerMessage))
 }
@@ -185,7 +186,7 @@ pub fn run(config: EnvConfig, logger_factory: LoggerFactory) -> Nil {
 }
 
 /// Starts the Rates application supervision tree with production dependencies.
-pub fn start(
+fn start(
   config: EnvConfig,
   logger_factory: LoggerFactory,
 ) -> Result(Application, actor.StartError) {
@@ -303,6 +304,7 @@ pub fn start_with_options(
 }
 
 /// Returns the root supervisor's PID.
+@internal
 pub fn pid(app: Application) -> Pid {
   app.root_pid
 }
@@ -310,6 +312,7 @@ pub fn pid(app: Application) -> Pid {
 /// Requests an orderly OTP `shutdown` of the application root supervisor and
 /// waits for the tree to finish draining. Safe to call from any process and
 /// idempotent when called repeatedly.
+@internal
 pub fn stop(app: Application) -> Nil {
   case process.subject_owner(app.controller) {
     Ok(controller_pid) -> {
