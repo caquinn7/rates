@@ -293,7 +293,7 @@ pub fn missing_currency_error_preserves_subscription_and_pair_test() {
 pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
   let events = process.new_subject()
   let socket_logger =
-    logger.new_with_sink(glight.Debug, process.send(events, _))
+    logger.factory_with_sink(glight.Debug, process.send(events, _))
     |> logger.with_source("websocket")
   use url, lookup_started, reply_targets <- with_blocked_cmc_provider(
     socket_logger,

@@ -133,7 +133,7 @@ pub fn ignores_ticker_interests_from_an_exited_owner_test() {
 pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
   let logs = process.new_subject()
   let client_logger =
-    logger.new_with_sink(glight.Info, process.send(logs, _))
+    logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
   let cfg =
     session.Config(
@@ -311,7 +311,7 @@ pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
 pub fn unsubscribe_cooldown_retries_only_symbols_without_new_interest_test() {
   let logs = process.new_subject()
   let client_logger =
-    logger.new_with_sink(glight.Info, process.send(logs, _))
+    logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
   let cfg =
     session.Config(..kraken_fixture.config(), ticker_cooldown_base_ms: 180)
@@ -447,7 +447,7 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
   ])
   let second_logs = process.new_subject()
   let second_logger =
-    logger.new_with_sink(glight.Info, process.send(second_logs, _))
+    logger.factory_with_sink(glight.Info, process.send(second_logs, _))
     |> logger.with_source("kraken")
   let started_second =
     unwrap(kraken_client.start_with_url(
@@ -540,7 +540,7 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
 pub fn heartbeats_keep_the_socket_open_until_inbound_traffic_stops_test() {
   let logs = process.new_subject()
   let client_logger =
-    logger.new_with_sink(glight.Info, process.send(logs, _))
+    logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
   let cfg = inactivity_test_config()
   use fixture, url <- kraken_fixture.with_server([])
@@ -584,7 +584,7 @@ pub fn ticker_updates_keep_the_socket_open_without_heartbeats_test() {
 pub fn malformed_text_counts_as_activity_and_logs_a_warning_test() {
   let logs = process.new_subject()
   let client_logger =
-    logger.new_with_sink(glight.Info, process.send(logs, _))
+    logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
   use fixture, url <- kraken_fixture.with_server([])
   use client <- kraken_fixture.start_client_with_logger(
@@ -1308,7 +1308,7 @@ pub fn kraken_interface_releases_ticker_interest_when_subscriber_exits_test() {
 pub fn normal_close_preserves_cache_counts_and_ignores_old_connection_events_test() {
   let logs = process.new_subject()
   let client_logger =
-    logger.new_with_sink(glight.Info, process.send(logs, _))
+    logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
   use fixture, url <- kraken_fixture.with_server([
     kraken_fixture.Accept(True),
@@ -1504,7 +1504,7 @@ pub fn malformed_and_ignored_messages_do_not_interrupt_connection_test() {
     connection.start(
       process.self(),
       process.send(events, _),
-      logger.new_with_sink(glight.Warning, process.send(logs, _))
+      logger.factory_with_sink(glight.Warning, process.send(logs, _))
         |> logger.with_source("kraken"),
       url,
       500,
@@ -1597,7 +1597,7 @@ pub fn outage_subscription_changes_determine_what_is_replayed_test() {
 pub fn repeated_handshake_failures_back_off_and_cap_with_jitter_test() {
   let logs = process.new_subject()
   let client_logger =
-    logger.new_with_sink(glight.Info, process.send(logs, _))
+    logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
   let delays = process.new_subject()
   let cfg =
@@ -1722,7 +1722,7 @@ pub fn instrument_update_does_not_complete_discovery_test() {
 pub fn heartbeats_do_not_extend_the_instrument_snapshot_deadline_test() {
   let logs = process.new_subject()
   let client_logger =
-    logger.new_with_sink(glight.Info, process.send(logs, _))
+    logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
   let cfg =
     session.Config(..inactivity_test_config(), discovery_timeout_ms: 700)

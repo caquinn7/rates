@@ -13,7 +13,7 @@ pub fn disabled_debug_never_evaluates_builder_test() {
   |> list.each(fn(level) {
     use events <- with_log_capture(level)
     let calls = process.new_subject()
-    let context = logger.new() |> logger.with_source("logger_test")
+    let context = logger.factory() |> logger.with_source("logger_test")
 
     let result =
       logger.debug_lazy(context, fn(log) {
@@ -30,7 +30,7 @@ pub fn disabled_debug_never_evaluates_builder_test() {
 pub fn enabled_debug_evaluates_builder_once_in_caller_process_test() {
   use events <- with_log_capture(glight.Debug)
   let calls = process.new_subject()
-  let context = logger.new() |> logger.with_source("logger_test")
+  let context = logger.factory() |> logger.with_source("logger_test")
 
   let result =
     logger.debug_lazy(context, fn(log) {
@@ -50,7 +50,7 @@ pub fn enabled_debug_evaluates_builder_once_in_caller_process_test() {
 pub fn lazy_debug_preserves_eager_report_test() {
   use events <- with_log_capture(glight.Debug)
   let context =
-    logger.new()
+    logger.factory()
     |> logger.with_source("logger_test")
     |> logger.with("received", "payload")
 
@@ -77,7 +77,7 @@ pub fn lazy_debug_preserves_eager_report_test() {
 pub fn logging_overrides_supplied_source_msg_and_pid_test() {
   use events <- with_log_capture(glight.Debug)
   let context =
-    logger.new()
+    logger.factory()
     |> logger.with_source("logger_test")
     |> logger.with("source", "supplied source")
     |> logger.with("msg", "supplied message")
@@ -106,7 +106,7 @@ pub fn lazy_debug_observes_runtime_level_changes_with_same_context_test() {
   use events <- with_log_capture(glight.Info)
   let calls = process.new_subject()
   let context =
-    logger.new()
+    logger.factory()
     |> logger.with_source("logger_test")
   let build = fn(log) {
     process.send(calls, Nil)
@@ -139,7 +139,7 @@ pub fn builder_failure_emits_native_diagnostic_without_propagating_test() {
   use events <- with_log_capture(glight.Debug)
   let calls = process.new_subject()
   let context =
-    logger.new()
+    logger.factory()
     |> logger.with_source("logger_test")
 
   let result =
@@ -163,7 +163,7 @@ pub fn sink_filters_events_and_skips_disabled_debug_builder_test() {
   let events = process.new_subject()
   let calls = process.new_subject()
   let context =
-    logger.new_with_sink(glight.Warning, process.send(events, _))
+    logger.factory_with_sink(glight.Warning, process.send(events, _))
     |> logger.with_source("logger_test")
 
   logger.debug(context, "Filtered debug")
@@ -193,7 +193,7 @@ pub fn sink_uses_the_emitting_pid_and_preserves_structured_fields_test() {
   let calls = process.new_subject()
   let done = process.new_subject()
   let context =
-    logger.new_with_sink(glight.Debug, fn(entry) {
+    logger.factory_with_sink(glight.Debug, fn(entry) {
       process.send(events, #(process.self(), entry))
     })
     |> logger.with_source("logger_test")

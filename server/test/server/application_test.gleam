@@ -641,7 +641,9 @@ fn with_app(
   let feed_retry_cancelled = process.new_subject()
 
   let test_logger_factory =
-    logger.new_with_sink(glight.Error, fn(entry) { process.send(logs, entry) })
+    logger.factory_with_sink(glight.Error, fn(entry) {
+      process.send(logs, entry)
+    })
 
   let currencies = [
     Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),

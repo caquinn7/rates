@@ -32,5 +32,5 @@ fn create_logger_factory(log_level: String) -> LoggerFactory {
   glight.set_log_level(log_level)
   glight.set_is_color(True)
 
-  logger.new()
+  logger.factory()
 }

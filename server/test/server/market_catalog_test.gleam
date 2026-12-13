@@ -505,7 +505,7 @@ fn with_catalog(interval, run) {
       on_publish: fn(_) { Nil },
     )
   let logger =
-    logger.new_with_sink(glight.Warning, process.send(fixture.warnings, _))
+    logger.factory_with_sink(glight.Warning, process.send(fixture.warnings, _))
     |> logger.with_source("market_catalog")
   let scheduler = fn(delay, callback) {
     process.send(fixture.timers, #(delay, callback))

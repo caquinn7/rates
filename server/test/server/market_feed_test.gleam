@@ -68,7 +68,7 @@ pub fn rejects_nonpositive_refresh_intervals_test() {
   |> list.each(fn(interval) {
     let logs_subject = process.new_subject()
     let feed_logger =
-      logger.new_with_sink(glight.Error, process.send(logs_subject, _))
+      logger.factory_with_sink(glight.Error, process.send(logs_subject, _))
       |> logger.with_source("market_feed")
     let names = market_feed.new_names()
     let assert Ok(started) =
@@ -572,7 +572,7 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
   let retry_cancelled = process.new_subject()
   let logs = process.new_subject()
   let feed_logger =
-    logger.new_with_sink(glight.Error, fn(entry) {
+    logger.factory_with_sink(glight.Error, fn(entry) {
       process.send(logs, entry)
       case entry.message {
         "Market feed supervisor failed. Retrying" -> {

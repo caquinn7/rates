@@ -43,13 +43,13 @@ type Backend {
 }
 
 /// Creates a logger factory backed by Erlang's logger.
-pub fn new() -> LoggerFactory {
+pub fn factory() -> LoggerFactory {
   LoggerFactory(Erlang)
 }
 
 /// Creates a logger factory that delivers events at or above the minimum level
 /// to the supplied sink. The sink runs synchronously in the emitting process.
-pub fn new_with_sink(
+pub fn factory_with_sink(
   minimum_level: glight.LogLevel,
   emit: fn(LogEntry) -> Nil,
 ) -> LoggerFactory {

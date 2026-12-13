@@ -293,7 +293,7 @@ pub fn with_client(
 ) -> a {
   let ready = process.new_subject()
   let client_logger =
-    logger.new_with_sink(glight.Info, fn(entry) {
+    logger.factory_with_sink(glight.Info, fn(entry) {
       case entry.message {
         "Kraken connection ready" -> process.send(ready, entry)
         _ -> Nil

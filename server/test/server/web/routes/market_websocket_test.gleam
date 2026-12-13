@@ -783,7 +783,7 @@ fn with_market_services(
         process.new_subject(),
       ),
       market_feed: feed,
-      logger_factory: logger.new(),
+      logger_factory: logger.factory(),
     )
   run(services)
 }

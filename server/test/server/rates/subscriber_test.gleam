@@ -225,7 +225,7 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
         ))
       },
       1000,
-      logger.new_with_sink(glight.Debug, process.send(logs, _))
+      logger.factory_with_sink(glight.Debug, process.send(logs, _))
         |> logger.with_source("subscriber"),
     )
   let subscriber_factory = subscriber_factory.from_config(config)
@@ -293,7 +293,7 @@ pub fn subscribe_falls_back_to_cmc_when_price_not_found_test() {
         ))
       },
       1000,
-      logger.new_with_sink(glight.Warning, process.send(logs, _))
+      logger.factory_with_sink(glight.Warning, process.send(logs, _))
         |> logger.with_source("subscriber"),
     )
   let subscriber_factory = subscriber_factory.from_config(config)
@@ -470,7 +470,7 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
         }
       },
       1000,
-      logger.new_with_sink(glight.Warning, process.send(logs, _))
+      logger.factory_with_sink(glight.Warning, process.send(logs, _))
         |> logger.with_source("subscriber"),
     )
   let assert Ok(actor.Started(data: target, ..)) =
