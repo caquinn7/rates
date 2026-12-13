@@ -226,25 +226,8 @@ pub fn owner_exit_drains_the_feed_and_keeps_the_converter_connected_test() {
     == #("snapshot", 1, 1)
 
   let old_publisher = publisher.process_id(feed.publisher)
-  let assert [supervisor] = linked_processes(feed.catalog)
-  let assert [owner] =
-    list.filter(linked_processes(supervisor), fn(pid) {
-      pid != feed.catalog && pid != old_publisher
-    })
-  {
-    // Check the route's liveness guard before the coordinator can withdraw
-    // the still-live publisher from the store.
-    let assert [coordinator] = monitoring_processes(owner)
-    assert suspend_process(coordinator)
-    use <- exception.defer(fn() {
-      let _ = resume_process(coordinator)
-      Nil
-    })
-    websocket_fixture.stop_process(owner)
-    let assert [_, "503", ..] =
-      string.split(market_socket_fixture.upgrade_headers(port), " ")
-    assert process.is_alive(old_publisher)
-  }
+  let assert Some(owner) = market_feed.worker_pid(feed.service)
+  websocket_fixture.stop_process(owner)
 
   let resume_cleanup = unwrap(process.receive(cleanup, 1000))
   use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
@@ -410,7 +393,7 @@ pub fn market_upgrade_against_exited_publisher_closes_with_websocket_frame_test(
   // Exercises the race where the route checks is_ready, the publisher exits,
   // and Mist runs on_init after sending 101 Switching Protocols.
   let assert Ok(started) = publisher.start()
-  publisher.stop(started.data)
+  websocket_fixture.stop_process(started.pid)
 
   use _, port <- websocket_fixture.with_http_application(fn(request) {
     market_websocket.upgrade(request, started.data, fn(_) { Nil })
@@ -644,7 +627,7 @@ fn with_market_fixture_on_shutdown(
   let listings_refreshes = process.new_subject()
   let config =
     market_feed.Config(
-      start_catalog: fn(on_publish) {
+      start_catalog: fn(name, on_publish) {
         let started_at = time.monotonic_time_ms()
         let dependencies =
           market_catalog.Dependencies(
@@ -679,6 +662,7 @@ fn with_market_fixture_on_shutdown(
           dependencies,
           logger.noop(),
           None,
+          Some(name),
           Some(scheduler),
         )
         |> result.map(fn(catalog) {
@@ -763,7 +747,13 @@ fn with_market_services(
   let cache_owner =
     process.spawn(fn() {
       let started =
-        unwrap(currency_symbol_cache.start(fn(_) { [] }, fn(_) { Error(Nil) }))
+        unwrap(
+          currency_symbol_cache.start(
+            currency_symbol_cache.new_name(),
+            fn(_) { [] },
+            fn(_) { Error(Nil) },
+          ),
+        )
       process.send(cache_ready, started.data)
       process.sleep_forever()
     })
@@ -864,9 +854,6 @@ fn monitoring_processes(pid: Pid) -> List(Pid)
 @external(erlang, "process_test_ffi", "has_process_down")
 fn has_process_down(pid: Pid, target: Pid) -> Bool
 
-@external(erlang, "process_test_ffi", "linked_processes")
-fn linked_processes(pid: Pid) -> List(Pid)
-
 fn unwrap(value: Result(a, b)) -> a {
   let assert Ok(value) = value
   value
@@ -874,6 +861,3 @@ fn unwrap(value: Result(a, b)) -> a {
 
 @external(erlang, "erlang", "suspend_process")
 fn suspend_process(pid: Pid) -> Bool
-
-@external(erlang, "erlang", "resume_process")
-fn resume_process(pid: Pid) -> Bool

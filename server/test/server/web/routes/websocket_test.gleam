@@ -1,5 +1,6 @@
 import exception
 import gleam/dict.{type Dict}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/httpc
 import gleam/int
@@ -133,6 +134,7 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
         dependencies,
         logger.noop(),
         None,
+        None,
         Some(scheduler),
       ))
     // Only ETH/USD needs a new upstream subscription.
@@ -147,10 +149,10 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
     catalog
   }
 
-  // Both a graceful stop and a forced exit should release the catalog-only
+  // Both a graceful shutdown and a forced exit should release the catalog-only
   // ETH/USD ticker while the converter still uses BTC/USD.
   let first = start_catalog()
-  market_catalog.stop(first.data)
+  shutdown_process(first.pid)
   let assert kraken_fixture.TickerUnsubscribe(["ETH/USD"], _) =
     kraken_fixture.await_ticker_request(requests)
 
@@ -160,17 +162,17 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
     kraken_fixture.await_ticker_request(requests)
 
   let third = start_catalog()
-  use <- exception.defer(fn() { market_catalog.stop(third.data) })
+  use <- exception.defer(fn() { shutdown_process(third.pid) })
   assert process.is_alive(subscriber)
-  assert market_catalog.snapshot(first.data) == Error(market_catalog.Stopped)
-  assert market_catalog.snapshot(second.data) == Error(market_catalog.Stopped)
+  assert !process.is_alive(first.pid)
+  assert !process.is_alive(second.pid)
 
   // The restarted catalog now holds BTC/USD even after the browser closes.
   websocket_fixture.close(browser)
   websocket_fixture.await_dead(subscriber)
   kraken_fixture.assert_no_ticker_request(requests, 100)
 
-  market_catalog.stop(third.data)
+  shutdown_process(third.pid)
   let assert kraken_fixture.TickerUnsubscribe(["BTC/USD", "ETH/USD"], _) =
     kraken_fixture.await_ticker_request(requests)
   assert process.is_alive(kraken.pid)
@@ -542,6 +544,17 @@ fn browser_unsubscribe(browser: Browser, id: String) -> Nil {
   |> websocket_request.encode
   |> json.to_string
   |> websocket_fixture.send(browser, _)
+}
+
+fn shutdown_process(pid: Pid) -> Nil {
+  process.unlink(pid)
+  let monitor = process.monitor(pid)
+  process.send_abnormal_exit(pid, atom.create("shutdown"))
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(1000)
+  Nil
 }
 
 fn unwrap(value: Result(a, b)) -> a {

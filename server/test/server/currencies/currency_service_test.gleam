@@ -119,7 +119,7 @@ pub fn supervised_cache_crash_restarts_only_the_cache_in_place_test() {
         Ok([usd])
       },
       fn(name, repo) {
-        currency_symbol_cache.start_named(name, repo.get_by_symbol, fn(symbol) {
+        currency_symbol_cache.start(name, repo.get_by_symbol, fn(symbol) {
           case symbol {
             "BTC" -> {
               repo.insert([btc])
@@ -180,7 +180,7 @@ pub fn supervised_store_exit_shuts_down_currency_supervisor_test() {
         Ok([usd])
       },
       fn(name, repo) {
-        currency_symbol_cache.start_named(name, repo.get_by_symbol, fn(_) {
+        currency_symbol_cache.start(name, repo.get_by_symbol, fn(_) {
           Error(Nil)
         })
         |> result.map(fn(started) {

@@ -46,7 +46,7 @@ pub fn missing_data_reports_error_and_keeps_cache_available_test() {
   }
   let name = currency_symbol_cache.new_name()
   let assert Ok(started) =
-    currency_symbol_cache_factory.start_named(
+    currency_symbol_cache_factory.start(
       name,
       repository,
       request_cryptos,
@@ -85,7 +85,7 @@ pub fn symbol_request_timeout_reports_error_and_returns_lookup_failure_test() {
   }
   let name = currency_symbol_cache.new_name()
   let assert Ok(started) =
-    currency_symbol_cache_factory.start_named(
+    currency_symbol_cache_factory.start(
       name,
       repository,
       request_cryptos,

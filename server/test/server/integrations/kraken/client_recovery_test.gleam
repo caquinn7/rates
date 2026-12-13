@@ -461,8 +461,8 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
 
   let second_socket = kraken_fixture.await_open(second_fixture, 0)
   assert next_request(second_fixture, 0) == kraken_fixture.InstrumentSubscribe
-  assert !kraken_client.has_supported_pairs(second)
   assert !kraken_client.supports_symbol(second, symbol)
+  assert !kraken_client.supports_symbol(second, "ETH/USD")
   assert kraken_client.get_price(second, symbol) == Error(Nil)
 
   process.send(
@@ -470,7 +470,8 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
     kraken_fixture.Send(kraken_fixture.instrument_json("snapshot", [])),
   )
   let _ = kraken_fixture.await_ready(second_logs, second_pid, 0)
-  assert !kraken_client.has_supported_pairs(second)
+  assert !kraken_client.supports_symbol(second, symbol)
+  assert !kraken_client.supports_symbol(second, "ETH/USD")
 
   kraken_client.replace_ticker_interests(second, set.from_list([symbol]))
   process.send(
@@ -483,8 +484,8 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
     ),
   )
   let _ = await_request(second_fixture, 0, is_ticker_subscribe(symbol, _))
-  assert kraken_client.has_supported_pairs(second)
   assert kraken_client.supports_symbol(second, symbol)
+  assert kraken_client.supports_symbol(second, "XRP/USD")
   assert !pair_store.exists(first_pairs, "XRP/USD")
 
   process.send(
@@ -531,7 +532,6 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
   assert kraken_client.get_price(second, symbol) == Ok(second_quote)
 
   kraken_fixture.stop_process(first.pid)
-  assert kraken_client.has_supported_pairs(second)
   assert kraken_client.supports_symbol(second, symbol)
   assert kraken_client.supports_symbol(second, "XRP/USD")
   assert kraken_client.get_price(second, symbol) == Ok(second_quote)
@@ -1279,7 +1279,7 @@ pub fn kraken_interface_releases_ticker_interest_when_subscriber_exits_test() {
   let assert Ok(Nil) =
     retry.attempt(
       fn() {
-        case kraken_client.has_supported_pairs(started.data) {
+        case kraken_client.supports_symbol(started.data, "BTC/USD") {
           True -> Ok(Nil)
           False -> Error(Nil)
         }
@@ -1458,7 +1458,9 @@ pub fn abrupt_close_reconnects_and_client_shutdown_cleans_up_workers_test() {
       price_store.get_price(client.data.price_store, "BTC/USD")
     })
   let assert Error(exception.Errored(_)) =
-    exception.rescue(fn() { pair_store.count(client.data.pair_store) })
+    exception.rescue(fn() {
+      pair_store.exists(client.data.pair_store, "BTC/USD")
+    })
 }
 
 pub fn worker_reports_socket_failure_before_its_own_normal_exit_test() {

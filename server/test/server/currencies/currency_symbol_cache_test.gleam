@@ -18,7 +18,7 @@ pub fn get_by_symbol_returns_cached_currencies_test() {
   let fetch_and_cache = fn(_) { panic }
 
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(get_cached, fetch_and_cache)
+    start_cache(get_cached, fetch_and_cache)
 
   assert currency_symbol_cache.get_by_symbol(cache, "BTC")
     == Ok(cached_currencies)
@@ -31,7 +31,7 @@ pub fn get_by_symbol_fetches_when_not_cached_test() {
   let fetch_and_cache = fn(_) { Ok(fetched_currencies) }
 
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(get_cached, fetch_and_cache)
+    start_cache(get_cached, fetch_and_cache)
 
   assert currency_symbol_cache.get_by_symbol(cache, "BTC")
     == Ok(fetched_currencies)
@@ -42,7 +42,7 @@ pub fn get_by_symbol_returns_error_when_fetch_fails_test() {
   let fetch_and_cache = fn(_) { Error(Nil) }
 
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(get_cached, fetch_and_cache)
+    start_cache(get_cached, fetch_and_cache)
 
   assert currency_symbol_cache.get_by_symbol(cache, "BTC") == Error(Nil)
 }
@@ -55,10 +55,12 @@ pub fn cached_lookup_returns_while_another_symbol_is_fetching_test() {
 
   let fetches = process.new_subject()
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(
-      currency_store.get_by_symbol(store, _),
-      gated_fetch(store, eth, fetches, _),
-    )
+    start_cache(currency_store.get_by_symbol(store, _), gated_fetch(
+      store,
+      eth,
+      fetches,
+      _,
+    ))
 
   let #(_, slow_replies) = start_lookup(cache, "ETH")
   let assert Ok(#("ETH", release)) = process.receive(fetches, 1000)
@@ -79,7 +81,7 @@ pub fn concurrent_misses_for_one_symbol_fetch_only_once_test() {
   let misses = process.new_subject()
   let fetches = process.new_subject()
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(tracked_lookup(store, misses, _), gated_fetch(
+    start_cache(tracked_lookup(store, misses, _), gated_fetch(
       store,
       btc,
       fetches,
@@ -107,7 +109,7 @@ pub fn miss_rechecks_cache_after_waiting_for_another_fetch_test() {
   let misses = process.new_subject()
   let fetches = process.new_subject()
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(tracked_lookup(store, misses, _), gated_fetch(
+    start_cache(tracked_lookup(store, misses, _), gated_fetch(
       store,
       eth,
       fetches,
@@ -137,7 +139,7 @@ pub fn nonpositive_timeouts_allow_hits_but_do_not_fetch_misses_test() {
     }
   }
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(get_cached, fn(_) { panic })
+    start_cache(get_cached, fn(_) { panic })
 
   assert currency_symbol_cache.get_by_symbol_with_timeout(cache, "BTC", 0)
     == Ok([btc])
@@ -165,10 +167,7 @@ pub fn timed_out_fetch_populates_cache_and_caller_can_lookup_again_test() {
     }
   }
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(
-      currency_store.get_by_symbol(store, _),
-      fetch_and_cache,
-    )
+    start_cache(currency_store.get_by_symbol(store, _), fetch_and_cache)
 
   assert currency_symbol_cache.get_by_symbol_with_timeout(cache, "BTC", 100)
     == Error(Nil)
@@ -207,7 +206,7 @@ pub fn expired_queued_miss_skips_storage_and_fetching_test() {
     }
   }
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(get_cached, fetch_and_cache)
+    start_cache(get_cached, fetch_and_cache)
   let #(_, slow_replies) = start_lookup(cache, "BTC")
   let assert Ok(#("BTC", release)) = process.receive(fetches, 1000)
   use <- exception.defer(fn() { process.send(release, Nil) })
@@ -240,7 +239,7 @@ pub fn miss_expiring_during_actor_cache_read_does_not_start_fetch_test() {
     }
   }
   let assert Ok(actor.Started(data: cache, ..)) =
-    currency_symbol_cache.start(get_cached, fn(_) {
+    start_cache(get_cached, fn(_) {
       panic as "A request that expired during its cache read must not fetch"
     })
 
@@ -263,7 +262,7 @@ pub fn unavailable_actor_returns_error_but_cached_hits_still_succeed_test() {
     }
   }
   let assert Ok(actor.Started(pid:, data: cache)) =
-    currency_symbol_cache.start(get_cached, fn(_) { Error(Nil) })
+    start_cache(get_cached, fn(_) { Error(Nil) })
 
   process.unlink(pid)
   let monitor = process.monitor(pid)
@@ -288,7 +287,7 @@ pub fn named_cache_returns_error_when_stopped_and_recovers_after_restart_test() 
   }
   let name = currency_symbol_cache.new_name()
   let assert Ok(first) =
-    currency_symbol_cache.start_named(name, get_cached, fn(_) { Ok([btc]) })
+    currency_symbol_cache.start(name, get_cached, fn(_) { Ok([btc]) })
   let cache = first.data
   assert currency_symbol_cache.get_by_symbol(cache, "BTC") == Ok([btc])
 
@@ -304,7 +303,7 @@ pub fn named_cache_returns_error_when_stopped_and_recovers_after_restart_test() 
   assert currency_symbol_cache.get_by_symbol(cache, "ETH") == Ok([eth])
 
   let assert Ok(second) =
-    currency_symbol_cache.start_named(name, get_cached, fn(_) { Ok([btc]) })
+    currency_symbol_cache.start(name, get_cached, fn(_) { Ok([btc]) })
   use <- exception.defer(fn() {
     process.unlink(second.pid)
     process.kill(second.pid)
@@ -312,6 +311,17 @@ pub fn named_cache_returns_error_when_stopped_and_recovers_after_restart_test() 
 
   assert second.pid != first.pid
   assert currency_symbol_cache.get_by_symbol(cache, "BTC") == Ok([btc])
+}
+
+fn start_cache(
+  get_cached: fn(String) -> List(Currency),
+  fetch_and_cache: fn(String) -> Result(List(Currency), Nil),
+) -> actor.StartResult(CurrencySymbolCache) {
+  currency_symbol_cache.start(
+    currency_symbol_cache.new_name(),
+    get_cached,
+    fetch_and_cache,
+  )
 }
 
 fn start_lookup(

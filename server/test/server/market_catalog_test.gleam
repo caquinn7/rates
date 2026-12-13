@@ -18,7 +18,7 @@ import server/integrations/coin_market_cap/cmc_crypto_currency_listing.{
   type CmcCryptoCurrencyListing, CmcCryptoCurrencyListing, CmcListingQuote,
 }
 import server/integrations/kraken/price_store.{type PriceEntry, PriceEntry}
-import server/market_catalog.{Dependencies, Quote}
+import server/market_catalog.{type Entry, Dependencies, Quote}
 import server/support/cmc_listings.{complete_listings, listing}
 import server/utils/logger.{type LogEntry}
 import shared/currency.{Crypto}
@@ -53,6 +53,7 @@ type ListingsFetch {
 type Fixture {
   Fixture(
     fetches: Subject(ListingsFetch),
+    publications: Subject(List(Entry)),
     interests: Subject(#(Pid, Set(String))),
     timers: Subject(#(Int, fn() -> Nil)),
     cancellations: Subject(Int),
@@ -71,12 +72,14 @@ type MarketMessage {
 }
 
 pub fn starts_unready_then_publishes_the_complete_ranked_catalog_test() {
-  use catalog, fixture <- with_catalog(None)
-  let _ = await_timer(fixture, kraken_refresh_ms)
+  use _catalog, fixture <- with_catalog(None)
+  let refresh_kraken = await_timer(fixture, kraken_refresh_ms)
 
   // The initial fetch is blocked until the test sends its reply.
   let initial_fetch = receive(fixture.fetches)
-  assert market_catalog.snapshot(catalog.data) == Ok(None)
+  refresh_kraken()
+  let _ = await_timer(fixture, kraken_refresh_ms)
+  assert process.receive(fixture.publications, 0) == Error(Nil)
 
   let listings =
     complete_listings([
@@ -91,26 +94,26 @@ pub fn starts_unready_then_publishes_the_complete_ranked_catalog_test() {
   process.send(initial_fetch.reply, success(list.reverse(listings)))
 
   let _ = await_timer(fixture, default_cmc_refresh_ms)
-  let assert Ok(Some(entries)) = market_catalog.snapshot(catalog.data)
+  let entries = receive(fixture.publications)
   assert list.length(entries) == 100
   let assert [first, second, third, ..] = entries
   assert first.currency == Crypto(ethereum_id, "1027", "1027", Some(1))
   assert second.currency.id == bitcoin_id
   assert third.currency.id == xrp_id
-  assert quote_for(catalog.data, bitcoin_id)
+  assert quote_for(entries, bitcoin_id)
     == Some(Quote(positive(100.0), CoinMarketCap, 120_000))
 
   // Missing and unusable USD quotes leave the corresponding assets unpriced.
   [ethereum_id, xrp_id, litecoin_id, dogecoin_id, solana_id]
   |> list.each(fn(id) {
-    assert quote_for(catalog.data, id) == None
+    assert quote_for(entries, id) == None
   })
   assert process.receive(fixture.fetches, 0) == Error(Nil)
 }
 
 pub fn invalid_refreshes_preserve_the_snapshot_until_the_next_complete_response_test() {
-  use catalog, fixture <- with_catalog(Some(cmc_refresh_override_ms))
-  let _ = await_timer(fixture, kraken_refresh_ms)
+  use _catalog, fixture <- with_catalog(Some(cmc_refresh_override_ms))
+  let refresh_kraken = await_timer(fixture, kraken_refresh_ms)
   let initial_fetch = receive(fixture.fetches)
   let bitcoin = listing(bitcoin_id, 1, [])
   let valid_listings = complete_listings([bitcoin])
@@ -118,7 +121,7 @@ pub fn invalid_refreshes_preserve_the_snapshot_until_the_next_complete_response_
   process.send(initial_fetch.reply, success(valid_listings))
 
   let first_refresh = await_timer(fixture, cmc_refresh_override_ms)
-  let original_snapshot = market_catalog.snapshot(catalog.data)
+  let original_entries = receive(fixture.publications)
 
   // Use the real decoder to produce the error the catalog receives.
   let malformed_quote_timestamp =
@@ -174,7 +177,7 @@ pub fn invalid_refreshes_preserve_the_snapshot_until_the_next_complete_response_
     Ok(CmcApiError(CmcStatus(1008, Some("quota exhausted")), None)),
   ]
 
-  // Each failure should leave the published snapshot in place and schedule a retry.
+  // Each failure should avoid publishing and schedule a retry.
   let retry_after_failures =
     list.fold(failed_responses, first_refresh, fn(retry, response) {
       retry()
@@ -182,9 +185,14 @@ pub fn invalid_refreshes_preserve_the_snapshot_until_the_next_complete_response_
       process.send(fetch.reply, response)
       let _ = receive(fixture.warnings)
       let next_retry = await_timer(fixture, cmc_refresh_override_ms)
-      assert market_catalog.snapshot(catalog.data) == original_snapshot
+      assert process.receive(fixture.publications, 0) == Error(Nil)
       next_retry
     })
+
+  // Periodic Kraken refreshes still publish the last accepted listings.
+  refresh_kraken()
+  let _ = await_timer(fixture, kraken_refresh_ms)
+  assert receive(fixture.publications) == original_entries
 
   // The first complete response after the failures replaces the old membership.
   retry_after_failures()
@@ -194,7 +202,7 @@ pub fn invalid_refreshes_preserve_the_snapshot_until_the_next_complete_response_
     success(complete_listings([listing(ethereum_id, 1, [])])),
   )
   let _ = await_timer(fixture, cmc_refresh_override_ms)
-  let assert Ok(Some([entry, ..])) = market_catalog.snapshot(catalog.data)
+  let assert [entry, ..] = receive(fixture.publications)
   assert entry.currency.id == ethereum_id
 }
 
@@ -225,21 +233,17 @@ pub fn refreshes_kraken_through_a_blocked_fetch_and_recovers_after_worker_exit_t
       catalog.pid,
       set.from_list(["BTC/USD", "USD/ETH", "USD/XRP", "LTC/USD"]),
     )
-  assert quote_for(catalog.data, bitcoin_id)
+  let entries = receive(fixture.publications)
+  assert quote_for(entries, bitcoin_id)
     == Some(Quote(positive(11.0), Kraken, 100_000))
-  assert quote_for(catalog.data, ethereum_id)
+  assert quote_for(entries, ethereum_id)
     == Some(Quote(positive(4.0), Kraken, 100_001))
-  assert quote_for(catalog.data, xrp_id)
+  assert quote_for(entries, xrp_id)
     == Some(Quote(positive(2.0), CoinMarketCap, 120_000))
 
-  // Leave the second fetch blocked and read the snapshot from another process.
+  // Leave the second fetch blocked while Kraken continues refreshing.
   refresh_cmc()
   let blocked_fetch = receive(fixture.fetches)
-  let snapshot_reply = process.new_subject()
-  process.spawn(fn() {
-    process.send(snapshot_reply, market_catalog.snapshot(catalog.data))
-  })
-  assert receive(snapshot_reply) == market_catalog.snapshot(catalog.data)
 
   // Kraken refreshes while that fetch is blocked. BTC switches to the newer
   // fallback, LTC keeps its newer Kraken quote, and XRP's pair disappears.
@@ -252,11 +256,12 @@ pub fn refreshes_kraken_through_a_blocked_fetch_and_recovers_after_worker_exit_t
   let refresh_kraken = await_timer(fixture, kraken_refresh_ms)
   assert receive(fixture.interests)
     == #(catalog.pid, set.from_list(["BTC/USD", "USD/ETH", "LTC/USD"]))
-  assert quote_for(catalog.data, bitcoin_id)
+  let entries = receive(fixture.publications)
+  assert quote_for(entries, bitcoin_id)
     == Some(Quote(positive(10.0), CoinMarketCap, 120_000))
-  assert quote_for(catalog.data, ethereum_id)
+  assert quote_for(entries, ethereum_id)
     == Some(Quote(positive(4.0), Kraken, 100_001))
-  assert quote_for(catalog.data, litecoin_id)
+  assert quote_for(entries, litecoin_id)
     == Some(Quote(positive(6.0), Kraken, 120_001))
 
   // When ETH/USD appears, the catalog replaces its interest in the reverse pair.
@@ -268,18 +273,18 @@ pub fn refreshes_kraken_through_a_blocked_fetch_and_recovers_after_worker_exit_t
   let refresh_kraken = await_timer(fixture, kraken_refresh_ms)
   assert receive(fixture.interests)
     == #(catalog.pid, set.from_list(["ETH/USD"]))
-  assert quote_for(catalog.data, bitcoin_id)
+  let entries = receive(fixture.publications)
+  assert quote_for(entries, bitcoin_id)
     == Some(Quote(positive(10.0), CoinMarketCap, 120_000))
-  assert quote_for(catalog.data, ethereum_id)
+  assert quote_for(entries, ethereum_id)
     == Some(Quote(positive(9.0), Kraken, 180_003))
   assert process.receive(fixture.fetches, 0) == Error(Nil)
 
   // Simulate a worker that exits without returning a CoinMarketCap response.
-  let snapshot_before_exit = market_catalog.snapshot(catalog.data)
   process.kill(blocked_fetch.worker)
   let _ = receive(fixture.warnings)
   let retry_cmc = await_timer(fixture, cmc_refresh_override_ms)
-  assert market_catalog.snapshot(catalog.data) == snapshot_before_exit
+  assert process.receive(fixture.publications, 0) == Error(Nil)
 
   // Kraken still updates during the retry delay, and the old fallback survives.
   set_market(fixture, 180_004, [
@@ -289,9 +294,10 @@ pub fn refreshes_kraken_through_a_blocked_fetch_and_recovers_after_worker_exit_t
   let _ = await_timer(fixture, kraken_refresh_ms)
   assert receive(fixture.interests)
     == #(catalog.pid, set.from_list(["ETH/USD"]))
-  assert quote_for(catalog.data, ethereum_id)
+  let entries = receive(fixture.publications)
+  assert quote_for(entries, ethereum_id)
     == Some(Quote(positive(10.0), Kraken, 180_004))
-  assert quote_for(catalog.data, bitcoin_id)
+  assert quote_for(entries, bitcoin_id)
     == Some(Quote(positive(10.0), CoinMarketCap, 120_000))
 
   // A successful retry replaces the fallback and drops ETH from the catalog.
@@ -307,30 +313,22 @@ pub fn refreshes_kraken_through_a_blocked_fetch_and_recovers_after_worker_exit_t
   )
   let _ = await_timer(fixture, cmc_refresh_override_ms)
   assert receive(fixture.interests) == #(catalog.pid, set.new())
-  assert quote_for(catalog.data, bitcoin_id)
+  let entries = receive(fixture.publications)
+  assert quote_for(entries, bitcoin_id)
     == Some(Quote(positive(12.0), CoinMarketCap, 180_004))
 }
 
-pub fn stop_waits_for_blocked_worker_and_invalidates_snapshot_handle_test() {
+pub fn shutdown_waits_for_blocked_worker_and_cleans_up_test() {
   use catalog, fixture <- with_catalog(None)
   let _ = await_timer(fixture, kraken_refresh_ms)
   let blocked_fetch = receive(fixture.fetches)
   assert process.is_alive(blocked_fetch.worker)
 
-  // The read can reach ETS before or after the catalog deletes its table.
-  let snapshot_reply = process.new_subject()
-  process.spawn(fn() {
-    process.send(snapshot_reply, market_catalog.snapshot(catalog.data))
-  })
-  market_catalog.stop(catalog.data)
+  shutdown_catalog(catalog.pid)
   assert !process.is_alive(blocked_fetch.worker)
   assert !process.is_alive(catalog.pid)
   assert receive(fixture.cancellations) == kraken_refresh_ms
   assert receive(fixture.interests) == #(catalog.pid, set.new())
-  let snapshot_during_stop = receive(snapshot_reply)
-  assert snapshot_during_stop == Ok(None)
-    || snapshot_during_stop == Error(market_catalog.Stopped)
-  assert market_catalog.snapshot(catalog.data) == Error(market_catalog.Stopped)
 }
 
 pub fn normal_linked_exit_leaves_the_catalog_running_test() {
@@ -419,14 +417,14 @@ pub fn catalog_death_terminates_its_blocked_fetch_before_restart_test() {
   process.unlink(catalog.pid)
   process.kill(catalog.pid)
   assert process.selector_receive(worker_exit, 1000) == Ok(Nil)
-  assert market_catalog.snapshot(catalog.data) == Error(market_catalog.Stopped)
+  assert !process.is_alive(catalog.pid)
 
-  use restarted, restart_fixture <- with_catalog(None)
+  use _restarted, restart_fixture <- with_catalog(None)
   let _ = await_timer(restart_fixture, kraken_refresh_ms)
   let restart_fetch = receive(restart_fixture.fetches)
   process.send(restart_fetch.reply, success(complete_listings([])))
   let _ = await_timer(restart_fixture, default_cmc_refresh_ms)
-  let assert Ok(Some(entries)) = market_catalog.snapshot(restarted.data)
+  let entries = receive(restart_fixture.publications)
   assert list.length(entries) == 100
 }
 
@@ -447,9 +445,60 @@ pub fn rejects_nonpositive_refresh_intervals_test() {
         logger.noop(),
         Some(value),
         None,
+        None,
       )
       == Error(market_catalog.InvalidRefreshInterval)
   })
+}
+
+pub fn rejects_already_registered_name_until_previous_catalog_exits_test() {
+  let dependencies =
+    Dependencies(
+      fetch_listings: fn() { process.receive_forever(process.new_subject()) },
+      supports_symbol: fn(_) { False },
+      get_price: fn(_) { Error(Nil) },
+      replace_ticker_interests: fn(_) { Nil },
+      now_ms: fn() { 0 },
+      on_publish: fn(_) { Nil },
+    )
+  let name = process.new_name("market_catalog_collision_test")
+  let assert Ok(first) =
+    market_catalog.start_with_dependencies(
+      dependencies,
+      logger.noop(),
+      None,
+      Some(name),
+      None,
+    )
+  use <- exception.defer(fn() {
+    case process.is_alive(first.pid) {
+      True -> shutdown_catalog(first.pid)
+      False -> Nil
+    }
+  })
+
+  assert process.named(name) == Ok(first.pid)
+  assert market_catalog.start_with_dependencies(
+      dependencies,
+      logger.noop(),
+      None,
+      Some(name),
+      None,
+    )
+    == Error(market_catalog.AlreadyRegistered)
+
+  shutdown_catalog(first.pid)
+  let assert Ok(second) =
+    market_catalog.start_with_dependencies(
+      dependencies,
+      logger.noop(),
+      None,
+      Some(name),
+      None,
+    )
+  use <- exception.defer(fn() { shutdown_catalog(second.pid) })
+  assert process.named(name) == Ok(second.pid)
+  assert second.pid != first.pid
 }
 
 fn with_catalog(interval, run) {
@@ -472,6 +521,7 @@ fn with_catalog(interval, run) {
   let fixture =
     Fixture(
       fetches: process.new_subject(),
+      publications: process.new_subject(),
       interests: process.new_subject(),
       timers: process.new_subject(),
       cancellations: process.new_subject(),
@@ -502,7 +552,7 @@ fn with_catalog(interval, run) {
         process.send(fixture.interests, #(process.self(), symbols))
       },
       now_ms: fn() { read_market(fixture).now_ms },
-      on_publish: fn(_) { Nil },
+      on_publish: process.send(fixture.publications, _),
     )
   let logger =
     logger.factory_with_sink(glight.Warning, process.send(fixture.warnings, _))
@@ -516,14 +566,26 @@ fn with_catalog(interval, run) {
       dependencies,
       logger,
       interval,
+      None,
       Some(scheduler),
     )
   use <- exception.defer(fn() {
-    market_catalog.stop(catalog.data)
+    shutdown_catalog(catalog.pid)
     process.unlink(market.pid)
     process.kill(market.pid)
   })
   run(catalog, fixture)
+}
+
+fn shutdown_catalog(pid: Pid) -> Nil {
+  process.unlink(pid)
+  let monitor = process.monitor(pid)
+  process.send_abnormal_exit(pid, atom.create("shutdown"))
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(1000)
+  Nil
 }
 
 fn read_market(fixture: Fixture) -> Market {
@@ -554,8 +616,7 @@ fn await_timer(fixture: Fixture, delay: Int) -> fn() -> Nil {
   fire
 }
 
-fn quote_for(catalog, id) {
-  let assert Ok(Some(entries)) = market_catalog.snapshot(catalog)
+fn quote_for(entries: List(Entry), id: Int) {
   let assert Ok(entry) =
     list.find(entries, fn(entry) { entry.currency.id == id })
   entry.quote

@@ -11,21 +11,22 @@
 ////     │   └── CurrencySymbolCache (Permanent, named)
 ////     ├── KrakenSession (Permanent worker, timeout: 5000ms)
 ////     └── RuntimeSupervisor (OneForOne, intensity: 5, period: 60)
-////         ├── FeedRegistry (Permanent worker)                [when feed enabled]
-////         ├── OptionalFeedSupervisor (OneForOne)             [when feed enabled]
-////         │   ├── FeedFactory (Temporary supervisor_child)
-////         │   │   └── MarketFeedSupervisor (intensity: 3, period: 60)
-////         │   │       └── FeedWorker (Permanent, timeout: 12_000ms)
-////         │   │           └── PairSupervisor (OneForOne, AnySignificant)
-////         │   │               ├── Publisher (Temporary, significant)
-////         │   │               └── Catalog (Temporary, significant)
-////         │   └── FeedBootstrap (Transient worker)
+////         ├── OptionalFeedSupervisor (OneForAll)             [when feed enabled]
+////         │   ├── FeedFactory (Permanent, intensity: 0, period: 1)
+////         │   │   └── MarketFeedSupervisor (OneForAll, intensity: 3, period: 60)
+////         │   │       ├── PairFactory (Permanent, intensity: 0, period: 1)
+////         │   │       │   └── PairSupervisor (OneForOne, AnySignificant)
+////         │   │       │       ├── Publisher (Temporary, significant)
+////         │   │       │       └── Catalog (Temporary, significant)
+////         │   │       └── FeedWorker (Permanent, owns named publisher store)
+////         │   └── FeedLauncher (Transient worker)
 ////         └── Mist (Permanent supervisor via mist.start)
 //// ```
 ////
 //// Because OTP terminates children in reverse start order, shutdown stops Mist
-//// first, then drains the market feed while Kraken is still alive, then stops
-//// FeedRegistry, Kraken, CurrencySupervisor, and ServiceRegistry.
+//// first, then stops `FeedLauncher` and `FeedWorker` (deleting the publisher
+//// store immediately), drains `PairFactory` while Kraken is still alive, and
+//// finally stops Kraken, CurrencySupervisor, and ServiceRegistry.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -65,6 +66,7 @@ const default_shutdown_wait_ms = 20_000
 
 /// Opaque handle to a running Rates application, holding the root supervisor
 /// PID and its controller actor subject for orderly shutdown.
+@internal
 pub opaque type Application {
   Application(root_pid: Pid, controller: Subject(ControllerMessage))
 }
@@ -184,7 +186,7 @@ pub fn run(config: EnvConfig, logger_factory: LoggerFactory) -> Nil {
 }
 
 /// Starts the Rates application supervision tree with production dependencies.
-pub fn start(
+fn start(
   config: EnvConfig,
   logger_factory: LoggerFactory,
 ) -> Result(Application, actor.StartError) {
@@ -302,6 +304,7 @@ pub fn start_with_options(
 }
 
 /// Returns the root supervisor's PID.
+@internal
 pub fn pid(app: Application) -> Pid {
   app.root_pid
 }
@@ -309,6 +312,7 @@ pub fn pid(app: Application) -> Pid {
 /// Requests an orderly OTP `shutdown` of the application root supervisor and
 /// waits for the tree to finish draining. Safe to call from any process and
 /// idempotent when called repeatedly.
+@internal
 pub fn stop(app: Application) -> Nil {
   case process.subject_owner(app.controller) {
     Ok(controller_pid) -> {
@@ -472,10 +476,6 @@ fn start_runtime_supervisor(
   let builder = case feed_names {
     Some(feed_names) ->
       builder
-      |> static_supervisor.add(market_feed.supervised_registry(
-        feed_names,
-        logger.with_source(options.logger_factory, "market_feed"),
-      ))
       |> static_supervisor.add(options.optional_feed_child(feed_names, kraken))
     None -> builder
   }

@@ -26,7 +26,7 @@ pub type RequestCmcCryptosBySymbol =
 /// and return `Error(Nil)`. Because the handle resolves its target from the
 /// actor's named store, callers keep resolving the replacement actor after
 /// in-place restarts.
-pub fn start_named(
+pub fn start(
   name: currency_symbol_cache.Name,
   currency_repository: CurrencyRepository,
   request_cmc_cryptos: RequestCmcCryptosBySymbol,
@@ -44,7 +44,7 @@ pub fn start_named(
     |> result.map_error(on_fetch_failed)
   }
 
-  currency_symbol_cache.start_named(
+  currency_symbol_cache.start(
     name,
     currency_repository.get_by_symbol,
     fetch_and_cache,

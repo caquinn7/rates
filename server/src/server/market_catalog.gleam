@@ -1,14 +1,14 @@
-//// Maintains a shared snapshot of the top 100 crypto assets by CoinMarketCap
-//// rank, with USD quotes when available.
+//// Publishes snapshots of the top 100 crypto assets by CoinMarketCap rank,
+//// with USD quotes when available.
 ////
 //// The catalog requests ticker updates for its currency pairs through the
 //// shared Kraken session. The session stores the latest price and timestamp
 //// for each subscribed pair as updates arrive over Kraken's WebSocket.
 ////
-//// The catalog rebuilds the snapshot every ten seconds and after accepting new
-//// CoinMarketCap listings, using the stored Kraken prices and CoinMarketCap
-//// fallback quotes. A separate monitored worker fetches the listings so the
-//// catalog can keep publishing while a request is pending.
+//// The catalog rebuilds and publishes the snapshot every ten seconds and after
+//// accepting new CoinMarketCap listings, using the stored Kraken prices and
+//// CoinMarketCap fallback quotes. A separate monitored worker fetches the
+//// listings so the catalog can keep publishing while a request is pending.
 
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
@@ -29,7 +29,6 @@ import server/integrations/kraken/client.{type KrakenClient} as kraken_client
 import server/integrations/kraken/price_store.{type PriceEntry}
 import server/integrations/kraken/symbol.{type KrakenSymbol} as kraken_symbol
 import server/utils/logger.{type Logger}
-import server/utils/single_value_store.{type SingleValueStore, Protected}
 import server/utils/time
 import shared/currency.{type Currency, Crypto}
 import shared/numbers/positive_float.{type PositiveFloat}
@@ -53,14 +52,7 @@ const kraken_interval_ms = 10_000
 /// this age, a strictly newer CoinMarketCap quote takes precedence.
 const kraken_preference_ms = 60_000
 
-/// A shareable handle to one catalog process and its latest snapshot.
-pub opaque type MarketCatalog {
-  MarketCatalog(
-    pid: Pid,
-    subject: Subject(Message),
-    store: SingleValueStore(List(Entry)),
-  )
-}
+const already_registered_error = "market catalog name already registered"
 
 /// Ranked crypto metadata with a quote when either provider has a usable price.
 pub type Entry {
@@ -77,15 +69,10 @@ pub type Quote {
 pub type StartError {
   /// The supplied CoinMarketCap refresh interval is zero or negative.
   InvalidRefreshInterval
-  /// The catalog actor failed to start. Carries the underlying actor error,
-  /// which can include a failure to create the snapshot table.
+  /// The supplied process name is already registered by a running catalog.
+  AlreadyRegistered
+  /// The catalog actor failed to start. Carries the underlying actor error.
   ActorStartFailed(actor.StartError)
-}
-
-/// An error returned by `snapshot` when a catalog handle can no longer be read.
-pub type SnapshotError {
-  /// The catalog's snapshot table has been deleted as part of actor exit.
-  Stopped
 }
 
 /// Schedules a callback after the given milliseconds and returns a cancellation
@@ -129,10 +116,6 @@ type Message {
   /// next refresh.
   RefreshKraken
 
-  /// Requests graceful shutdown. The actor cancels timers, stops any active
-  /// fetch worker, and asks Kraken to release the catalog's ticker interests.
-  Stop
-
   /// Carries a trapped exit reason, including OTP supervisor shutdown.
   LinkedExit(process.ExitReason)
 }
@@ -155,7 +138,8 @@ type Listing {
 
 type State {
   State(
-    catalog: MarketCatalog,
+    pid: Pid,
+    subject: Subject(Message),
     listings: List(Listing),
     listings_fetch: ListingsFetchState,
     cancel_kraken_refresh: CancelTimer,
@@ -163,11 +147,13 @@ type State {
 }
 
 /// Starts a catalog linked to the caller, using the supplied Kraken session,
-/// and calls `on_publish` after each complete snapshot write.
+/// and calls `on_publish` with each complete snapshot.
 ///
 /// The first listings request runs after initialisation. The optional refresh
 /// interval is in milliseconds and defaults to five minutes between attempts;
-/// non-positive intervals return `Error(InvalidRefreshInterval)`. The
+/// non-positive intervals return `Error(InvalidRefreshInterval)`. When `name`
+/// is `Some`, the catalog registers itself before trapping exits and returns
+/// `Error(AlreadyRegistered)` if another process still holds that name. The
 /// `on_publish` callback runs in the catalog actor and should only enqueue
 /// work.
 pub fn start(
@@ -175,8 +161,9 @@ pub fn start(
   cmc_api_key: String,
   logger: Logger,
   cmc_refresh_interval_ms: Option(Int),
+  name: Option(process.Name(Nil)),
   on_publish: fn(List(Entry)) -> Nil,
-) -> Result(actor.Started(MarketCatalog), StartError) {
+) -> Result(actor.Started(Nil), StartError) {
   Dependencies(
     fetch_listings: fn() {
       cmc_client.get_latest_crypto_currency_listings(
@@ -192,21 +179,23 @@ pub fn start(
     now_ms: time.system_time_ms,
     on_publish:,
   )
-  |> start_with_dependencies(logger, cmc_refresh_interval_ms, None)
+  |> start_with_dependencies(logger, cmc_refresh_interval_ms, name, None)
 }
 
-/// Starts a catalog with injected provider functions and optional scheduling.
+/// Starts a catalog with injected provider functions and optional registration
+/// and scheduling.
 @internal
 pub fn start_with_dependencies(
   dependencies: Dependencies,
   logger: Logger,
   cmc_refresh_interval_ms: Option(Int),
+  name: Option(process.Name(Nil)),
   scheduler: Option(Scheduler),
-) -> Result(actor.Started(MarketCatalog), StartError) {
+) -> Result(actor.Started(Nil), StartError) {
   let interval = option.unwrap(cmc_refresh_interval_ms, default_cmc_interval_ms)
   case interval > 0 {
     True ->
-      actor.new_with_initialiser(1000, initialise(_, scheduler))
+      actor.new_with_initialiser(1000, initialise(_, name, scheduler))
       |> actor.on_message(fn(state, message) {
         handle_message(
           state,
@@ -218,15 +207,29 @@ pub fn start_with_dependencies(
         )
       })
       |> actor.start
-      |> result.map_error(ActorStartFailed)
+      |> result.map_error(fn(error) {
+        case error {
+          actor.InitFailed(reason) if reason == already_registered_error ->
+            AlreadyRegistered
+          _ -> ActorStartFailed(error)
+        }
+      })
 
     False -> Error(InvalidRefreshInterval)
   }
 }
 
-fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
-  use store <- result.try(single_value_store.new(Protected))
-  let catalog = MarketCatalog(process.self(), subject, store)
+fn initialise(
+  subject: Subject(Message),
+  name: Option(process.Name(Nil)),
+  scheduler: Option(Scheduler),
+) {
+  use _ <- result.try(case name {
+    Some(name) ->
+      process.register(process.self(), name)
+      |> result.replace_error(already_registered_error)
+    None -> Ok(Nil)
+  })
   process.trap_exits(True)
   let selector =
     process.new_selector()
@@ -237,7 +240,8 @@ fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
   process.send(subject, FetchListings)
 
   State(
-    catalog:,
+    pid: process.self(),
+    subject:,
     listings: [],
     listings_fetch: Waiting(None),
     cancel_kraken_refresh: schedule(
@@ -249,27 +253,8 @@ fn initialise(subject: Subject(Message), scheduler: Option(Scheduler)) {
   )
   |> actor.initialised
   |> actor.selecting(selector)
-  |> actor.returning(catalog)
+  |> actor.returning(Nil)
   |> Ok
-}
-
-/// Reads the last published snapshot from any process. Returns `Ok(None)`
-/// before the first complete load and `Error(Stopped)` after table deletion.
-pub fn snapshot(
-  catalog: MarketCatalog,
-) -> Result(Option(List(Entry)), SnapshotError) {
-  catalog.store
-  |> single_value_store.read
-  |> result.replace_error(Stopped)
-}
-
-/// Waits for catalog exit and ETS cleanup. On graceful shutdown the catalog
-/// stops its fetch worker and sends the Kraken release before exiting. Kraken
-/// applies the release asynchronously. Calling stop on an exited handle returns.
-pub fn stop(catalog: MarketCatalog) -> Nil {
-  let monitor = process.monitor(catalog.pid)
-  process.send(catalog.subject, Stop)
-  await_exit(monitor)
 }
 
 fn handle_message(
@@ -281,24 +266,18 @@ fn handle_message(
   scheduler: Option(Scheduler),
 ) -> actor.Next(State, Message) {
   case message, state.listings_fetch {
-    Stop, _ -> shutdown(state, dependencies, process.Normal)
     LinkedExit(process.Normal), _ -> actor.continue(state)
     LinkedExit(reason), _ -> shutdown(state, dependencies, reason)
     RefreshKraken, _ -> {
       refresh_snapshot(state, dependencies)
       let cancel =
-        schedule(
-          state.catalog.subject,
-          kraken_interval_ms,
-          RefreshKraken,
-          scheduler,
-        )
+        schedule(state.subject, kraken_interval_ms, RefreshKraken, scheduler)
       actor.continue(State(..state, cancel_kraken_refresh: cancel))
     }
 
     FetchListings, Waiting(_) -> {
-      let owner = state.catalog.pid
-      let subject = state.catalog.subject
+      let owner = state.pid
+      let subject = state.subject
       let #(pid, monitor) =
         spawn_monitor(fn() {
           // The fetch may block, so a separate process watches its owner.
@@ -339,8 +318,7 @@ fn handle_message(
           state
         }
       }
-      let cancel =
-        schedule(state.catalog.subject, interval, FetchListings, scheduler)
+      let cancel = schedule(state.subject, interval, FetchListings, scheduler)
       actor.continue(State(..state, listings_fetch: Waiting(Some(cancel))))
     }
 
@@ -469,7 +447,7 @@ fn validate_listings(
 
 /// Builds a snapshot from the last accepted listings, choosing between cached
 /// Kraken prices and CoinMarketCap fallbacks. Reconciles the catalog's Kraken
-/// ticker interests and publishes the complete snapshot in one write.
+/// ticker interests and publishes the complete snapshot via `on_publish`.
 /// Publication begins after the first valid listings response.
 fn refresh_snapshot(state: State, dependencies: Dependencies) -> Nil {
   case state.listings {
@@ -499,7 +477,6 @@ fn refresh_snapshot(state: State, dependencies: Dependencies) -> Nil {
           }
         })
       dependencies.replace_ticker_interests(symbols)
-      single_value_store.write(state.catalog.store, entries)
       dependencies.on_publish(entries)
     }
   }

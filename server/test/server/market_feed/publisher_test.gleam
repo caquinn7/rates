@@ -1,6 +1,6 @@
 import exception
 import gleam/dynamic/decode
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Pid, type Subject}
 import gleam/json
 import gleam/list
 import gleam/option.{Some}
@@ -114,8 +114,19 @@ fn with_publisher(run) {
       process.send(encodes, message)
       wire.encode(message)
     })
-  use <- exception.defer(fn() { publisher.stop(started.data) })
+  use <- exception.defer(fn() { stop_process(started.pid) })
   run(started.data, encodes)
+}
+
+fn stop_process(pid: Pid) -> Nil {
+  process.unlink(pid)
+  let monitor = process.monitor(pid)
+  process.kill(pid)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(1000)
+  Nil
 }
 
 fn connecting_socket(feed: publisher.Publisher) -> Subject(String) {
