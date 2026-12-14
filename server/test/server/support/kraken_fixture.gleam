@@ -96,8 +96,8 @@ pub fn config() -> session.Config {
     connect_timeout_ms: 500,
     discovery_timeout_ms: 500,
     stable_connection_ms: 10_000,
-    retry_base_ms: 30,
-    retry_max_ms: 120,
+    retry_base_ms: 15,
+    retry_max_ms: 60,
     jitter_ms: fn() { 0 },
     ticker_send_interval_ms: 5,
   )

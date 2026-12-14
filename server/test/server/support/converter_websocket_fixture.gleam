@@ -37,43 +37,48 @@ pub fn kraken_subscriber_factory(
   kraken: kraken_session.SessionHandle,
   subscribers: Subject(Pid),
 ) -> SubscriberFactory {
-  let kraken_interface =
-    KrakenInterface(
-      get_kraken_symbol: kraken_symbol.new(_, pair_store.exists(
-        kraken.pair_store,
-        _,
-      )),
-      subscribe: fn(symbol) {
-        process.send(subscribers, process.self())
-        process.send(
-          kraken.subject,
-          kraken_session.ReplaceTickerInterests(
-            process.self(),
-            set.from_list([kraken_symbol.to_string(symbol)]),
-          ),
-        )
-      },
-      unsubscribe: fn(_symbol) {
-        process.send(
-          kraken.subject,
-          kraken_session.ReplaceTickerInterests(process.self(), set.new()),
-        )
-      },
-      check_for_price: fn(symbol) {
-        retry.attempt(
-          fn() {
-            price_store.get_price(
-              kraken.price_store,
-              kraken_symbol.to_string(symbol),
-            )
-          },
-          5,
-          50,
-        )
-      },
-    )
-
+  let kraken_interface = kraken_fixture_interface(kraken, subscribers)
   fn(id, reply_to) { create_rate_subscriber(id, reply_to, kraken_interface) }
+}
+
+fn kraken_fixture_interface(
+  kraken: kraken_session.SessionHandle,
+  subscribers: Subject(Pid),
+) -> KrakenInterface {
+  KrakenInterface(
+    get_kraken_symbol: kraken_symbol.new(_, pair_store.exists(
+      kraken.pair_store,
+      _,
+    )),
+    subscribe: fn(symbol) {
+      process.send(subscribers, process.self())
+      process.send(
+        kraken.subject,
+        kraken_session.ReplaceTickerInterests(
+          process.self(),
+          set.from_list([kraken_symbol.to_string(symbol)]),
+        ),
+      )
+    },
+    unsubscribe: fn(_symbol) {
+      process.send(
+        kraken.subject,
+        kraken_session.ReplaceTickerInterests(process.self(), set.new()),
+      )
+    },
+    check_for_price: fn(symbol) {
+      retry.attempt(
+        fn() {
+          price_store.get_price(
+            kraken.price_store,
+            kraken_symbol.to_string(symbol),
+          )
+        },
+        5,
+        50,
+      )
+    },
+  )
 }
 
 pub fn create_rate_subscriber(
@@ -81,6 +86,13 @@ pub fn create_rate_subscriber(
   reply_to: Subject(SubscriptionResult),
   kraken_interface: KrakenInterface,
 ) -> actor.StartResult(RateSubscriber) {
+  let config = fixture_subscriber_config(kraken_interface)
+  subscriber.start(id, reply_to, config)
+}
+
+fn fixture_subscriber_config(
+  kraken_interface: KrakenInterface,
+) -> subscriber_config.SubscriberConfig {
   let currencies = [
     Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),
     Crypto(ethereum_id, "Ethereum", "ETH", Some(2)),
@@ -94,8 +106,7 @@ pub fn create_rate_subscriber(
       1000,
       logger.noop(),
     )
-
-  subscriber.start(id, reply_to, config)
+  config
 }
 
 /// Subscribes to USD conversions for the supplied subscription and currency IDs.

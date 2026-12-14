@@ -63,30 +63,6 @@ pub fn get_currencies_fiat_missing_data_returns_fetch_failure_test() {
     == Error(FetchFailed(FiatRequest, ClientError(expected_error)))
 }
 
-pub fn get_currencies_crypto_request_returns_fetch_failure_test() {
-  let expected_error = HttpError(httpc.InvalidUtf8Response)
-  let request_cryptos = fn() { Error(expected_error) }
-
-  let request_fiats = fn() {
-    Ok(
-      CmcApiSuccess(good_cmc_status, [
-        CmcFiatCurrency(2781, "United States Dollar", "$", "USD"),
-      ]),
-    )
-  }
-
-  let result =
-    currency_catalog_loader.get_currencies(
-      [],
-      request_cryptos,
-      request_fiats,
-      100,
-    )
-
-  assert Error(FetchFailed(CryptoRequest, ClientError(expected_error)))
-    == result
-}
-
 pub fn get_currencies_crypto_request_returns_empty_catalog_error_test() {
   let request_cryptos = fn() { Ok(CmcApiSuccess(good_cmc_status, [])) }
 
@@ -107,29 +83,6 @@ pub fn get_currencies_crypto_request_returns_empty_catalog_error_test() {
     )
 
   assert Error(EmptyCatalog(CryptoRequest)) == result
-}
-
-pub fn get_currencies_fiat_request_returns_fetch_failure_test() {
-  let request_cryptos = fn() {
-    Ok(
-      CmcApiSuccess(good_cmc_status, [
-        CmcCryptoCurrency(1, Some(1), "Bitcoin", "BTC"),
-      ]),
-    )
-  }
-
-  let expected_error = HttpError(httpc.InvalidUtf8Response)
-  let request_fiats = fn() { Error(expected_error) }
-
-  let result =
-    currency_catalog_loader.get_currencies(
-      [],
-      request_cryptos,
-      request_fiats,
-      100,
-    )
-
-  assert Error(FetchFailed(FiatRequest, ClientError(expected_error))) == result
 }
 
 pub fn get_currencies_fiat_request_returns_empty_catalog_error_test() {

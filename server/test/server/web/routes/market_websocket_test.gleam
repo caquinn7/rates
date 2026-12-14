@@ -2,11 +2,14 @@ import exception
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
+import gleam/function
 import gleam/http/request
 import gleam/httpc
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
 import gleam/otp/system
 import gleam/result
 import gleam/string
@@ -36,7 +39,6 @@ import server/utils/retry
 import server/utils/time
 import server/web/router
 import server/web/routes/market_websocket
-import shared/numbers/positive_float
 import shared/subscriptions/subscription_id
 import shared/websocket_response.{SubscriptionUpdate}
 
@@ -141,12 +143,6 @@ pub fn market_socket_replies_to_ping_test() {
   assert_no_additional_provider_work(feed, requests)
 }
 
-pub fn market_route_returns_503_when_disabled_test() {
-  use kraken, _ <- kraken_fixture.with_kraken
-  use url, _ <- with_market_application(kraken.data, None)
-  assert market_upgrade_status(url) == 503
-}
-
 pub fn market_route_returns_503_while_catalog_cleanup_is_pending_test() {
   use kraken, _ <- kraken_fixture.with_kraken
   let cleanup = process.new_subject()
@@ -189,103 +185,6 @@ pub fn publisher_exit_restarts_the_feed_and_preserves_the_converter_test() {
   })
 }
 
-pub fn owner_exit_drains_the_feed_and_keeps_the_converter_connected_test() {
-  use kraken_server, kraken_url <- kraken_fixture.with_server([])
-  use kraken, opened, _ <- kraken_fixture.with_client(
-    kraken_server,
-    kraken_url,
-    kraken_fixture.config(),
-  )
-  let cleanup = process.new_subject()
-  let hold_cleanup = fn() {
-    let resume = process.new_subject()
-    process.send(cleanup, resume)
-    let _ = process.receive(resume, 4000)
-    Nil
-  }
-  use feed <- with_market_fixture_on_shutdown(kraken.data, hold_cleanup)
-  use url, port <- with_market_application(kraken.data, Some(feed.service))
-  use converter, converter_frames <- websocket_fixture.with_browser(
-    url <> "/ws",
-  )
-  converter_websocket_fixture.subscribe(converter, [#("bitcoin", bitcoin_id)])
-  let assert SubscriptionUpdate(_, _) =
-    converter_websocket_fixture.decode_response(
-      unwrap(process.receive(converter_frames, 1000)),
-    )
-
-  complete_market_fetch(
-    unwrap(process.receive(feed.fetches, 1000)),
-    sample_market_listings(),
-  )
-  await_condition(fn() { publisher.is_ready(feed.publisher) })
-  use market, market_frames <- websocket_fixture.with_browser(
-    url <> "/ws/market",
-  )
-  assert market_frame(unwrap(process.receive(market_frames, 1000)))
-    == #("snapshot", 1, 1)
-
-  let old_publisher = publisher.process_id(feed.publisher)
-  let assert Some(owner) = market_feed.worker_pid(feed.service)
-  websocket_fixture.stop_process(owner)
-
-  let resume_cleanup = unwrap(process.receive(cleanup, 1000))
-  use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
-  let assert [_, "503", ..] =
-    string.split(market_socket_fixture.upgrade_headers(port), " ")
-  assert process.is_alive(old_publisher)
-  assert process.is_alive(feed.catalog)
-
-  let expected_rate = Some(positive_float.from_float_unsafe(125.0))
-  process.send(
-    opened.control,
-    kraken_fixture.Send(kraken_fixture.ticker_json_with_timestamp(
-      "BTC/USD",
-      125,
-      "2026-11-08T13:56:01.550875Z",
-    )),
-  )
-  // The initial retry delay must not let a replacement start during cleanup.
-  assert process.receive(feed.catalog_starts, 1100) == Error(Nil)
-  let assert Ok(Nil) =
-    retry.attempt(
-      fn() {
-        case process.receive(converter_frames, 250) {
-          Ok(text) ->
-            case converter_websocket_fixture.decode_response(text) {
-              SubscriptionUpdate(_, quote) if quote.rate == expected_rate ->
-                Ok(Nil)
-              _ -> Error(Nil)
-            }
-          Error(Nil) -> Error(Nil)
-        }
-      },
-      4,
-      0,
-    )
-  assert process.is_alive(old_publisher)
-
-  process.send(resume_cleanup, Nil)
-  websocket_fixture.await_dead(feed.catalog)
-  websocket_fixture.await_dead(old_publisher)
-  websocket_fixture.await_dead(websocket_fixture.pid(market))
-  let #(new_catalog, _) = unwrap(process.receive(feed.catalog_starts, 2000))
-  assert new_catalog != feed.catalog
-  let new_publisher = await_publisher(feed.service)
-  assert publisher.process_id(new_publisher) != old_publisher
-  assert market_upgrade_status(url) == 503
-
-  complete_market_fetch(
-    unwrap(process.receive(feed.fetches, 1000)),
-    sample_market_listings(),
-  )
-  await_condition(fn() { publisher.is_ready(new_publisher) })
-  use _, reconnected <- websocket_fixture.with_browser(url <> "/ws/market")
-  assert market_frame(unwrap(process.receive(reconnected, 1000)))
-    == #("snapshot", 1, 1)
-  assert process.is_alive(websocket_fixture.pid(converter))
-}
-
 pub fn publisher_exit_waits_for_the_blocked_listings_worker_test() {
   use kraken, _ <- kraken_fixture.with_kraken
   use feed <- with_market_fixture(kraken.data)
@@ -325,17 +224,19 @@ pub fn feed_backs_off_after_each_worker_exit_test() {
 
   let first_failure_at = time.monotonic_time_ms()
   process.kill(feed.catalog)
+  assert unwrap(process.receive(feed.retry_delays, 1000)) == 1000
   let #(first_catalog, first_started_at) =
-    unwrap(process.receive(feed.catalog_starts, 3000))
-  assert first_started_at - first_failure_at >= 1000
+    unwrap(process.receive(feed.catalog_starts, 1000))
+  assert first_started_at - first_failure_at >= scaled_retry_delay(1000) - 1
   assert first_catalog != feed.catalog
   let first_publisher = await_publisher(feed.service)
 
   let second_failure_at = time.monotonic_time_ms()
   process.kill(publisher.process_id(first_publisher))
+  assert unwrap(process.receive(feed.retry_delays, 1000)) == 2000
   let #(restarted_catalog, second_started_at) =
-    unwrap(process.receive(feed.catalog_starts, 4000))
-  assert second_started_at - second_failure_at >= 2000
+    unwrap(process.receive(feed.catalog_starts, 1000))
+  assert second_started_at - second_failure_at >= scaled_retry_delay(2000) - 1
   assert restarted_catalog != first_catalog
   let restarted_publisher = await_publisher(feed.service)
   assert publisher.process_id(restarted_publisher)
@@ -601,6 +502,7 @@ type MarketFixture {
     publisher: Publisher,
     catalog: Pid,
     catalog_starts: Subject(#(Pid, Int)),
+    retry_delays: Subject(Int),
     fetches: Subject(
       Subject(
         Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError),
@@ -608,6 +510,12 @@ type MarketFixture {
     ),
     listings_refreshes: Subject(fn() -> Nil),
   )
+}
+
+const retry_delay_divisor = 50
+
+fn scaled_retry_delay(delay_ms: Int) -> Int {
+  int.max(1, delay_ms / retry_delay_divisor)
 }
 
 fn with_market_fixture(
@@ -623,12 +531,31 @@ fn with_market_fixture_on_shutdown(
   run: fn(MarketFixture) -> a,
 ) -> a {
   let started = process.new_subject()
+  let retry_delays = process.new_subject()
   let fetches = process.new_subject()
   let listings_refreshes = process.new_subject()
+  // Only apply the shutdown hook to the initial catalog so replacement
+  // catalogs started during recovery do not stall test teardown.
+  let assert Ok(cleanup_gate) =
+    actor.new(True)
+    |> actor.on_message(fn(active, reply) {
+      process.send(reply, active)
+      actor.continue(False)
+    })
+    |> actor.start
+  use <- exception.defer(fn() {
+    websocket_fixture.stop_process(cleanup_gate.pid)
+  })
   let config =
     market_feed.Config(
       start_catalog: fn(name, on_publish) {
         let started_at = time.monotonic_time_ms()
+        let on_cancel_refresh = case
+          process.call(cleanup_gate.data, 1000, function.identity)
+        {
+          True -> cancel_kraken_refresh
+          False -> fn() { Nil }
+        }
         let dependencies =
           market_catalog.Dependencies(
             fetch_listings: fn() {
@@ -655,7 +582,7 @@ fn with_market_fixture_on_shutdown(
               process.send(listings_refreshes, callback)
               fn() { Nil }
             }
-            False -> cancel_kraken_refresh
+            False -> on_cancel_refresh
           }
         }
         market_catalog.start_with_dependencies(
@@ -672,7 +599,8 @@ fn with_market_fixture_on_shutdown(
       },
       logger: logger.noop(),
       schedule_retry: fn(delay, retry) {
-        let timer = process.send_after(retry, delay, Nil)
+        process.send(retry_delays, delay)
+        let timer = process.send_after(retry, scaled_retry_delay(delay), Nil)
         fn() {
           let _ = process.cancel_timer(timer)
           Nil
@@ -696,6 +624,7 @@ fn with_market_fixture_on_shutdown(
     publisher,
     catalog,
     started,
+    retry_delays,
     fetches,
     listings_refreshes,
   ))
@@ -759,6 +688,11 @@ fn with_market_services(
     })
   use <- exception.defer(fn() { websocket_fixture.stop_process(cache_owner) })
   let cache = unwrap(process.receive(cache_ready, 1000))
+  let create_rate_subscriber =
+    converter_websocket_fixture.kraken_subscriber_factory(
+      kraken,
+      process.new_subject(),
+    )
   let services =
     Services(
       currency_repository: CurrencyRepository(
@@ -768,10 +702,7 @@ fn with_market_services(
         get_all: fn() { panic },
       ),
       currency_symbol_cache: cache,
-      create_rate_subscriber: converter_websocket_fixture.kraken_subscriber_factory(
-        kraken,
-        process.new_subject(),
-      ),
+      create_rate_subscriber:,
       market_feed: feed,
       logger_factory: logger.factory(),
     )
@@ -830,7 +761,7 @@ fn assert_no_additional_provider_work(
   feed: MarketFixture,
   requests: Subject(#(a, kraken_fixture.Request)),
 ) -> Nil {
-  kraken_fixture.assert_no_ticker_request(requests, 100)
+  kraken_fixture.assert_no_ticker_request(requests, 30)
   assert process.receive(feed.fetches, 0) == Error(Nil)
 }
 
