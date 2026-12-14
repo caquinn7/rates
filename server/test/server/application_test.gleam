@@ -244,7 +244,7 @@ pub fn feed_launcher_crash_recovers_market_without_restarting_mist_test() {
   // drains the old pair before restarting the market feed, leaving Mist and
   // Kraken untouched.
   let assert [first_feed_sup] = linked_processes(first_attempt.worker)
-  let assert [first_launcher] = monitoring_processes(first_feed_sup)
+  let first_launcher = await_single_monitor(first_feed_sup)
   process.kill(first_launcher)
   websocket_fixture.await_dead(first_launcher)
 
@@ -268,7 +268,7 @@ pub fn feed_launcher_crash_recovers_market_without_restarting_mist_test() {
   assert replacement.worker != first_attempt.worker
   assert replacement.publisher != first_attempt.publisher
   let assert [second_feed_sup] = linked_processes(replacement.worker)
-  let assert [second_launcher] = monitoring_processes(second_feed_sup)
+  let second_launcher = await_single_monitor(second_feed_sup)
   assert second_launcher != first_launcher
 
   let _ = start_and_ready_feed(harness, replacement, port)
@@ -987,6 +987,21 @@ fn sample_market_listings() -> List(CmcCryptoCurrencyListing) {
     cmc_listings.listing(bitcoin_id, 1, []),
     cmc_listings.listing(ethereum_id, 2, []),
   ])
+}
+
+fn await_single_monitor(pid: Pid) -> Pid {
+  let assert Ok(monitor_pid) =
+    retry.attempt(
+      fn() {
+        case monitoring_processes(pid) {
+          [monitor_pid] -> Ok(monitor_pid)
+          _ -> Error(Nil)
+        }
+      },
+      100,
+      5,
+    )
+  monitor_pid
 }
 
 fn receive(subject: Subject(a), timeout: Int) -> a {

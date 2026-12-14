@@ -464,7 +464,7 @@ pub fn launcher_crash_restarts_feed_and_recovers_test() {
   let first_publisher = await_ready_publisher(fixture.feed)
 
   let assert [feed_supervisor] = linked_processes(first_attempt.worker)
-  let assert [launcher] = monitoring_processes(feed_supervisor)
+  let launcher = await_single_monitor(feed_supervisor)
   kill_process(launcher)
 
   let replacement = receive(fixture.attempts, 1000)
@@ -988,6 +988,21 @@ fn await_ready_publisher(feed: MarketFeed) -> Publisher {
     }
     |> retry.attempt(100, 10)
   current
+}
+
+fn await_single_monitor(pid: Pid) -> Pid {
+  let assert Ok(monitor_pid) =
+    retry.attempt(
+      fn() {
+        case monitoring_processes(pid) {
+          [monitor_pid] -> Ok(monitor_pid)
+          _ -> Error(Nil)
+        }
+      },
+      100,
+      5,
+    )
+  monitor_pid
 }
 
 fn observe_exit(pid: Pid) -> process.Selector(process.ExitReason) {
