@@ -27,7 +27,7 @@ gleam_json = ">= 3.1.0 and < 4.0.0"
 gleam_httpc = ">= 5.0.0 and < 6.0.0"
 stratus = ">= 3.0.0 and < 4.0.0"
 # Temporary fork allowing gleam_stdlib 1.x; return to Hex after an upstream release.
-glight = { git = "https://github.com/caquinn7/glight.git", ref = "c81300257d8c29dc87a1fbc0c1c6b1e5a7a5c6e6" }
+glight = { git = "https://github.com/caquinn7/glight.git", ref = "c45029e533d0aedea2bc202adbb3f19c1e2547d4" }
 gleam_regexp = ">= 1.1.1 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
 
