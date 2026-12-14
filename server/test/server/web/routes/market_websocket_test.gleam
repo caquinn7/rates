@@ -5,6 +5,7 @@ import gleam/erlang/process.{type Pid, type Subject}
 import gleam/function
 import gleam/http/request
 import gleam/httpc
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -248,7 +249,8 @@ pub fn owner_exit_drains_the_feed_and_keeps_the_converter_connected_test() {
     )),
   )
   // The initial retry delay must not let a replacement start during cleanup.
-  assert process.receive(feed.catalog_starts, 1100) == Error(Nil)
+  assert process.receive(feed.catalog_starts, scaled_retry_delay(1000) + 30)
+    == Error(Nil)
   let assert Ok(Nil) =
     retry.attempt(
       fn() {
@@ -262,7 +264,7 @@ pub fn owner_exit_drains_the_feed_and_keeps_the_converter_connected_test() {
           Error(Nil) -> Error(Nil)
         }
       },
-      4,
+      8,
       0,
     )
   assert process.is_alive(old_publisher)
@@ -327,17 +329,19 @@ pub fn feed_backs_off_after_each_worker_exit_test() {
 
   let first_failure_at = time.monotonic_time_ms()
   process.kill(feed.catalog)
+  assert unwrap(process.receive(feed.retry_delays, 1000)) == 1000
   let #(first_catalog, first_started_at) =
-    unwrap(process.receive(feed.catalog_starts, 3000))
-  assert first_started_at - first_failure_at >= 1000
+    unwrap(process.receive(feed.catalog_starts, 1000))
+  assert first_started_at - first_failure_at >= scaled_retry_delay(1000) - 1
   assert first_catalog != feed.catalog
   let first_publisher = await_publisher(feed.service)
 
   let second_failure_at = time.monotonic_time_ms()
   process.kill(publisher.process_id(first_publisher))
+  assert unwrap(process.receive(feed.retry_delays, 1000)) == 2000
   let #(restarted_catalog, second_started_at) =
-    unwrap(process.receive(feed.catalog_starts, 4000))
-  assert second_started_at - second_failure_at >= 2000
+    unwrap(process.receive(feed.catalog_starts, 1000))
+  assert second_started_at - second_failure_at >= scaled_retry_delay(2000) - 1
   assert restarted_catalog != first_catalog
   let restarted_publisher = await_publisher(feed.service)
   assert publisher.process_id(restarted_publisher)
@@ -603,6 +607,7 @@ type MarketFixture {
     publisher: Publisher,
     catalog: Pid,
     catalog_starts: Subject(#(Pid, Int)),
+    retry_delays: Subject(Int),
     fetches: Subject(
       Subject(
         Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError),
@@ -610,6 +615,12 @@ type MarketFixture {
     ),
     listings_refreshes: Subject(fn() -> Nil),
   )
+}
+
+const retry_delay_divisor = 50
+
+fn scaled_retry_delay(delay_ms: Int) -> Int {
+  int.max(1, delay_ms / retry_delay_divisor)
 }
 
 fn with_market_fixture(
@@ -625,6 +636,7 @@ fn with_market_fixture_on_shutdown(
   run: fn(MarketFixture) -> a,
 ) -> a {
   let started = process.new_subject()
+  let retry_delays = process.new_subject()
   let fetches = process.new_subject()
   let listings_refreshes = process.new_subject()
   // Only apply the shutdown hook to the initial catalog so replacement
@@ -692,7 +704,8 @@ fn with_market_fixture_on_shutdown(
       },
       logger: logger.noop(),
       schedule_retry: fn(delay, retry) {
-        let timer = process.send_after(retry, delay, Nil)
+        process.send(retry_delays, delay)
+        let timer = process.send_after(retry, scaled_retry_delay(delay), Nil)
         fn() {
           let _ = process.cancel_timer(timer)
           Nil
@@ -716,6 +729,7 @@ fn with_market_fixture_on_shutdown(
     publisher,
     catalog,
     started,
+    retry_delays,
     fetches,
     listings_refreshes,
   ))
