@@ -25,6 +25,7 @@ import server/integrations/kraken/client as kraken_client
 import server/integrations/kraken/price_store
 import server/market_catalog
 import server/market_feed
+import server/market_feed/publisher
 import server/rates/internal/kraken_interface
 import server/rates/subscriber
 import server/rates/subscriber_config
@@ -152,6 +153,7 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
   await_kraken_pairs(kraken)
   let url = base_url(port)
 
+  let feed = market_feed.lookup_feed(receive(harness.feed_names, 2000))
   let first_attempt = receive(harness.feed_attempts, 2000)
   let first_catalog =
     start_and_ready_feed_holding_cleanup(harness, first_attempt, port)
@@ -191,11 +193,13 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
       "2026-11-08T13:56:01.550875Z",
     )),
   )
+  // Wait for Kraken to store the new price before triggering a converter update.
   await_kraken_price_value(kraken, "BTC/USD", expected_price)
   refresh_converter()
   let assert SubscriptionUpdate(_, quote) =
     converter_websocket_fixture.decode_response(receive(converter_frames, 2000))
   assert quote.rate == expected_rate
+  assert process.is_alive(first_attempt.publisher)
 
   // Release cleanup; replacement worker starts a fresh pair and serves snapshots.
   process.send(resume_cleanup, Nil)
@@ -206,7 +210,44 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
   let replacement = receive(harness.feed_attempts, 2000)
   assert replacement.worker != first_attempt.worker
   assert replacement.publisher != first_attempt.publisher
-  let _ = start_and_ready_feed(harness, replacement, port)
+  process.send(replacement.reply, StartCatalog(hold_cleanup: False))
+  let replacement_catalog = receive(harness.feed_catalogs, 2000)
+  assert replacement_catalog != first_catalog
+  // The start and fetch signals can arrive before the feed registers its
+  // publisher. Hold the fetch until registration to check the unready route.
+  let fetch_reply = receive(harness.feed_fetches, 2000)
+  let assert Ok(replacement_publisher) =
+    retry.attempt(
+      fn() {
+        case market_feed.current_publisher(feed) {
+          Some(current) ->
+            case publisher.process_id(current) == replacement.publisher {
+              True -> Ok(current)
+              False -> Error(Nil)
+            }
+          None -> Error(Nil)
+        }
+      },
+      100,
+      10,
+    )
+  assert !publisher.is_ready(replacement_publisher)
+  assert market_upgrade_status(url) == 503
+  process.send(
+    fetch_reply,
+    Ok(CmcApiSuccess(CmcStatus(0, None), sample_market_listings())),
+  )
+  let assert Ok(Nil) =
+    retry.attempt(
+      fn() {
+        case publisher.is_ready(replacement_publisher) {
+          True -> Ok(Nil)
+          False -> Error(Nil)
+        }
+      },
+      100,
+      10,
+    )
 
   use _, fresh_frames <- websocket_fixture.with_browser(url <> "/ws/market")
   assert market_frame(receive(fresh_frames, 2000)) == #("snapshot", 1, 1)

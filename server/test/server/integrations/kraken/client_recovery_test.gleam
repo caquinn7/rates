@@ -536,7 +536,7 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
   assert kraken_client.get_price(second, symbol) == Ok(second_quote)
 }
 
-pub fn heartbeats_keep_the_socket_open_until_inbound_traffic_stops_test() {
+pub fn ticker_updates_keep_the_socket_open_until_inbound_traffic_stops_test() {
   let logs = process.new_subject()
   let client_logger =
     logger.factory_with_sink(glight.Info, process.send(logs, _))
@@ -549,23 +549,6 @@ pub fn heartbeats_keep_the_socket_open_until_inbound_traffic_stops_test() {
   let _ = kraken_fixture.await_ready(logs, client.pid, 0)
   assert next_request(fixture, 0) == kraken_fixture.InstrumentSubscribe
 
-  assert_periodic_text_keeps_socket_open(fixture, first, heartbeat)
-
-  let reason = await_retry_logs(logs, string.inspect(client.pid), 0, 15)
-  assert string.contains(reason, "Kraken inbound inactivity timeout")
-  let _ = kraken_fixture.await_open(fixture, 1)
-  let _ = kraken_fixture.await_ready(logs, client.pid, 1)
-}
-
-pub fn ticker_updates_keep_the_socket_open_without_heartbeats_test() {
-  use fixture, url <- kraken_fixture.with_server([])
-  use client, opened, _ <- kraken_fixture.with_client(
-    fixture,
-    url,
-    inactivity_test_config(),
-  )
-  assert next_request(fixture, 0) == kraken_fixture.InstrumentSubscribe
-
   process.send(client.data.subject, Subscribe("BTC/USD"))
   let assert kraken_fixture.TickerSubscribe(["BTC/USD"], _) =
     next_request(fixture, 0)
@@ -574,10 +557,15 @@ pub fn ticker_updates_keep_the_socket_open_without_heartbeats_test() {
 
   assert_periodic_text_keeps_socket_open(
     fixture,
-    opened,
+    first,
     kraken_fixture.ticker_json("BTC/USD", 101),
   )
   let _ = await_price(store, 101.0, 100)
+
+  let reason = await_retry_logs(logs, string.inspect(client.pid), 0, 15)
+  assert string.contains(reason, "Kraken inbound inactivity timeout")
+  let _ = kraken_fixture.await_open(fixture, 1)
+  let _ = kraken_fixture.await_ready(logs, client.pid, 1)
 }
 
 pub fn malformed_text_counts_as_activity_and_logs_a_warning_test() {

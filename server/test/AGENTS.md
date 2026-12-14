@@ -17,7 +17,7 @@ Most slowdowns here come from idle wall-clock waiting: OTP supervision teardown 
 Prefer existing test hooks over waiting on `1000ms+` production timers:
 
 - **Market feed retries**: Pass a manual or scaled `schedule_retry` on `market_feed.Config` ([market_feed.gleam](../src/server/market_feed.gleam)). Record raw requested delays on a `Subject` so backoff tests assert exact production values (`1000`, `2000`, ...) while waiting only tens of milliseconds (or manually advancing).
-- **Rate subscriber refreshes**: Use `subscriber.start_with_scheduler` ([subscriber.gleam](../src/server/rates/subscriber.gleam)) or `kraken_subscriber_factory_with_scheduler` ([converter_websocket_fixture.gleam](./server/support/converter_websocket_fixture.gleam)) to trigger refreshes on demand instead of waiting out the `1000ms` base refresh interval.
+- **Rate subscriber refreshes**: Use `subscriber.start_with_scheduler` ([subscriber.gleam](../src/server/rates/subscriber.gleam)) to trigger refreshes on demand.
 - **Market catalog refreshes**: Pass a custom scheduler to `market_catalog.start_with_dependencies` to capture refresh callbacks rather than waiting on `10_000ms` / `300_000ms` timers.
 
 ### Prefer gates and synchronous barriers over sleeps

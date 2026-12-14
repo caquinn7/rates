@@ -41,23 +41,6 @@ pub fn kraken_subscriber_factory(
   fn(id, reply_to) { create_rate_subscriber(id, reply_to, kraken_interface) }
 }
 
-/// Uses a fixture Kraken session with a custom subscriber refresh scheduler.
-pub fn kraken_subscriber_factory_with_scheduler(
-  kraken: kraken_session.SessionHandle,
-  subscribers: Subject(Pid),
-  scheduler: fn(Int, fn() -> Nil) -> Nil,
-) -> SubscriberFactory {
-  let kraken_interface = kraken_fixture_interface(kraken, subscribers)
-  fn(id, reply_to) {
-    create_rate_subscriber_with_scheduler(
-      id,
-      reply_to,
-      kraken_interface,
-      scheduler,
-    )
-  }
-}
-
 fn kraken_fixture_interface(
   kraken: kraken_session.SessionHandle,
   subscribers: Subject(Pid),
@@ -105,16 +88,6 @@ pub fn create_rate_subscriber(
 ) -> actor.StartResult(RateSubscriber) {
   let config = fixture_subscriber_config(kraken_interface)
   subscriber.start(id, reply_to, config)
-}
-
-pub fn create_rate_subscriber_with_scheduler(
-  id: SubscriptionId,
-  reply_to: Subject(SubscriptionResult),
-  kraken_interface: KrakenInterface,
-  scheduler: fn(Int, fn() -> Nil) -> Nil,
-) -> actor.StartResult(RateSubscriber) {
-  let config = fixture_subscriber_config(kraken_interface)
-  subscriber.start_with_scheduler(id, reply_to, config, scheduler)
 }
 
 fn fixture_subscriber_config(

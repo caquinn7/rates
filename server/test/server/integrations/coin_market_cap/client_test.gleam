@@ -43,12 +43,18 @@ pub fn conversion_success_requires_data_test() {
 
 pub fn crypto_envelopes_preserve_valid_data_test() {
   let data =
-    "[{\"id\":1,\"rank\":null,\"name\":\"Bitcoin\",\"symbol\":\"BTC\"}]"
+    "[
+      {\"id\": 1, \"rank\": null, \"name\": \"Bitcoin\", \"symbol\": \"BTC\"},
+      {\"id\": 2, \"rank\": 1, \"name\": \"Ethereum\", \"symbol\": \"ETH\"}
+    ]"
 
   assert_envelopes_preserve_data(
     client.cmc_response_decoder(decode.list(cmc_crypto_currency.decoder())),
     data,
-    [CmcCryptoCurrency(1, None, "Bitcoin", "BTC")],
+    [
+      CmcCryptoCurrency(1, None, "Bitcoin", "BTC"),
+      CmcCryptoCurrency(2, Some(1), "Ethereum", "ETH"),
+    ],
   )
 }
 
