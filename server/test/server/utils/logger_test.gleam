@@ -3,6 +3,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
+import gleam/json
 import gleam/list
 import gleam/string
 import glight
@@ -156,6 +157,58 @@ pub fn builder_failure_emits_native_diagnostic_without_propagating_test() {
   let diagnostic = format_message(event)
   assert string.contains(diagnostic, "LAZY_FUN CRASH")
   assert string.contains(diagnostic, "debug builder failed")
+  let rendered_json = parse_json_fields(format_json(event))
+  assert dict.get(rendered_json, "level") == Ok("debug")
+  let assert Ok(json_msg) = dict.get(rendered_json, "msg")
+  assert string.contains(json_msg, "LAZY_FUN CRASH")
+  assert string.contains(json_msg, "debug builder failed")
+  assert process.receive(events, 0) == Error(Nil)
+}
+
+pub fn erlang_eager_and_lazy_events_render_with_glight_formatter_test() {
+  use events <- with_log_capture(glight.Debug)
+  let context =
+    logger.factory()
+    |> logger.with_source("logger_test")
+    |> logger.with("received", "eager")
+
+  logger.info(context, "Eager structured")
+  logger.debug_lazy(context, fn(log) {
+    #(logger.with(log, "received", "lazy"), "Lazy structured")
+  })
+
+  let assert Ok(eager_event) = process.receive(events, 0)
+  let assert Ok(lazy_event) = process.receive(events, 0)
+  let pid = string.inspect(process.self())
+
+  let eager_console = format_console(eager_event)
+  assert string.contains(eager_console, "[INFO] Eager structured")
+  assert string.contains(eager_console, "||- source: logger_test")
+  assert string.contains(eager_console, "||- received: eager")
+  assert string.contains(eager_console, "||- pid: " <> pid)
+
+  let eager_json = parse_json_fields(format_json(eager_event))
+  assert dict.get(eager_json, "level") == Ok("info")
+  assert dict.get(eager_json, "msg") == Ok("Eager structured")
+  assert dict.get(eager_json, "source") == Ok("logger_test")
+  assert dict.get(eager_json, "received") == Ok("eager")
+  assert dict.get(eager_json, "pid") == Ok(pid)
+  assert dict.has_key(eager_json, "time")
+
+  let lazy_console = format_console(lazy_event)
+  assert string.contains(lazy_console, "[DEBG] Lazy structured")
+  assert string.contains(lazy_console, "||- source: logger_test")
+  assert string.contains(lazy_console, "||- received: lazy")
+  assert string.contains(lazy_console, "||- pid: " <> pid)
+
+  let lazy_json = parse_json_fields(format_json(lazy_event))
+  assert dict.get(lazy_json, "level") == Ok("debug")
+  assert dict.get(lazy_json, "msg") == Ok("Lazy structured")
+  assert dict.get(lazy_json, "source") == Ok("logger_test")
+  assert dict.get(lazy_json, "received") == Ok("lazy")
+  assert dict.get(lazy_json, "pid") == Ok(pid)
+  assert dict.has_key(lazy_json, "time")
+
   assert process.receive(events, 0) == Error(Nil)
 }
 
@@ -290,3 +343,15 @@ fn event_level(event: Dynamic) -> String {
 
 @external(erlang, "logger_test_ffi", "format_message")
 fn format_message(event: Dynamic) -> String
+
+@external(erlang, "logger_test_ffi", "format_console")
+fn format_console(event: Dynamic) -> String
+
+@external(erlang, "logger_test_ffi", "format_json")
+fn format_json(event: Dynamic) -> String
+
+fn parse_json_fields(line: String) -> Dict(String, String) {
+  let assert Ok(fields) =
+    json.parse(string.trim(line), decode.dict(decode.string, decode.string))
+  fields
+}
