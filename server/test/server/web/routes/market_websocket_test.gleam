@@ -2,11 +2,13 @@ import exception
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
+import gleam/function
 import gleam/http/request
 import gleam/httpc
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
 import gleam/otp/system
 import gleam/result
 import gleam/string
@@ -625,10 +627,28 @@ fn with_market_fixture_on_shutdown(
   let started = process.new_subject()
   let fetches = process.new_subject()
   let listings_refreshes = process.new_subject()
+  // Only apply the shutdown hook to the initial catalog so replacement
+  // catalogs started during recovery do not stall test teardown.
+  let assert Ok(cleanup_gate) =
+    actor.new(True)
+    |> actor.on_message(fn(active, reply) {
+      process.send(reply, active)
+      actor.continue(False)
+    })
+    |> actor.start
+  use <- exception.defer(fn() {
+    websocket_fixture.stop_process(cleanup_gate.pid)
+  })
   let config =
     market_feed.Config(
       start_catalog: fn(name, on_publish) {
         let started_at = time.monotonic_time_ms()
+        let on_cancel_refresh = case
+          process.call(cleanup_gate.data, 1000, function.identity)
+        {
+          True -> cancel_kraken_refresh
+          False -> fn() { Nil }
+        }
         let dependencies =
           market_catalog.Dependencies(
             fetch_listings: fn() {
@@ -655,7 +675,7 @@ fn with_market_fixture_on_shutdown(
               process.send(listings_refreshes, callback)
               fn() { Nil }
             }
-            False -> cancel_kraken_refresh
+            False -> on_cancel_refresh
           }
         }
         market_catalog.start_with_dependencies(

@@ -2,6 +2,7 @@ import exception
 import gleam/dict
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/otp/actor
@@ -19,6 +20,7 @@ import server/support/cmc_listings
 import server/support/kraken_fixture
 import server/utils/logger.{type LogEntry}
 import server/utils/retry
+import server/utils/time
 
 type CatalogStarter =
   fn(process.Name(Nil), fn(List(market_catalog.Entry)) -> Nil) ->
@@ -810,6 +812,48 @@ fn stop_supervisor(pid: Pid) -> Nil {
   Nil
 }
 
+type TeardownEvent {
+  SupervisorStopped
+  RetryBlocked(PendingRetry)
+  AttemptBlocked(CatalogAttempt)
+}
+
+fn stop_feed_supervisor(
+  pid: Pid,
+  retries: Subject(PendingRetry),
+  attempts: Subject(CatalogAttempt),
+) -> Nil {
+  process.unlink(pid)
+  let monitor = process.monitor(pid)
+  process.send_abnormal_exit(pid, atom.create("shutdown"))
+  let selector =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { SupervisorStopped })
+    |> process.select_map(retries, RetryBlocked)
+    |> process.select_map(attempts, AttemptBlocked)
+  await_feed_supervisor_stop(selector, time.monotonic_time_ms() + 2000)
+}
+
+fn await_feed_supervisor_stop(
+  selector: process.Selector(TeardownEvent),
+  deadline_ms: Int,
+) -> Nil {
+  let remaining_ms = int.max(0, deadline_ms - time.monotonic_time_ms())
+  case process.selector_receive(selector, remaining_ms) {
+    Ok(SupervisorStopped) | Error(Nil) -> Nil
+    Ok(RetryBlocked(pending)) -> {
+      process.send(pending.resume, fn() { Nil })
+      await_feed_supervisor_stop(selector, deadline_ms)
+    }
+    Ok(AttemptBlocked(attempt)) -> {
+      process.send(attempt.reply, fn(_, _) {
+        Error(market_catalog.InvalidRefreshInterval)
+      })
+      await_feed_supervisor_stop(selector, deadline_ms)
+    }
+  }
+}
+
 fn stop_supervisor_async(pid: Pid) -> Nil {
   process.unlink(pid)
   process.send_abnormal_exit(pid, atom.create("shutdown"))
@@ -877,7 +921,9 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
 
   let assert Ok(started) =
     market_feed.start_supervised_with_config(names, config)
-  use <- exception.defer(fn() { stop_supervisor(started.pid) })
+  use <- exception.defer(fn() {
+    stop_feed_supervisor(started.pid, retries, attempts)
+  })
 
   run(Fixture(
     feed: started.data,

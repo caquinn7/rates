@@ -43,7 +43,7 @@ import shared/numbers/positive_float
 import shared/websocket_response.{SubscriptionUpdate}
 
 type CatalogAction {
-  StartDefaultCatalog
+  StartCatalog(hold_cleanup: Bool)
   FailCatalogStart
 }
 
@@ -82,7 +82,6 @@ type HarnessConfig {
   HarnessConfig(
     market_feed_enabled: Bool,
     fail_feed_startup: Bool,
-    hold_feed_cleanup: Bool,
     manual_feed_retries: Bool,
     worker_restart_intensity: Int,
   )
@@ -92,7 +91,6 @@ fn default_harness_config() -> HarnessConfig {
   HarnessConfig(
     market_feed_enabled: True,
     fail_feed_startup: False,
-    hold_feed_cleanup: False,
     manual_feed_retries: False,
     worker_restart_intensity: 3,
   )
@@ -145,10 +143,7 @@ pub fn feed_startup_failure_preserves_converter_and_logs_error_test() {
 
 pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
   use kraken_server, kraken_url <- kraken_fixture.with_server([])
-  use harness <- with_app(
-    kraken_url,
-    HarnessConfig(..default_harness_config(), hold_feed_cleanup: True),
-  )
+  use harness <- with_app(kraken_url, default_harness_config())
 
   let #(_, port) = receive(harness.mist_starts, 2000)
   let opened = kraken_fixture.await_open(kraken_server, 0)
@@ -157,7 +152,8 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
   let url = base_url(port)
 
   let first_attempt = receive(harness.feed_attempts, 2000)
-  let first_catalog = start_and_ready_feed(harness, first_attempt, port)
+  let first_catalog =
+    start_and_ready_feed_holding_cleanup(harness, first_attempt, port)
 
   use converter, converter_frames <- websocket_fixture.with_browser(
     url <> "/ws",
@@ -212,10 +208,7 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
 
 pub fn feed_launcher_crash_recovers_market_without_restarting_mist_test() {
   use kraken_server, kraken_url <- kraken_fixture.with_server([])
-  use harness <- with_app(
-    kraken_url,
-    HarnessConfig(..default_harness_config(), hold_feed_cleanup: True),
-  )
+  use harness <- with_app(kraken_url, default_harness_config())
 
   let #(mist_sup, port) = receive(harness.mist_starts, 2000)
   let _ = kraken_fixture.await_open(kraken_server, 0)
@@ -224,7 +217,8 @@ pub fn feed_launcher_crash_recovers_market_without_restarting_mist_test() {
   let url = base_url(port)
 
   let first_attempt = receive(harness.feed_attempts, 2000)
-  let first_catalog = start_and_ready_feed(harness, first_attempt, port)
+  let first_catalog =
+    start_and_ready_feed_holding_cleanup(harness, first_attempt, port)
 
   use converter, converter_frames <- websocket_fixture.with_browser(
     url <> "/ws",
@@ -476,16 +470,14 @@ pub fn root_shutdown_drains_feed_cleanup_and_cancels_pending_retries_test() {
   // Case A: Shutdown while catalog cleanup is pending.
   {
     use kraken_server, kraken_url <- kraken_fixture.with_server([])
-    use harness <- with_app(
-      kraken_url,
-      HarnessConfig(..default_harness_config(), hold_feed_cleanup: True),
-    )
+    use harness <- with_app(kraken_url, default_harness_config())
 
     let #(_, port) = receive(harness.mist_starts, 2000)
     let _ = kraken_fixture.await_open(kraken_server, 0)
     let #(kraken_pid, _) = receive(harness.kraken_starts, 2000)
     let attempt = receive(harness.feed_attempts, 2000)
-    let catalog_pid = start_and_ready_feed(harness, attempt, port)
+    let catalog_pid =
+      start_and_ready_feed_holding_cleanup(harness, attempt, port)
 
     // In application_test, hold_cleanup pauses catalog shutdown for up to 5s.
     // Request root shutdown from a separate process without unlinking and
@@ -713,14 +705,14 @@ fn with_app(
                 CatalogAttempt(pair_supervisor:, worker:, publisher:, reply:),
               )
               case process.receive(reply, 5000) {
-                Ok(StartDefaultCatalog) ->
+                Ok(StartCatalog(hold_cleanup:)) ->
                   start_catalog_for_kraken(
                     kraken,
                     name,
                     on_publish,
                     feed_fetches,
                     feed_cleanups,
-                    config.hold_feed_cleanup,
+                    hold_cleanup,
                   )
                   |> result.map(fn(started) {
                     process.send(feed_catalogs, started.pid)
@@ -769,7 +761,24 @@ fn start_and_ready_feed(
   attempt: CatalogAttempt,
   port: Int,
 ) -> Pid {
-  process.send(attempt.reply, StartDefaultCatalog)
+  start_and_ready_feed_with_cleanup(harness, attempt, port, False)
+}
+
+fn start_and_ready_feed_holding_cleanup(
+  harness: AppHarness,
+  attempt: CatalogAttempt,
+  port: Int,
+) -> Pid {
+  start_and_ready_feed_with_cleanup(harness, attempt, port, True)
+}
+
+fn start_and_ready_feed_with_cleanup(
+  harness: AppHarness,
+  attempt: CatalogAttempt,
+  port: Int,
+  hold_cleanup: Bool,
+) -> Pid {
+  process.send(attempt.reply, StartCatalog(hold_cleanup:))
   let catalog_pid = receive(harness.feed_catalogs, 2000)
   let fetch_reply = receive(harness.feed_fetches, 2000)
   process.send(
