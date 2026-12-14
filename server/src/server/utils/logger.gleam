@@ -8,7 +8,6 @@
 //// captured at log time, so a logger can be shared across processes.
 
 import gleam/dict.{type Dict}
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process
 import gleam/order.{type Order, Lt}
 import gleam/string
@@ -125,7 +124,7 @@ pub fn error(logger: Logger, message: String) -> Nil {
 
 fn log(logger: Logger, level: glight.LogLevel, message: String) -> Nil {
   case logger.backend {
-    Erlang -> erlang_log(level, report(logger, message))
+    Erlang -> emit_glight(context_for_log(logger), level, message)
 
     Sink(minimum_level, emit) ->
       case compare_levels(level, minimum_level) {
@@ -135,6 +134,24 @@ fn log(logger: Logger, level: glight.LogLevel, message: String) -> Nil {
 
     Noop -> Nil
   }
+}
+
+fn emit_glight(
+  context: glight.LoggerContext,
+  level: glight.LogLevel,
+  message: String,
+) -> Nil {
+  let _ = case level {
+    glight.Emergency -> glight.emergency(context, message)
+    glight.Alert -> glight.alert(context, message)
+    glight.Critical -> glight.critical(context, message)
+    glight.Error -> glight.error(context, message)
+    glight.Warning -> glight.warning(context, message)
+    glight.Notice -> glight.notice(context, message)
+    glight.Info -> glight.info(context, message)
+    glight.Debug -> glight.debug(context, message)
+  }
+  Nil
 }
 
 fn context_for_log(logger: Logger) -> glight.LoggerContext {
@@ -168,25 +185,8 @@ fn compare_levels(
   minimum_level: glight.LogLevel,
 ) -> Order
 
-fn erlang_log(level: glight.LogLevel, report: glight.LoggerContext) -> Nil {
-  let _ = do_erlang_log(level, report)
-  Nil
-}
-
-@external(erlang, "logger", "log")
-fn do_erlang_log(level: glight.LogLevel, report: glight.LoggerContext) -> Atom
-
+@external(erlang, "logger_ffi", "log_lazy")
 fn erlang_log_lazy(
   level: glight.LogLevel,
   build_report: fn(Nil) -> glight.LoggerContext,
-) -> Nil {
-  let _ = do_erlang_log_lazy(level, build_report, Nil)
-  Nil
-}
-
-@external(erlang, "logger", "log")
-fn do_erlang_log_lazy(
-  level: glight.LogLevel,
-  build_report: fn(Nil) -> glight.LoggerContext,
-  argument: Nil,
-) -> Atom
+) -> Nil
