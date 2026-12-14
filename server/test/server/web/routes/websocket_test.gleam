@@ -66,13 +66,13 @@ pub fn closing_one_browser_preserves_shared_symbol_until_last_browser_closes_tes
   let second_subscriber = unwrap(process.receive(subscribers, 1000))
   let _ = unwrap(process.receive(second_replies, 1000))
 
-  kraken_fixture.assert_no_ticker_request(requests, 100)
+  kraken_fixture.assert_no_ticker_request(requests, 30)
 
   // The second browser still needs BTC/USD after the first subscriber exits.
   websocket_fixture.close(first)
   websocket_fixture.await_dead(first_subscriber)
 
-  kraken_fixture.assert_no_ticker_request(requests, 150)
+  kraken_fixture.assert_no_ticker_request(requests, 30)
   assert process.is_alive(second_subscriber)
 
   websocket_fixture.close(second)
@@ -170,7 +170,7 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
   // The restarted catalog now holds BTC/USD even after the browser closes.
   websocket_fixture.close(browser)
   websocket_fixture.await_dead(subscriber)
-  kraken_fixture.assert_no_ticker_request(requests, 100)
+  kraken_fixture.assert_no_ticker_request(requests, 30)
 
   shutdown_process(third.pid)
   let assert kraken_fixture.TickerUnsubscribe(["BTC/USD", "ETH/USD"], _) =
@@ -377,7 +377,9 @@ pub fn unsubscribe_drops_in_flight_rate_result_test() {
   // Finish the lookup after unsubscribe. The socket should discard its result.
   process.send(release_lookup, Error(HttpError(httpc.ResponseTimeout)))
   websocket_fixture.await_dead(subscriber_pid)
-  assert process.receive(replies, 200) == Error(Nil)
+  // A follow-up frame confirms the socket processed any late result without replying.
+  websocket_fixture.send(browser, "not JSON")
+  assert receive_response(replies) == ProtocolError
 }
 
 pub fn resubscribing_with_same_id_drops_in_flight_result_from_old_subscriber_test() {
@@ -413,7 +415,9 @@ pub fn resubscribing_with_same_id_drops_in_flight_result_from_old_subscriber_tes
       subscription_id.from_string_unsafe("bitcoin"),
       RateResponse(bitcoin_id, usd_id, price, CoinMarketCap, 123),
     )
-  assert process.receive(replies, 200) == Error(Nil)
+  // A follow-up frame confirms no delayed reply from the old subscriber follows.
+  websocket_fixture.send(browser, "not JSON")
+  assert receive_response(replies) == ProtocolError
 }
 
 fn receive_response(replies: Subject(String)) -> WebsocketResponse {

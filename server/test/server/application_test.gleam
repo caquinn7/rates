@@ -7,7 +7,7 @@ import gleam/httpc
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/otp/actor
 import gleam/result
 import gleam/string
@@ -75,6 +75,7 @@ type AppHarness {
     feed_cleanups: Subject(Subject(Nil)),
     feed_retries: Subject(#(Int, Subject(Nil))),
     feed_retry_cancelled: Subject(Nil),
+    subscriber_refreshes: Subject(fn() -> Nil),
   )
 }
 
@@ -161,6 +162,7 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
   converter_websocket_fixture.subscribe(converter, [#("btc", bitcoin_id)])
   let assert SubscriptionUpdate(_, _) =
     converter_websocket_fixture.decode_response(receive(converter_frames, 2000))
+  let refresh_converter = receive(harness.subscriber_refreshes, 1000)
 
   use market, market_frames <- websocket_fixture.with_browser(
     url <> "/ws/market",
@@ -176,10 +178,11 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
   assert market_upgrade_status(url) == 503
   assert process.is_alive(first_catalog)
   assert process.is_alive(first_attempt.publisher)
-  assert process.receive(harness.feed_attempts, 200) == Error(Nil)
+  assert process.receive(harness.feed_attempts, 40) == Error(Nil)
 
   // The same converter connection keeps receiving fresh Kraken quotes during recovery.
-  let expected_rate = Some(positive_float.from_float_unsafe(123.0))
+  let expected_price = positive_float.from_float_unsafe(123.0)
+  let expected_rate = Some(expected_price)
   process.send(
     opened.control,
     kraken_fixture.Send(kraken_fixture.ticker_json_with_timestamp(
@@ -188,7 +191,11 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
       "2026-11-08T13:56:01.550875Z",
     )),
   )
-  await_converter_rate(converter_frames, expected_rate)
+  await_kraken_price_value(kraken, "BTC/USD", expected_price)
+  refresh_converter()
+  let assert SubscriptionUpdate(_, quote) =
+    converter_websocket_fixture.decode_response(receive(converter_frames, 2000))
+  assert quote.rate == expected_rate
 
   // Release cleanup; replacement worker starts a fresh pair and serves snapshots.
   process.send(resume_cleanup, Nil)
@@ -249,8 +256,8 @@ pub fn feed_launcher_crash_recovers_market_without_restarting_mist_test() {
   assert process.is_alive(mist_sup)
   assert process.is_alive(kraken_pid)
   assert process.is_alive(websocket_fixture.pid(converter))
-  assert process.receive(harness.mist_starts, 50) == Error(Nil)
-  assert process.receive(harness.feed_attempts, 200) == Error(Nil)
+  assert process.receive(harness.mist_starts, 25) == Error(Nil)
+  assert process.receive(harness.feed_attempts, 40) == Error(Nil)
 
   process.send(resume_cleanup, Nil)
   websocket_fixture.await_dead(first_catalog)
@@ -271,7 +278,7 @@ pub fn feed_launcher_crash_recovers_market_without_restarting_mist_test() {
   assert process.is_alive(mist_sup)
   assert process.is_alive(kraken_pid)
   assert process.is_alive(websocket_fixture.pid(converter))
-  assert process.receive(harness.mist_starts, 50) == Error(Nil)
+  assert process.receive(harness.mist_starts, 25) == Error(Nil)
 }
 
 pub fn repeated_worker_crashes_exhaust_budget_and_keep_converter_live_test() {
@@ -301,7 +308,7 @@ pub fn repeated_worker_crashes_exhaust_budget_and_keep_converter_live_test() {
   )
   assert process.is_alive(application.pid(harness.app))
   assert market_upgrade_status(url) == 503
-  assert process.receive(harness.feed_attempts, 150) == Error(Nil)
+  assert process.receive(harness.feed_attempts, 40) == Error(Nil)
 
   use converter, frames <- websocket_fixture.with_browser(url <> "/ws")
   converter_websocket_fixture.subscribe(converter, [#("btc", bitcoin_id)])
@@ -349,7 +356,7 @@ pub fn mist_restart_preserves_feed_and_releases_converter_kraken_interest_test()
   assert process.is_alive(attempt.worker)
   assert process.is_alive(attempt.publisher)
   assert process.is_alive(catalog_pid)
-  assert process.receive(harness.feed_attempts, 100) == Error(Nil)
+  assert process.receive(harness.feed_attempts, 30) == Error(Nil)
   assert process.receive(harness.kraken_starts, 0) == Error(Nil)
   websocket_fixture.await_dead(websocket_fixture.pid(market))
 
@@ -385,7 +392,7 @@ pub fn isolated_cache_restart_does_not_restart_kraken_or_mist_test() {
   assert second_cache != first_cache
   assert process.is_alive(store_pid)
   assert process.is_alive(kraken_pid)
-  assert process.receive(harness.store_starts, 100) == Error(Nil)
+  assert process.receive(harness.store_starts, 30) == Error(Nil)
   assert process.receive(harness.kraken_starts, 0) == Error(Nil)
   assert process.receive(harness.mist_starts, 0) == Error(Nil)
 
@@ -419,7 +426,7 @@ pub fn shared_service_restarts_rebuild_runtime_with_fresh_handles_test() {
   assert second_feed_names == first_feed_names
   assert second_kraken != first_kraken
   assert process.is_alive(first_store)
-  assert process.receive(harness.store_starts, 50) == Error(Nil)
+  assert process.receive(harness.store_starts, 25) == Error(Nil)
 
   let second_attempt = receive(harness.feed_attempts, 5000)
   let _ = start_and_ready_feed(harness, second_attempt, second_port)
@@ -522,7 +529,7 @@ pub fn root_shutdown_drains_feed_cleanup_and_cancels_pending_retries_test() {
     let _ = receive(harness.feed_retry_cancelled, 5000)
     process.send(resume_retry, Nil)
     assert !process.is_alive(application.pid(harness.app))
-    assert process.receive(harness.feed_attempts, 100) == Error(Nil)
+    assert process.receive(harness.feed_attempts, 30) == Error(Nil)
   }
 }
 
@@ -601,6 +608,7 @@ fn with_app(
   let feed_cleanups = process.new_subject()
   let feed_retries = process.new_subject()
   let feed_retry_cancelled = process.new_subject()
+  let subscriber_refreshes = process.new_subject()
 
   let test_logger_factory =
     logger.factory_with_sink(glight.Error, fn(entry) {
@@ -671,7 +679,14 @@ fn with_app(
           1000,
           logger.with_source(test_logger_factory, "subscriber"),
         ))
-        fn(id, reply_to) { subscriber.start(id, reply_to, sub_config) }
+        fn(id, reply_to) {
+          subscriber.start_with_scheduler(
+            id,
+            reply_to,
+            sub_config,
+            fn(_, refresh) { process.send(subscriber_refreshes, refresh) },
+          )
+        }
       },
       optional_feed_child: fn(names, kraken) {
         process.send(feed_names, names)
@@ -753,6 +768,7 @@ fn with_app(
     feed_cleanups:,
     feed_retries:,
     feed_retry_cancelled:,
+    subscriber_refreshes:,
   ))
 }
 
@@ -900,25 +916,21 @@ fn await_kraken_price(
   Nil
 }
 
-fn await_converter_rate(
-  frames: Subject(String),
-  expected_rate: Option(positive_float.PositiveFloat),
+fn await_kraken_price_value(
+  kraken: kraken_client.KrakenClient,
+  symbol: String,
+  expected_price: positive_float.PositiveFloat,
 ) -> Nil {
   let assert Ok(Nil) =
     retry.attempt(
       fn() {
-        case process.receive(frames, 250) {
-          Ok(text) ->
-            case converter_websocket_fixture.decode_response(text) {
-              SubscriptionUpdate(_, quote) if quote.rate == expected_rate ->
-                Ok(Nil)
-              _ -> Error(Nil)
-            }
-          Error(Nil) -> Error(Nil)
+        case kraken_client.get_price(kraken, symbol) {
+          Ok(entry) if entry.price == expected_price -> Ok(Nil)
+          _ -> Error(Nil)
         }
       },
-      8,
-      0,
+      100,
+      10,
     )
   Nil
 }

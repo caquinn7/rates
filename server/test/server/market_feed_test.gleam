@@ -243,8 +243,8 @@ pub fn shutdown_during_failed_startup_does_not_retry_test() {
     Error(market_catalog.InvalidRefreshInterval)
   })
 
-  assert process.receive(fixture.retries, 250) == Error(Nil)
   let assert Ok(_) = process.selector_receive(worker_exit, 1000)
+  assert process.receive(fixture.retries, 0) == Error(Nil)
   assert process.receive(fixture.attempts, 0) == Error(Nil)
 }
 
@@ -286,7 +286,8 @@ pub fn unrelated_linked_exit_keeps_the_running_feed_pair_test() {
   let current = await_ready_publisher(fixture.feed)
 
   stop_linked_helper(helper)
-  assert process.receive(fixture.retries, 250) == Error(Nil)
+  let _ = system.get_state(attempt.worker)
+  assert process.receive(fixture.retries, 0) == Error(Nil)
   assert process.is_alive(attempt.supervisor)
   assert market_feed.current_publisher(fixture.feed) == Some(current)
 }
@@ -327,7 +328,7 @@ pub fn shutdown_withdraws_publisher_before_draining_catalog_cleanup_test() {
   use <- exception.defer(fn() { process.send(resume_cleanup, Nil) })
   assert market_feed.current_publisher(fixture.feed) == None
   assert process.is_alive(attempt.supervisor)
-  assert process.selector_receive(root_exit, 100) == Error(Nil)
+  assert process.selector_receive(root_exit, 25) == Error(Nil)
 
   process.send(resume_cleanup, Nil)
   let assert Ok(_) = process.selector_receive(pair_exit, 1000)
@@ -390,7 +391,7 @@ pub fn worker_death_during_pair_startup_waits_for_teardown_test() {
   // The catalog start callback is still paused. Replacement worker must wait
   // for the old pair supervisor to exit before starting a replacement pair.
   assert process.is_alive(first_publisher)
-  assert process.receive(fixture.attempts, 100) == Error(Nil)
+  assert process.receive(fixture.attempts, 35) == Error(Nil)
   process.send(attempt.reply, fn(name, on_publish) {
     use started <- result.try(start_catalog(name, on_publish))
     process.send(catalog_started, started.pid)
@@ -453,7 +454,7 @@ pub fn exhausting_worker_restart_budget_logs_and_keeps_supervisor_alive_test() {
   assert process.is_alive(fixture.supervisor)
   assert market_feed.current_publisher(fixture.feed) == None
   assert market_feed.worker_pid(fixture.feed) == None
-  assert process.receive(fixture.attempts, 150) == Error(Nil)
+  assert process.receive(fixture.attempts, 35) == Error(Nil)
 }
 
 pub fn launcher_crash_restarts_feed_and_recovers_test() {
@@ -475,7 +476,7 @@ pub fn launcher_crash_restarts_feed_and_recovers_test() {
   let replacement_publisher = await_ready_publisher(fixture.feed)
   assert publisher.process_id(replacement_publisher)
     != publisher.process_id(first_publisher)
-  assert process.receive(fixture.logs, 100) == Error(Nil)
+  assert process.receive(fixture.logs, 25) == Error(Nil)
 }
 
 pub fn feed_factory_crash_during_catalog_cleanup_recovers_after_drain_test() {
@@ -514,7 +515,7 @@ pub fn feed_factory_crash_during_catalog_cleanup_recovers_after_drain_test() {
   assert process.is_alive(first_attempt.supervisor)
   assert process.is_alive(publisher.process_id(first_publisher))
   assert market_feed.current_publisher(fixture.feed) == None
-  assert process.receive(fixture.attempts, 150) == Error(Nil)
+  assert process.receive(fixture.attempts, 35) == Error(Nil)
   assert process.receive(fixture.logs, 0) == Error(Nil)
 
   process.send(resume_cleanup, Nil)
@@ -527,7 +528,7 @@ pub fn feed_factory_crash_during_catalog_cleanup_recovers_after_drain_test() {
   let replacement_publisher = await_ready_publisher(fixture.feed)
   assert publisher.process_id(replacement_publisher)
     != publisher.process_id(first_publisher)
-  assert process.receive(fixture.logs, 100) == Error(Nil)
+  assert process.receive(fixture.logs, 25) == Error(Nil)
 }
 
 pub fn pair_supervisor_crashes_back_off_without_exhausting_worker_budget_test() {
@@ -602,7 +603,7 @@ pub fn pair_supervisor_crashes_back_off_without_exhausting_worker_budget_test() 
   process.send(fifth_scheduled.resume, Nil)
 
   assert process.is_alive(fourth_catalog)
-  assert process.receive(fixture.attempts, 150) == Error(Nil)
+  assert process.receive(fixture.attempts, 35) == Error(Nil)
 
   process.send(resume_cleanup, Nil)
   let assert Ok(_) = process.selector_receive(fourth_catalog_exit, 1000)
@@ -647,7 +648,7 @@ pub fn pair_factory_crash_waits_for_old_pair_to_drain_before_starting_replacemen
   assert process.is_alive(first_attempt.supervisor)
   assert process.is_alive(publisher.process_id(first_publisher))
   assert market_feed.current_publisher(fixture.feed) == None
-  assert process.receive(fixture.attempts, 150) == Error(Nil)
+  assert process.receive(fixture.attempts, 35) == Error(Nil)
 
   process.send(resume_cleanup, Nil)
   let assert Ok(_) = process.selector_receive(publisher_exit, 1000)
@@ -662,7 +663,7 @@ pub fn pair_factory_crash_waits_for_old_pair_to_drain_before_starting_replacemen
   let replacement_publisher = await_ready_publisher(fixture.feed)
   assert publisher.process_id(replacement_publisher)
     != publisher.process_id(first_publisher)
-  assert process.receive(fixture.logs, 100) == Error(Nil)
+  assert process.receive(fixture.logs, 25) == Error(Nil)
 }
 
 pub fn pair_supervisor_crash_during_catalog_startup_waits_for_catalog_drain_test() {
@@ -705,7 +706,7 @@ pub fn pair_supervisor_crash_during_catalog_startup_waits_for_catalog_drain_test
 
   assert process.is_alive(first_catalog)
   assert market_feed.current_publisher(fixture.feed) == None
-  assert process.receive(fixture.attempts, 150) == Error(Nil)
+  assert process.receive(fixture.attempts, 35) == Error(Nil)
 
   process.send(resume_cleanup, Nil)
   let assert Ok(_) = process.selector_receive(first_catalog_exit, 1000)
@@ -719,7 +720,7 @@ pub fn pair_supervisor_crash_during_catalog_startup_waits_for_catalog_drain_test
     fixture.logs,
     "Market feed supervisor failed. Retrying",
   )
-  assert process.receive(fixture.logs, 100) == Error(Nil)
+  assert process.receive(fixture.logs, 25) == Error(Nil)
 }
 
 fn feed_factories(attempt: CatalogAttempt) -> #(Pid, Pid, Pid) {

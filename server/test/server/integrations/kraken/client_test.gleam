@@ -11,20 +11,40 @@ import server/integrations/kraken/price_store
 import server/utils/logger
 
 pub fn startup_waits_for_websocket_handshake_test() {
+  let handshake_started = process.new_subject()
   let handler = fn(req) {
-    process.sleep(250)
+    let resume = process.new_subject()
+    process.send(handshake_started, resume)
+    let assert Ok(Nil) = process.receive(resume, 1000)
     accept_websocket(req)
   }
   use url <- with_server(handler)
 
-  let assert Ok(started) =
-    client.start_with_url(logger.noop(), price_store.new, url)
+  let result = process.new_subject()
+  let starter =
+    process.spawn_unlinked(fn() {
+      process.send(
+        result,
+        client.start_with_url(logger.noop(), price_store.new, url),
+      )
+      process.sleep_forever()
+    })
+  use <- exception.defer(fn() { stop_process(starter) })
+
+  let assert Ok(resume) = process.receive(handshake_started, 1000)
+  assert process.receive(result, 20) == Error(Nil)
+  process.send(resume, Nil)
+
+  let assert Ok(Ok(started)) = process.receive(result, 1000)
   stop_process(started.pid)
 }
 
 pub fn startup_returns_websocket_handshake_failure_test() {
+  let handshake_started = process.new_subject()
   let handler = fn(_) {
-    process.sleep(250)
+    let resume = process.new_subject()
+    process.send(handshake_started, resume)
+    let assert Ok(Nil) = process.receive(resume, 1000)
 
     response.new(503)
     |> response.set_body(mist.Bytes(bytes_tree.new()))
@@ -35,8 +55,21 @@ pub fn startup_returns_websocket_handshake_failure_test() {
     panic as "Price store must not be created after a failed handshake"
   }
 
-  let assert Error(actor.InitFailed(_)) =
-    client.start_with_url(logger.noop(), create_store, url)
+  let result = process.new_subject()
+  let starter =
+    process.spawn_unlinked(fn() {
+      process.send(
+        result,
+        client.start_with_url(logger.noop(), create_store, url),
+      )
+    })
+  use <- exception.defer(fn() { stop_process(starter) })
+
+  let assert Ok(resume) = process.receive(handshake_started, 1000)
+  assert process.receive(result, 20) == Error(Nil)
+  process.send(resume, Nil)
+
+  let assert Ok(Error(actor.InitFailed(_))) = process.receive(result, 1000)
 }
 
 pub fn startup_returns_the_price_store_creation_error_test() {

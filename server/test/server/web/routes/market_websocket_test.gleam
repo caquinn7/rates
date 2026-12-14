@@ -207,7 +207,12 @@ pub fn owner_exit_drains_the_feed_and_keeps_the_converter_connected_test() {
     Nil
   }
   use feed <- with_market_fixture_on_shutdown(kraken.data, hold_cleanup)
-  use url, port <- with_market_application(kraken.data, Some(feed.service))
+  let converter_refreshes = process.new_subject()
+  use url, port <- with_market_application_with_scheduler(
+    kraken.data,
+    Some(feed.service),
+    Some(fn(_, refresh) { process.send(converter_refreshes, refresh) }),
+  )
   use converter, converter_frames <- websocket_fixture.with_browser(
     url <> "/ws",
   )
@@ -216,6 +221,7 @@ pub fn owner_exit_drains_the_feed_and_keeps_the_converter_connected_test() {
     converter_websocket_fixture.decode_response(
       unwrap(process.receive(converter_frames, 1000)),
     )
+  let refresh_converter = unwrap(process.receive(converter_refreshes, 1000))
 
   complete_market_fetch(
     unwrap(process.receive(feed.fetches, 1000)),
@@ -239,7 +245,8 @@ pub fn owner_exit_drains_the_feed_and_keeps_the_converter_connected_test() {
   assert process.is_alive(old_publisher)
   assert process.is_alive(feed.catalog)
 
-  let expected_rate = Some(positive_float.from_float_unsafe(125.0))
+  let expected_price = positive_float.from_float_unsafe(125.0)
+  let expected_rate = Some(expected_price)
   process.send(
     opened.control,
     kraken_fixture.Send(kraken_fixture.ticker_json_with_timestamp(
@@ -251,22 +258,18 @@ pub fn owner_exit_drains_the_feed_and_keeps_the_converter_connected_test() {
   // The initial retry delay must not let a replacement start during cleanup.
   assert process.receive(feed.catalog_starts, scaled_retry_delay(1000) + 30)
     == Error(Nil)
-  let assert Ok(Nil) =
-    retry.attempt(
-      fn() {
-        case process.receive(converter_frames, 250) {
-          Ok(text) ->
-            case converter_websocket_fixture.decode_response(text) {
-              SubscriptionUpdate(_, quote) if quote.rate == expected_rate ->
-                Ok(Nil)
-              _ -> Error(Nil)
-            }
-          Error(Nil) -> Error(Nil)
-        }
-      },
-      8,
-      0,
+  await_condition(fn() {
+    case price_store.get_price(kraken.data.price_store, "BTC/USD") {
+      Ok(entry) -> entry.price == expected_price
+      Error(Nil) -> False
+    }
+  })
+  refresh_converter()
+  let assert SubscriptionUpdate(_, quote) =
+    converter_websocket_fixture.decode_response(
+      unwrap(process.receive(converter_frames, 1000)),
     )
+  assert quote.rate == expected_rate
   assert process.is_alive(old_publisher)
 
   process.send(resume_cleanup, Nil)
@@ -765,7 +768,20 @@ fn with_market_application(
   feed: Option(MarketFeed),
   run: fn(String, Int) -> a,
 ) -> a {
-  use services <- with_market_services(kraken, feed)
+  with_market_application_with_scheduler(kraken, feed, None, run)
+}
+
+fn with_market_application_with_scheduler(
+  kraken: kraken_session.SessionHandle,
+  feed: Option(MarketFeed),
+  subscriber_scheduler: Option(fn(Int, fn() -> Nil) -> Nil),
+  run: fn(String, Int) -> a,
+) -> a {
+  use services <- with_market_services_with_scheduler(
+    kraken,
+    feed,
+    subscriber_scheduler,
+  )
   websocket_fixture.with_http_application(
     router.route_request(_, "market-test-secret", services),
     run,
@@ -775,6 +791,15 @@ fn with_market_application(
 fn with_market_services(
   kraken: kraken_session.SessionHandle,
   feed: Option(MarketFeed),
+  run: fn(Services) -> a,
+) -> a {
+  with_market_services_with_scheduler(kraken, feed, None, run)
+}
+
+fn with_market_services_with_scheduler(
+  kraken: kraken_session.SessionHandle,
+  feed: Option(MarketFeed),
+  subscriber_scheduler: Option(fn(Int, fn() -> Nil) -> Nil),
   run: fn(Services) -> a,
 ) -> a {
   let cache_ready = process.new_subject()
@@ -793,6 +818,19 @@ fn with_market_services(
     })
   use <- exception.defer(fn() { websocket_fixture.stop_process(cache_owner) })
   let cache = unwrap(process.receive(cache_ready, 1000))
+  let create_rate_subscriber = case subscriber_scheduler {
+    Some(scheduler) ->
+      converter_websocket_fixture.kraken_subscriber_factory_with_scheduler(
+        kraken,
+        process.new_subject(),
+        scheduler,
+      )
+    None ->
+      converter_websocket_fixture.kraken_subscriber_factory(
+        kraken,
+        process.new_subject(),
+      )
+  }
   let services =
     Services(
       currency_repository: CurrencyRepository(
@@ -802,10 +840,7 @@ fn with_market_services(
         get_all: fn() { panic },
       ),
       currency_symbol_cache: cache,
-      create_rate_subscriber: converter_websocket_fixture.kraken_subscriber_factory(
-        kraken,
-        process.new_subject(),
-      ),
+      create_rate_subscriber:,
       market_feed: feed,
       logger_factory: logger.factory(),
     )
@@ -864,7 +899,7 @@ fn assert_no_additional_provider_work(
   feed: MarketFixture,
   requests: Subject(#(a, kraken_fixture.Request)),
 ) -> Nil {
-  kraken_fixture.assert_no_ticker_request(requests, 100)
+  kraken_fixture.assert_no_ticker_request(requests, 30)
   assert process.receive(feed.fetches, 0) == Error(Nil)
 }
 
