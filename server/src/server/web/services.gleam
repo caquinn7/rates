@@ -1,8 +1,8 @@
 import gleam/option.{type Option}
+import server/converter/subscriber_factory.{type SubscriberFactory}
 import server/currencies/currency_repository.{type CurrencyRepository}
 import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
 import server/market_feed.{type MarketFeed}
-import server/rates/subscriber_factory.{type SubscriberFactory}
 import server/utils/logger.{type LoggerFactory}
 
 /// Application services assembled at startup and shared by HTTP and WebSocket

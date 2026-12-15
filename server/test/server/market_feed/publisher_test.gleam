@@ -4,7 +4,7 @@ import gleam/erlang/process.{type Pid, type Subject}
 import gleam/json
 import gleam/list
 import gleam/option.{Some}
-import server/market_catalog.{type Entry, Entry, Quote}
+import server/market_feed/entry.{type Entry, Entry, Quote}
 import server/market_feed/publisher.{type Delivery, Deliver, Frame}
 import server/market_feed/wire.{Delta, Snapshot}
 import server/support/market_feed_fixture

@@ -1,6 +1,8 @@
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Selector, type Subject}
+import gleam/http/request.{type Request}
+import gleam/http/response.{type Response}
 import gleam/int
 import gleam/json
 import gleam/list
@@ -11,9 +13,9 @@ import mist.{
   type WebsocketConnection, type WebsocketMessage, Binary, Closed, Custom,
   Shutdown, Text,
 }
-import server/rates/rate_error.{type RateError, CmcError, CurrencyNotFound}
-import server/rates/subscriber.{type RateSubscriber, type SubscriptionResult} as rate_subscriber
-import server/rates/subscriber_factory.{type SubscriberFactory}
+import server/converter/rate_error.{type RateError, CmcError, CurrencyNotFound}
+import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult} as rate_subscriber
+import server/converter/subscriber_factory.{type SubscriberFactory}
 import server/utils/logger.{type Logger}
 import shared/numbers/positive_float
 import shared/rates/rate_response.{type RateResponse, RateResponse}
@@ -23,7 +25,7 @@ import shared/websocket_response.{
   type WebsocketResponse, ProtocolError, SubscriptionFailed, SubscriptionUpdate,
 }
 
-pub type State {
+type State {
   State(
     /// Receives rate results from this connection's `RateSubscriber` actors.
     subject: Subject(SubscriptionResult),
@@ -34,9 +36,25 @@ pub type State {
   )
 }
 
+/// Upgrades a request to the converter WebSocket for rate subscriptions.
+pub fn handle(
+  request: Request(mist.Connection),
+  create_rate_subscriber: SubscriberFactory,
+  logger: Logger,
+) -> Response(mist.ResponseData) {
+  mist.websocket(
+    request,
+    on_init: on_init(_, logger),
+    handler: fn(state, message, conn) {
+      handle_message(state, message, conn, create_rate_subscriber)
+    },
+    on_close: on_close,
+  )
+}
+
 /// Initializes subscription state for a new connection and returns a selector
 /// for rate subscriber results.
-pub fn on_init(
+fn on_init(
   _conn: WebsocketConnection,
   logger: Logger,
 ) -> #(State, Option(Selector(SubscriptionResult))) {
@@ -53,7 +71,7 @@ pub fn on_init(
 
 /// Handles client subscription requests and forwards rate results from active
 /// subscribers. Sends a protocol error when a text request cannot be decoded.
-pub fn handler(
+fn handle_message(
   state: State,
   message: WebsocketMessage(SubscriptionResult),
   conn: WebsocketConnection,
@@ -70,7 +88,7 @@ pub fn handler(
 }
 
 /// Queues a stop for each remaining rate subscriber when the connection closes.
-pub fn on_close(state: State) -> Nil {
+fn on_close(state: State) -> Nil {
   state.rate_subscribers
   |> dict.each(fn(_, subscriber) { rate_subscriber.stop(subscriber) })
 
@@ -152,7 +170,7 @@ fn handle_rate_result(
   conn: WebsocketConnection,
 ) -> mist.Next(State, SubscriptionResult) {
   let #(subscriber, rate_result) = result
-  let subscription_id = rate_subscriber.subscription_id(subscriber)
+  let subscription_id = rate_subscriber.get_subscription_id(subscriber)
 
   // Unsubscribing queues a stop behind any lookup already in progress.
   // The client can reuse the ID before that lookup replies, so check that the

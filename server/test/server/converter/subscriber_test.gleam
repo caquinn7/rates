@@ -7,6 +7,11 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/otp/actor
 import glight
+import server/converter/internal/kraken_interface.{KrakenInterface}
+import server/converter/rate_error.{CmcError, CurrencyNotFound}
+import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult}
+import server/converter/subscriber_config.{type SubscriberConfig}
+import server/converter/subscriber_factory.{type SubscriberFactory}
 import server/integrations/coin_market_cap/client.{
   CmcApiError, CmcApiSuccess, CmcStatus, HttpError,
 }
@@ -15,11 +20,6 @@ import server/integrations/coin_market_cap/cmc_conversion.{
 }
 import server/integrations/kraken/price_store.{PriceEntry}
 import server/integrations/kraken/symbol as kraken_symbol
-import server/rates/internal/kraken_interface.{KrakenInterface}
-import server/rates/rate_error.{CmcError, CurrencyNotFound}
-import server/rates/subscriber.{type RateSubscriber, type SubscriptionResult}
-import server/rates/subscriber_config.{type SubscriberConfig}
-import server/rates/subscriber_factory.{type SubscriberFactory}
 import server/utils/logger.{LogEntry}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float

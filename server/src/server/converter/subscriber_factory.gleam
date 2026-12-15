@@ -1,11 +1,11 @@
 import gleam/erlang/process.{type Subject}
 import gleam/otp/actor
 import gleam/result
+import server/converter/internal/kraken_interface
+import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult}
+import server/converter/subscriber_config.{type SubscriberConfig}
 import server/integrations/coin_market_cap/client as cmc_client
 import server/integrations/kraken/client.{type KrakenClient}
-import server/rates/internal/kraken_interface
-import server/rates/subscriber.{type RateSubscriber, type SubscriptionResult}
-import server/rates/subscriber_config.{type SubscriberConfig}
 import server/utils/logger.{type Logger}
 import shared/currency.{type Currency}
 import shared/subscriptions/subscription_id.{type SubscriptionId}

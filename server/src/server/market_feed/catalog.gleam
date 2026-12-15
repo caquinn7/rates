@@ -28,11 +28,12 @@ import server/integrations/coin_market_cap/cmc_crypto_currency_listing.{
 import server/integrations/kraken/client.{type KrakenClient} as kraken_client
 import server/integrations/kraken/price_store.{type PriceEntry}
 import server/integrations/kraken/symbol.{type KrakenSymbol} as kraken_symbol
+import server/market_feed/entry.{type Entry, type Quote, Entry, Quote}
 import server/utils/logger.{type Logger}
 import server/utils/time
 import shared/currency.{type Currency, Crypto}
-import shared/numbers/positive_float.{type PositiveFloat}
-import shared/rates/rate_response.{type Source, CoinMarketCap, Kraken}
+import shared/numbers/positive_float
+import shared/rates/rate_response.{CoinMarketCap, Kraken}
 
 const expected_listing_count = 100
 
@@ -53,17 +54,6 @@ const kraken_interval_ms = 10_000
 const kraken_preference_ms = 60_000
 
 const already_registered_error = "market catalog name already registered"
-
-/// Ranked crypto metadata with a quote when either provider has a usable price.
-pub type Entry {
-  Entry(currency: Currency, quote: Option(Quote))
-}
-
-/// USD price per unit of the asset, with the provider's original Unix
-/// millisecond timestamp.
-pub type Quote {
-  Quote(price: PositiveFloat, source: Source, timestamp: Int)
-}
 
 /// An error returned while starting the market catalog.
 pub type StartError {

@@ -34,7 +34,8 @@ import gleam/otp/supervision.{
 import gleam/result
 import gleam/string
 import server/integrations/kraken/client.{type KrakenClient}
-import server/market_catalog.{type Entry}
+import server/market_feed/catalog
+import server/market_feed/entry.{type Entry}
 import server/market_feed/publisher.{type Publisher}
 import server/utils/logger.{type Logger}
 import server/utils/single_value_store.{type SingleValueStore, Protected, Public}
@@ -116,7 +117,7 @@ pub type Config {
     /// Starts a catalog registered under the supplied process name, with a
     /// callback that publishes its entries to the feed.
     start_catalog: fn(Name(Nil), fn(List(Entry)) -> Nil) ->
-      Result(actor.Started(Nil), market_catalog.StartError),
+      Result(actor.Started(Nil), catalog.StartError),
     /// Logger used by the feed launcher and worker for startup failures,
     /// retries, and supervisor stops.
     logger: Logger,
@@ -240,7 +241,7 @@ pub fn supervised_optional(
     _ ->
       Config(
         start_catalog: fn(name, on_publish) {
-          market_catalog.start(
+          catalog.start(
             kraken,
             api_key,
             catalog_logger,
@@ -642,7 +643,7 @@ fn start_pair_supervisor(
   worker: Pid,
   names: Names,
   start_catalog: fn(Name(Nil), fn(List(Entry)) -> Nil) ->
-    Result(actor.Started(Nil), market_catalog.StartError),
+    Result(actor.Started(Nil), catalog.StartError),
 ) -> actor.StartResult(PairHandle) {
   use <- bool.guard(
     !process.is_alive(worker),
@@ -695,8 +696,7 @@ fn start_pair_supervisor(
               )
               Ok(started)
             }
-            Error(market_catalog.AlreadyRegistered) ->
-              signal_pair_draining(pair_event)
+            Error(catalog.AlreadyRegistered) -> signal_pair_draining(pair_event)
             Error(error) ->
               case process.named(names.pair_catalog) {
                 Ok(_) -> signal_pair_draining(pair_event)

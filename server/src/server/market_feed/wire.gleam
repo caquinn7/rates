@@ -2,7 +2,7 @@
 
 import gleam/json.{type Json}
 import gleam/option.{Some}
-import server/market_catalog.{type Entry, Entry, Quote}
+import server/market_feed/entry.{type Entry, type Quote, Entry, Quote}
 import shared/currency.{Crypto}
 import shared/numbers/positive_float
 import shared/rates/rate_response
@@ -67,7 +67,7 @@ fn entry(entry: Entry) -> Json {
   ])
 }
 
-fn encode_quote(quote: market_catalog.Quote) -> Json {
+fn encode_quote(quote: Quote) -> Json {
   let Quote(price:, source:, timestamp:) = quote
   json.object([
     #("price", positive_float.encode(price)),
