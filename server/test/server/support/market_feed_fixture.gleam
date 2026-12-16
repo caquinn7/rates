@@ -3,7 +3,7 @@
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
-import server/market_catalog.{type Entry, Entry, Quote}
+import server/market_feed/entry.{type Entry, Entry, Quote}
 import server/market_feed/wire.{type Message, Delta}
 import shared/currency.{Crypto}
 import shared/numbers/positive_float

@@ -1,5 +1,5 @@
-import server/rates/internal/cmc_rate_handler.{type RequestCmcConversion}
-import server/rates/internal/kraken_interface.{type KrakenInterface}
+import server/converter/internal/cmc_rate_handler.{type RequestCmcConversion}
+import server/converter/internal/kraken_interface.{type KrakenInterface}
 import server/utils/logger.{type Logger}
 import shared/currency.{type Currency}
 

@@ -7,12 +7,12 @@ import gleam/result
 import mist
 import server/currencies/currency_repository.{type CurrencyRepository}
 import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
-import server/services.{type Services}
 import server/utils/logger
+import server/web/routes/converter_websocket
 import server/web/routes/currencies
 import server/web/routes/home
 import server/web/routes/market_websocket
-import server/web/routes/websocket
+import server/web/services.{type Services}
 import shared/client_state
 import wisp
 import wisp/wisp_mist
@@ -23,27 +23,17 @@ pub fn route_request(
   services: Services,
 ) -> response.Response(mist.ResponseData) {
   case request.path_segments(req) {
-    ["ws"] -> handle_websocket_request(req, services)
+    // todo: remove "ws"
+    ["ws"] | ["ws", "converter"] ->
+      converter_websocket.handle(
+        req,
+        services.create_rate_subscriber,
+        logger.with_source(services.logger_factory, "websocket"),
+      )
+    // todo: add logging to market_websocket
     ["ws", "market"] -> market_websocket.handle(req, services.market_feed)
     _ -> handle_http_request(req, secret_key_base, services)
   }
-}
-
-fn handle_websocket_request(
-  req: request.Request(mist.Connection),
-  services: Services,
-) -> response.Response(mist.ResponseData) {
-  mist.websocket(
-    req,
-    on_init: websocket.on_init(
-      _,
-      logger.with_source(services.logger_factory, "websocket"),
-    ),
-    handler: fn(state, message, conn) {
-      websocket.handler(state, message, conn, services.create_rate_subscriber)
-    },
-    on_close: websocket.on_close,
-  )
 }
 
 fn handle_http_request(
@@ -73,7 +63,6 @@ fn route_http_request(
   case wisp.path_segments(req) {
     [] -> {
       use <- wisp.require_method(req, http.Get)
-
       let state =
         req
         |> wisp.get_query
@@ -81,7 +70,6 @@ fn route_http_request(
         |> result.unwrap("")
         |> client_state.decode
         |> option.from_result
-
       home.get(currency_repository.get_all(), state)
     }
 

@@ -1,9 +1,9 @@
 import gleam/option.{Some}
 import gleam/result
+import server/converter/internal/cmc_rate_handler.{type RequestCmcConversion}
+import server/converter/rate_error.{type RateError, CmcError, CurrencyNotFound}
 import server/integrations/kraken/price_store.{type PriceEntry}
 import server/integrations/kraken/symbol.{type KrakenSymbol} as kraken_symbol
-import server/rates/internal/cmc_rate_handler.{type RequestCmcConversion}
-import server/rates/rate_error.{type RateError, CmcError, CurrencyNotFound}
 import shared/currency.{type Currency}
 import shared/rates/rate_request.{type RateRequest}
 import shared/rates/rate_response.{type RateResponse, RateResponse}

@@ -11,12 +11,12 @@ import gleam/erlang/reference.{type Reference}
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor.{type Initialised, type Next}
-import server/rates/internal/rate_source_strategy.{
+import server/converter/internal/rate_source_strategy.{
   type KrakenFallbackReason, type RateSourceStrategy, CmcStrategy,
   KrakenStrategy, PriceUnavailable, ReciprocalOutOfRange, StrategyConfig,
 }
-import server/rates/rate_error.{type RateError}
-import server/rates/subscriber_config.{type SubscriberConfig}
+import server/converter/rate_error.{type RateError}
+import server/converter/subscriber_config.{type SubscriberConfig}
 import server/utils/logger.{type Logger}
 import shared/rates/rate_request.{type RateRequest}
 import shared/rates/rate_response.{type RateResponse}
@@ -149,7 +149,7 @@ fn initialiser(
 }
 
 /// Returns the client-supplied ID associated with this subscriber.
-pub fn subscription_id(rate_subscriber: RateSubscriber) -> SubscriptionId {
+pub fn get_subscription_id(rate_subscriber: RateSubscriber) -> SubscriptionId {
   rate_subscriber.id
 }
 

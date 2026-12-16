@@ -9,7 +9,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
-import server/market_catalog.{type Entry}
+import server/market_feed/entry.{type Entry}
 import server/market_feed/wire
 import server/utils/single_value_store.{type SingleValueStore, Protected}
 

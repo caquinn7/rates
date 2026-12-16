@@ -24,10 +24,10 @@ import server/integrations/coin_market_cap/cmc_crypto_currency_listing.{
 import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
-import server/market_catalog
 import server/market_feed.{type MarketFeed}
+import server/market_feed/catalog
+import server/market_feed/entry.{Entry, Quote}
 import server/market_feed/publisher.{type Publisher}
-import server/services.{type Services, Services}
 import server/support/cmc_listings
 import server/support/converter_websocket_fixture.{bitcoin_id, ethereum_id}
 import server/support/kraken_fixture
@@ -39,6 +39,7 @@ import server/utils/retry
 import server/utils/time
 import server/web/router
 import server/web/routes/market_websocket
+import server/web/services.{type Services, Services}
 import shared/subscriptions/subscription_id
 import shared/websocket_response.{SubscriptionUpdate}
 
@@ -272,13 +273,12 @@ pub fn overflowing_queue_disconnects_a_socket_that_cannot_handle_messages_test()
   system.suspend(socket)
   use <- exception.defer(fn() { process.kill(socket) })
 
-  let assert [market_catalog.Entry(quote: Some(quote), ..) as bitcoin, ..rest] =
+  let assert [Entry(quote: Some(quote), ..) as bitcoin, ..rest] =
     market_feed_fixture.snapshot_entries()
   [2, 3, 4]
   |> list.each(fn(revision) {
-    let quote =
-      market_catalog.Quote(..quote, timestamp: quote.timestamp + revision)
-    let entries = [market_catalog.Entry(..bitcoin, quote: Some(quote)), ..rest]
+    let quote = Quote(..quote, timestamp: quote.timestamp + revision)
+    let entries = [Entry(..bitcoin, quote: Some(quote)), ..rest]
     publisher.publish(feed.publisher, entries)
   })
 
@@ -557,7 +557,7 @@ fn with_market_fixture_on_shutdown(
           False -> fn() { Nil }
         }
         let dependencies =
-          market_catalog.Dependencies(
+          catalog.Dependencies(
             fetch_listings: fn() {
               let reply = process.new_subject()
               process.send(fetches, reply)
@@ -585,7 +585,7 @@ fn with_market_fixture_on_shutdown(
             False -> on_cancel_refresh
           }
         }
-        market_catalog.start_with_dependencies(
+        catalog.start_with_dependencies(
           dependencies,
           logger.noop(),
           None,

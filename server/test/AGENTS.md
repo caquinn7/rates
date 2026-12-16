@@ -8,7 +8,7 @@ Most slowdowns here come from idle wall-clock waiting: OTP supervision teardown 
 
 ### Scope blocking hooks to a single attempt and drain on teardown
 
-- Never attach an unconditional blocking hook (cleanup hold, blocking logger sink, or paused starter callback) to a supervised factory. Replacement children started after a crash inherit the hook and stall `application.stop` or `stop_supervisor` until shutdown timeouts expire.
+- Never attach an unconditional blocking hook (cleanup hold, blocking logger sink, or paused starter callback) to a supervised factory. Replacement children started after a crash inherit the hook and stall `lifecycle.stop` or `stop_supervisor` until shutdown timeouts expire.
 - Scope cleanup holds per attempt (for example `StartCatalog(hold_cleanup: Bool)` in [application_test.gleam](./server/application_test.gleam)) or behind a one-shot gate (as in [market_websocket_test.gleam](./server/web/routes/market_websocket_test.gleam)).
 - When a test fixture can block supervised workers on a `Subject`, select on those subjects during teardown and unblock them while waiting for the supervisor `DOWN` monitor (see `stop_feed_supervisor` in [market_feed_test.gleam](./server/market_feed_test.gleam)).
 
@@ -17,8 +17,8 @@ Most slowdowns here come from idle wall-clock waiting: OTP supervision teardown 
 Prefer existing test hooks over waiting on `1000ms+` production timers:
 
 - **Market feed retries**: Pass a manual or scaled `schedule_retry` on `market_feed.Config` ([market_feed.gleam](../src/server/market_feed.gleam)). Record raw requested delays on a `Subject` so backoff tests assert exact production values (`1000`, `2000`, ...) while waiting only tens of milliseconds (or manually advancing).
-- **Rate subscriber refreshes**: Use `subscriber.start_with_scheduler` ([subscriber.gleam](../src/server/rates/subscriber.gleam)) to trigger refreshes on demand.
-- **Market catalog refreshes**: Pass a custom scheduler to `market_catalog.start_with_dependencies` to capture refresh callbacks rather than waiting on `10_000ms` / `300_000ms` timers.
+- **Rate subscriber refreshes**: Use `subscriber.start_with_scheduler` ([subscriber.gleam](../src/server/converter/subscriber.gleam)) to trigger refreshes on demand.
+- **Market catalog refreshes**: Pass a custom scheduler to `catalog.start_with_dependencies` to capture refresh callbacks rather than waiting on `10_000ms` / `300_000ms` timers.
 
 ### Prefer gates and synchronous barriers over sleeps
 
@@ -26,7 +26,7 @@ Prefer existing test hooks over waiting on `1000ms+` production timers:
 - **Negative assertions ("nothing happened")**: Prefer a synchronous barrier followed by `process.receive(..., 0) == Error(Nil)`:
   - Wait for a monitored process exit (`DOWN`) before asserting no retry/attempt was sent.
   - Call `system.get_state(pid)` on an OTP actor to flush preceding messages in its mailbox.
-  - Send a follow-up WebSocket frame (e.g. `"not JSON"` → `ProtocolError` in [websocket_test.gleam](./server/web/routes/websocket_test.gleam)) to prove earlier events produced no reply.
+  - Send a follow-up WebSocket frame (e.g. `"not JSON"` → `ProtocolError` in [converter_websocket_test.gleam](./server/web/routes/converter_websocket_test.gleam)) to prove earlier events produced no reply.
 - When a timed negative wait is unavoidable, keep it to `25–40ms` instead of `100–250ms`.
 
 ### Keep real-time fixture timeouts small with clear margins

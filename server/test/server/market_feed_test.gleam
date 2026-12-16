@@ -13,8 +13,9 @@ import glight
 import server/integrations/coin_market_cap/client.{CmcApiSuccess, CmcStatus}
 import server/integrations/kraken/client as kraken_client
 import server/integrations/kraken/price_store
-import server/market_catalog
 import server/market_feed.{type MarketFeed}
+import server/market_feed/catalog
+import server/market_feed/entry.{type Entry}
 import server/market_feed/publisher.{type Publisher}
 import server/support/cmc_listings
 import server/support/kraken_fixture
@@ -23,8 +24,8 @@ import server/utils/retry
 import server/utils/time
 
 type CatalogStarter =
-  fn(process.Name(Nil), fn(List(market_catalog.Entry)) -> Nil) ->
-    Result(actor.Started(Nil), market_catalog.StartError)
+  fn(process.Name(Nil), fn(List(Entry)) -> Nil) ->
+    Result(actor.Started(Nil), catalog.StartError)
 
 type CatalogAttempt {
   CatalogAttempt(
@@ -239,9 +240,7 @@ pub fn shutdown_during_failed_startup_does_not_retry_test() {
       100,
       10,
     )
-  process.send(attempt.reply, fn(_, _) {
-    Error(market_catalog.InvalidRefreshInterval)
-  })
+  process.send(attempt.reply, fn(_, _) { Error(catalog.InvalidRefreshInterval) })
 
   let assert Ok(_) = process.selector_receive(worker_exit, 1000)
   assert process.receive(fixture.retries, 0) == Error(Nil)
@@ -343,7 +342,7 @@ pub fn worker_death_before_pair_startup_skips_orphaned_pair_and_recovers_test() 
       pid != first_attempt.publisher
     })
   process.send(first_attempt.reply, fn(_, _) {
-    Error(market_catalog.InvalidRefreshInterval)
+    Error(catalog.InvalidRefreshInterval)
   })
   let pending = receive(fixture.retries, 1000)
   process.send(pending.resume, fn() { Nil })
@@ -418,7 +417,7 @@ pub fn pair_failures_back_off_exponentially_to_the_cap_test() {
   |> list.each(fn(delay) {
     let attempt = receive(fixture.attempts, 1000)
     process.send(attempt.reply, fn(_, _) {
-      Error(market_catalog.InvalidRefreshInterval)
+      Error(catalog.InvalidRefreshInterval)
     })
     let pending = receive(fixture.retries, 1000)
     process.send(pending.resume, fn() { Nil })
@@ -443,7 +442,7 @@ pub fn exhausting_worker_restart_budget_logs_and_keeps_supervisor_alive_test() {
     let attempt = receive(fixture.attempts, 1000)
     kill_process(attempt.worker)
     process.send(attempt.reply, fn(_, _) {
-      Error(market_catalog.InvalidRefreshInterval)
+      Error(catalog.InvalidRefreshInterval)
     })
   })
 
@@ -777,7 +776,7 @@ fn fail_first_catalog_attempt(fixture: Fixture) -> #(Pid, PendingRetry) {
   let first_attempt = receive(fixture.attempts, 1000)
   assert market_feed.current_publisher(fixture.feed) == None
   process.send(first_attempt.reply, fn(_, _) {
-    Error(market_catalog.InvalidRefreshInterval)
+    Error(catalog.InvalidRefreshInterval)
   })
 
   let pending = receive(fixture.retries, 1000)
@@ -848,7 +847,7 @@ fn await_feed_supervisor_stop(
     }
     Ok(AttemptBlocked(attempt)) -> {
       process.send(attempt.reply, fn(_, _) {
-        Error(market_catalog.InvalidRefreshInterval)
+        Error(catalog.InvalidRefreshInterval)
       })
       await_feed_supervisor_stop(selector, deadline_ms)
     }
@@ -910,7 +909,7 @@ fn with_feed(run: fn(Fixture) -> a) -> a {
         )
         case process.receive(reply, 3000) {
           Ok(start) -> start(name, on_publish)
-          Error(Nil) -> Error(market_catalog.InvalidRefreshInterval)
+          Error(Nil) -> Error(catalog.InvalidRefreshInterval)
         }
       },
       logger: feed_logger,
@@ -958,8 +957,8 @@ fn start_catalog_with(
   fetch_listings,
   replace_ticker_interests,
 ) {
-  market_catalog.start_with_dependencies(
-    market_catalog.Dependencies(
+  catalog.start_with_dependencies(
+    catalog.Dependencies(
       fetch_listings:,
       supports_symbol: fn(_) { False },
       get_price: fn(_) { Error(Nil) },

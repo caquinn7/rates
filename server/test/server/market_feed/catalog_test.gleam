@@ -18,7 +18,8 @@ import server/integrations/coin_market_cap/cmc_crypto_currency_listing.{
   type CmcCryptoCurrencyListing, CmcCryptoCurrencyListing, CmcListingQuote,
 }
 import server/integrations/kraken/price_store.{type PriceEntry, PriceEntry}
-import server/market_catalog.{type Entry, Dependencies, Quote}
+import server/market_feed/catalog.{Dependencies}
+import server/market_feed/entry.{type Entry, Quote}
 import server/support/cmc_listings.{complete_listings, listing}
 import server/utils/logger.{type LogEntry}
 import shared/currency.{Crypto}
@@ -440,14 +441,14 @@ pub fn rejects_nonpositive_refresh_intervals_test() {
     )
   [0, -60_000]
   |> list.each(fn(value) {
-    assert market_catalog.start_with_dependencies(
+    assert catalog.start_with_dependencies(
         dependencies,
         logger.noop(),
         Some(value),
         None,
         None,
       )
-      == Error(market_catalog.InvalidRefreshInterval)
+      == Error(catalog.InvalidRefreshInterval)
   })
 }
 
@@ -463,7 +464,7 @@ pub fn rejects_already_registered_name_until_previous_catalog_exits_test() {
     )
   let name = process.new_name("market_catalog_collision_test")
   let assert Ok(first) =
-    market_catalog.start_with_dependencies(
+    catalog.start_with_dependencies(
       dependencies,
       logger.noop(),
       None,
@@ -478,18 +479,18 @@ pub fn rejects_already_registered_name_until_previous_catalog_exits_test() {
   })
 
   assert process.named(name) == Ok(first.pid)
-  assert market_catalog.start_with_dependencies(
+  assert catalog.start_with_dependencies(
       dependencies,
       logger.noop(),
       None,
       Some(name),
       None,
     )
-    == Error(market_catalog.AlreadyRegistered)
+    == Error(catalog.AlreadyRegistered)
 
   shutdown_catalog(first.pid)
   let assert Ok(second) =
-    market_catalog.start_with_dependencies(
+    catalog.start_with_dependencies(
       dependencies,
       logger.noop(),
       None,
@@ -562,7 +563,7 @@ fn with_catalog(interval, run) {
     fn() { process.send(fixture.cancellations, delay) }
   }
   let assert Ok(catalog) =
-    market_catalog.start_with_dependencies(
+    catalog.start_with_dependencies(
       dependencies,
       logger,
       interval,

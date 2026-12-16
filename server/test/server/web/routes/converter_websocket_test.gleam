@@ -11,7 +11,11 @@ import gleam/otp/actor.{InitTimeout}
 import gleam/result
 import gleam/string
 import glight
-import mist
+import server/converter/internal/cmc_rate_handler.{type RequestCmcConversion}
+import server/converter/internal/kraken_interface.{KrakenInterface}
+import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult}
+import server/converter/subscriber_config
+import server/converter/subscriber_factory.{type SubscriberFactory}
 import server/integrations/coin_market_cap/client.{
   type CmcRequestError, type CmcResponse, CmcApiSuccess, CmcStatus, HttpError,
 }
@@ -22,12 +26,7 @@ import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
 import server/integrations/kraken/symbol as kraken_symbol
-import server/market_catalog
-import server/rates/internal/cmc_rate_handler.{type RequestCmcConversion}
-import server/rates/internal/kraken_interface.{KrakenInterface}
-import server/rates/subscriber.{type RateSubscriber, type SubscriptionResult}
-import server/rates/subscriber_config
-import server/rates/subscriber_factory.{type SubscriberFactory}
+import server/market_feed/catalog
 import server/support/cmc_listings
 import server/support/converter_websocket_fixture.{
   bitcoin_id, ethereum_id, usd_id,
@@ -36,7 +35,7 @@ import server/support/kraken_fixture
 import server/support/websocket_fixture.{type Browser}
 import server/utils/logger.{type LogEntry, type Logger, LogEntry}
 import server/utils/time
-import server/web/routes/websocket
+import server/web/routes/converter_websocket
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float
 import shared/rates/rate_request.{RateRequest}
@@ -97,7 +96,7 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
     kraken_fixture.await_ticker_request(requests)
 
   let dependencies =
-    market_catalog.Dependencies(
+    catalog.Dependencies(
       fetch_listings: fn() {
         Ok(CmcApiSuccess(
           CmcStatus(0, None),
@@ -130,7 +129,7 @@ pub fn stopping_or_restarting_the_catalog_preserves_the_converters_ticker_test()
   }
   let start_catalog = fn() {
     let catalog =
-      unwrap(market_catalog.start_with_dependencies(
+      unwrap(catalog.start_with_dependencies(
         dependencies,
         logger.noop(),
         None,
@@ -526,18 +525,9 @@ fn with_application_factory(
   socket_logger: Logger,
   run: fn(String) -> a,
 ) -> a {
-  let handler = fn(req) {
-    mist.websocket(
-      req,
-      on_init: websocket.on_init(_, socket_logger),
-      handler: fn(state, message, conn) {
-        websocket.handler(state, message, conn, factory)
-      },
-      on_close: websocket.on_close,
-    )
-  }
-
-  use root, _ <- websocket_fixture.with_http_application(handler)
+  use root, _ <- websocket_fixture.with_http_application(
+    converter_websocket.handle(_, factory, socket_logger),
+  )
   run(root <> "/ws")
 }
 

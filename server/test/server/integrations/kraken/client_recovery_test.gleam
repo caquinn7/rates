@@ -10,6 +10,7 @@ import gleam/option.{None, Some}
 import gleam/set
 import gleam/string
 import glight
+import server/converter/internal/kraken_interface
 import server/integrations/kraken/client as kraken_client
 import server/integrations/kraken/internal/connection
 import server/integrations/kraken/internal/request as kraken_request
@@ -24,7 +25,6 @@ import server/integrations/kraken/internal/session.{
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
 import server/integrations/kraken/symbol as kraken_symbol
-import server/rates/internal/kraken_interface
 import server/support/kraken_fixture
 import server/utils/logger.{type LogEntry, LogEntry}
 import server/utils/retry

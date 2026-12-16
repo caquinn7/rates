@@ -11,9 +11,9 @@ import gleam/option.{None}
 import mist
 import server/currencies/currency_repository.{CurrencyRepository}
 import server/currencies/currency_symbol_cache
-import server/services.{Services}
 import server/utils/logger
 import server/web/router
+import server/web/services.{Services}
 import shared/currency.{type Currency, Crypto}
 
 type CacheCall {

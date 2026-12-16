@@ -27,6 +27,5 @@ pub fn new(store: CurrencyStore) -> CurrencyRepository {
   let get_by_id = currency_store.get_by_id(store, _)
   let get_by_symbol = currency_store.get_by_symbol(store, _)
   let get_all = fn() { currency_store.get_all(store) }
-
   CurrencyRepository(insert:, get_by_id:, get_by_symbol:, get_all:)
 }

@@ -4,15 +4,15 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import server/converter/internal/cmc_rate_handler.{
+  CurrencyNotFound, RequestFailed, UnexpectedResponse, ValidationError,
+}
 import server/integrations/coin_market_cap/client.{
   type CmcConversionParameters, type CmcRequestError, type CmcResponse,
   CmcApiError, CmcApiSuccess, CmcStatus, HttpError, JsonDecodeError,
 }
 import server/integrations/coin_market_cap/cmc_conversion.{
   type CmcConversion, CmcConversion, QuoteItem,
-}
-import server/rates/internal/cmc_rate_handler.{
-  CurrencyNotFound, RequestFailed, UnexpectedResponse, ValidationError,
 }
 import shared/numbers/positive_float
 import shared/rates/rate_request.{RateRequest}

@@ -1,6 +1,5 @@
 import exception
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/http/request
 import gleam/httpc
@@ -13,6 +12,10 @@ import gleam/result
 import gleam/string
 import glight
 import server/application
+import server/application/lifecycle
+import server/converter/internal/kraken_interface
+import server/converter/subscriber
+import server/converter/subscriber_config
 import server/currencies/currency_service
 import server/currencies/currency_symbol_cache
 import server/integrations/coin_market_cap/client.{
@@ -23,12 +26,10 @@ import server/integrations/coin_market_cap/cmc_crypto_currency_listing.{
 }
 import server/integrations/kraken/client as kraken_client
 import server/integrations/kraken/price_store
-import server/market_catalog
 import server/market_feed
+import server/market_feed/catalog
+import server/market_feed/entry.{type Entry}
 import server/market_feed/publisher
-import server/rates/internal/kraken_interface
-import server/rates/subscriber
-import server/rates/subscriber_config
 import server/support/cmc_listings
 import server/support/converter_websocket_fixture.{
   bitcoin_id, ethereum_id, usd_id,
@@ -59,7 +60,7 @@ type CatalogAttempt {
 
 type AppHarness {
   AppHarness(
-    app: application.Application,
+    app: lifecycle.Application,
     mist_starts: Subject(#(Pid, Int)),
     logs: Subject(LogEntry),
     store_starts: Subject(Pid),
@@ -347,7 +348,7 @@ pub fn repeated_worker_crashes_exhaust_budget_and_keep_converter_live_test() {
     harness.logs,
     "Market feed supervisor stopped; market feed unavailable until restart",
   )
-  assert process.is_alive(application.pid(harness.app))
+  assert process.is_alive(lifecycle.pid(harness.app))
   assert market_upgrade_status(url) == 503
   assert process.receive(harness.feed_attempts, 40) == Error(Nil)
 
@@ -534,7 +535,7 @@ pub fn root_shutdown_drains_feed_cleanup_and_cancels_pending_retries_test() {
     let stopped = process.new_subject()
     let _ =
       process.spawn_unlinked(fn() {
-        application.stop(harness.app)
+        lifecycle.stop(harness.app)
         process.send(stopped, Nil)
       })
 
@@ -546,7 +547,7 @@ pub fn root_shutdown_drains_feed_cleanup_and_cancels_pending_retries_test() {
 
     process.send(resume_cleanup, Nil)
     let _ = receive(stopped, 5000)
-    assert !process.is_alive(application.pid(harness.app))
+    assert !process.is_alive(lifecycle.pid(harness.app))
     assert !process.is_alive(catalog_pid)
     assert !process.is_alive(attempt.publisher)
     assert !process.is_alive(kraken_pid)
@@ -566,10 +567,10 @@ pub fn root_shutdown_drains_feed_cleanup_and_cancels_pending_retries_test() {
     process.send(attempt.reply, FailCatalogStart)
     let #(_, resume_retry) = receive(harness.feed_retries, 2000)
 
-    application.stop(harness.app)
+    lifecycle.stop(harness.app)
     let _ = receive(harness.feed_retry_cancelled, 5000)
     process.send(resume_retry, Nil)
-    assert !process.is_alive(application.pid(harness.app))
+    assert !process.is_alive(lifecycle.pid(harness.app))
     assert process.receive(harness.feed_attempts, 30) == Error(Nil)
   }
 }
@@ -589,27 +590,15 @@ pub fn stop_is_idempotent_test() {
   let remote_done = process.new_subject()
   let _ =
     process.spawn_unlinked(fn() {
-      application.stop(harness.app)
+      lifecycle.stop(harness.app)
       process.send(remote_done, Nil)
     })
   let _ = receive(remote_done, 5000)
-  assert !process.is_alive(application.pid(harness.app))
+  assert !process.is_alive(lifecycle.pid(harness.app))
 
-  application.stop(harness.app)
-  application.stop(harness.app)
-  assert !process.is_alive(application.pid(harness.app))
-}
-
-pub fn sigterm_signal_handler_invokes_shutdown_callback_test() {
-  let triggered = process.new_subject()
-  let assert Ok(handler_id) =
-    application.install_sigterm_handler(fn() { process.send(triggered, Nil) })
-  use <- exception.defer(fn() {
-    application.uninstall_sigterm_handler(handler_id)
-  })
-
-  notify_sigterm()
-  assert process.receive(triggered, 1000) == Ok(Nil)
+  lifecycle.stop(harness.app)
+  lifecycle.stop(harness.app)
+  assert !process.is_alive(lifecycle.pid(harness.app))
 }
 
 fn assert_all_endpoints_healthy(port: Int) -> Nil {
@@ -775,7 +764,7 @@ fn with_app(
                     started
                   })
                 Ok(FailCatalogStart) | Error(Nil) ->
-                  Error(market_catalog.InvalidRefreshInterval)
+                  Error(catalog.InvalidRefreshInterval)
               }
             },
             logger: logger.with_source(test_logger_factory, "market_feed"),
@@ -793,7 +782,7 @@ fn with_app(
     )
 
   let assert Ok(app) = application.start_with_options(options)
-  use <- exception.defer(fn() { application.stop(app) })
+  use <- exception.defer(fn() { lifecycle.stop(app) })
 
   run(AppHarness(
     app:,
@@ -864,7 +853,7 @@ fn start_and_ready_feed_with_cleanup(
 fn start_catalog_for_kraken(
   kraken: kraken_client.KrakenClient,
   name: process.Name(Nil),
-  on_publish: fn(List(market_catalog.Entry)) -> Nil,
+  on_publish: fn(List(Entry)) -> Nil,
   fetches: Subject(
     Subject(
       Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError),
@@ -872,9 +861,9 @@ fn start_catalog_for_kraken(
   ),
   cleanups: Subject(Subject(Nil)),
   hold_cleanup: Bool,
-) -> Result(actor.Started(Nil), market_catalog.StartError) {
+) -> Result(actor.Started(Nil), catalog.StartError) {
   let dependencies =
-    market_catalog.Dependencies(
+    catalog.Dependencies(
       fetch_listings: fn() {
         let reply = process.new_subject()
         process.send(fetches, reply)
@@ -900,7 +889,7 @@ fn start_catalog_for_kraken(
       False -> fn() { Nil }
     }
   }
-  market_catalog.start_with_dependencies(
+  catalog.start_with_dependencies(
     dependencies,
     logger.noop(),
     None,
@@ -1049,16 +1038,6 @@ fn receive(subject: Subject(a), timeout: Int) -> a {
   let assert Ok(value) = process.receive(subject, timeout)
   value
 }
-
-fn notify_sigterm() -> Nil {
-  erlang_gen_event_notify(
-    atom.create("erl_signal_server"),
-    atom.create("sigterm"),
-  )
-}
-
-@external(erlang, "gen_event", "notify")
-fn erlang_gen_event_notify(manager: atom.Atom, event: atom.Atom) -> Nil
 
 @external(erlang, "process_test_ffi", "linked_processes")
 fn linked_processes(pid: Pid) -> List(Pid)

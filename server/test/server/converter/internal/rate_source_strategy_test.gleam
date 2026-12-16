@@ -1,6 +1,11 @@
 import gleam/dict
 import gleam/erlang/process
 import gleam/option.{None, Some}
+import server/converter/internal/rate_source_strategy.{
+  type KrakenFallbackReason, CmcStrategy, KrakenStrategy, PriceUnavailable,
+  StrategyConfig,
+}
+import server/converter/rate_error.{CmcError, CurrencyNotFound}
 import server/integrations/coin_market_cap/client.{
   type CmcConversionParameters, CmcApiError, CmcApiSuccess, CmcStatus,
 }
@@ -9,11 +14,6 @@ import server/integrations/coin_market_cap/cmc_conversion.{
 }
 import server/integrations/kraken/price_store.{PriceEntry}
 import server/integrations/kraken/symbol as kraken_symbol
-import server/rates/internal/rate_source_strategy.{
-  type KrakenFallbackReason, CmcStrategy, KrakenStrategy, PriceUnavailable,
-  StrategyConfig,
-}
-import server/rates/rate_error.{CmcError, CurrencyNotFound}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float
 import shared/rates/rate_request.{RateRequest}

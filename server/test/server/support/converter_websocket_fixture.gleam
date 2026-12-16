@@ -6,16 +6,16 @@ import gleam/list
 import gleam/option.{Some}
 import gleam/otp/actor
 import gleam/set
+import server/converter/internal/kraken_interface.{
+  type KrakenInterface, KrakenInterface,
+}
+import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult}
+import server/converter/subscriber_config
+import server/converter/subscriber_factory.{type SubscriberFactory}
 import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
 import server/integrations/kraken/symbol as kraken_symbol
-import server/rates/internal/kraken_interface.{
-  type KrakenInterface, KrakenInterface,
-}
-import server/rates/subscriber.{type RateSubscriber, type SubscriptionResult}
-import server/rates/subscriber_config
-import server/rates/subscriber_factory.{type SubscriberFactory}
 import server/support/websocket_fixture.{type Browser}
 import server/utils/logger
 import server/utils/retry
