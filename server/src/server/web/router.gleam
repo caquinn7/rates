@@ -23,7 +23,6 @@ pub fn route_request(
   services: Services,
 ) -> response.Response(mist.ResponseData) {
   case request.path_segments(req) {
-    // todo: remove "ws"
     ["ws"] | ["ws", "converter"] ->
       converter_websocket.handle(
         req,

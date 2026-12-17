@@ -20,7 +20,7 @@ import server/integrations/kraken/internal/response.{
 import server/integrations/kraken/internal/session.{
   ConnectionEvent, DiscoveryDeadlineReached, GenerationEvent,
   ReconnectDelayElapsed, ReplaceTickerInterests, StabilityIntervalElapsed,
-  Subscribe, TickerAcknowledgmentDeadline, Unsubscribe,
+  Subscribe, TickerAcknowledgmentDeadline, TickerSendReady, Unsubscribe,
 }
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
@@ -135,12 +135,15 @@ pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
   let client_logger =
     logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
-  let cfg =
-    session.Config(
-      ..kraken_fixture.config(),
-      ticker_cooldown_base_ms: 60,
-      ticker_cooldown_max_ms: 90,
-    )
+  let base_cfg = kraken_fixture.config()
+  let #(schedule, timers, _) =
+    manual_schedule(base_cfg.schedule, fn(delay_ms, message) {
+      case message {
+        GenerationEvent(_, TickerSendReady(_)) -> delay_ms >= 1000
+        _ -> False
+      }
+    })
+  let cfg = session.Config(..base_cfg, schedule:)
   use fixture, url <- kraken_fixture.with_server([kraken_fixture.ManualTickers])
   use client <- kraken_fixture.start_client_with_logger(url, cfg, client_logger)
   let opened = kraken_fixture.await_open(fixture, 0)
@@ -212,8 +215,10 @@ pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
       "Kraken ticker message rate exceeded",
       0,
     )
-  assert dict.get(fields, "retry_delay_ms") == Ok("60")
+  assert dict.get(fields, "retry_delay_ms") == Ok("1000")
   assert dict.get(fields, "affected_symbols") == Ok("1")
+  let initial_cooldown = unwrap(process.receive(timers, 1000))
+  assert initial_cooldown.delay_ms == 1000
 
   process.send(
     subject,
@@ -229,35 +234,45 @@ pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
   )
   kraken_fixture.assert_no_ticker_request(fixture.requests, 20)
 
-  // Both retries use the current socket and increase the delay only up to the cap.
-  let last_id =
-    list.fold(["90", "90"], original_id, fn(previous_id, delay) {
-      let assert kraken_fixture.TickerSubscribe(
-        ["DOGE/USD", "SOL/USD"],
-        retry_id,
-      ) = next_request(fixture, 0)
-      assert retry_id > previous_id
-      send_fixture_text(
-        opened,
-        kraken_fixture.ticker_rejection_json(
-          "subscribe",
+  // Retries use the current socket, doubling up to the 30_000 ms cap.
+  let #(last_id, last_cooldown) =
+    list.fold(
+      [2000, 4000, 8000, 16_000, 30_000, 30_000],
+      #(original_id, initial_cooldown),
+      fn(state, expected_delay) {
+        let #(previous_id, cooldown) = state
+        cooldown.fire()
+        let assert kraken_fixture.TickerSubscribe(
+          ["DOGE/USD", "SOL/USD"],
           retry_id,
-          None,
-          "Exceeded msg rate",
-        ),
-      )
-      let fields =
-        kraken_fixture.await_session_log(
-          logs,
-          pid,
-          glight.Warning,
-          "Kraken ticker message rate exceeded",
-          0,
+        ) = next_request(fixture, 0)
+        assert retry_id > previous_id
+        send_fixture_text(
+          opened,
+          kraken_fixture.ticker_rejection_json(
+            "subscribe",
+            retry_id,
+            None,
+            "Exceeded msg rate",
+          ),
         )
-      assert dict.get(fields, "retry_delay_ms") == Ok(delay)
-      assert dict.get(fields, "affected_symbols") == Ok("2")
-      retry_id
-    })
+        let fields =
+          kraken_fixture.await_session_log(
+            logs,
+            pid,
+            glight.Warning,
+            "Kraken ticker message rate exceeded",
+            0,
+          )
+        assert dict.get(fields, "retry_delay_ms")
+          == Ok(int.to_string(expected_delay))
+        assert dict.get(fields, "affected_symbols") == Ok("2")
+        let next_cooldown = unwrap(process.receive(timers, 1000))
+        assert next_cooldown.delay_ms == expected_delay
+        #(retry_id, next_cooldown)
+      },
+    )
+  last_cooldown.fire()
   let assert kraken_fixture.TickerSubscribe(
     ["DOGE/USD", "SOL/USD"],
     recovered_id,
@@ -304,7 +319,9 @@ pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
       "Kraken ticker message rate exceeded",
       0,
     )
-  assert dict.get(fields, "retry_delay_ms") == Ok("60")
+  assert dict.get(fields, "retry_delay_ms") == Ok("1000")
+  let reset_cooldown = unwrap(process.receive(timers, 1000))
+  assert reset_cooldown.delay_ms == 1000
   assert process.is_alive(opened.pid)
 }
 
@@ -313,8 +330,15 @@ pub fn unsubscribe_cooldown_retries_only_symbols_without_new_interest_test() {
   let client_logger =
     logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
-  let cfg =
-    session.Config(..kraken_fixture.config(), ticker_cooldown_base_ms: 60)
+  let base_cfg = kraken_fixture.config()
+  let #(schedule, timers, _) =
+    manual_schedule(base_cfg.schedule, fn(delay_ms, message) {
+      case message {
+        GenerationEvent(_, TickerSendReady(_)) -> delay_ms >= 1000
+        _ -> False
+      }
+    })
+  let cfg = session.Config(..base_cfg, schedule:)
   use fixture, url <- kraken_fixture.with_server([kraken_fixture.ManualTickers])
   use client <- kraken_fixture.start_client_with_logger(url, cfg, client_logger)
   let opened = kraken_fixture.await_open(fixture, 0)
@@ -359,8 +383,11 @@ pub fn unsubscribe_cooldown_retries_only_symbols_without_new_interest_test() {
       "Kraken ticker message rate exceeded",
       0,
     )
+  let cooldown = unwrap(process.receive(timers, 1000))
+  assert cooldown.delay_ms == 1000
   process.send(subject, Subscribe("BTC/USD"))
   kraken_fixture.assert_no_ticker_request(fixture.requests, 20)
+  cooldown.fire()
   let assert kraken_fixture.TickerUnsubscribe(["ETH/USD"], retry_id) =
     next_request(fixture, 0)
   send_fixture_text(
@@ -380,7 +407,15 @@ pub fn unsubscribe_cooldown_retries_only_symbols_without_new_interest_test() {
 }
 
 pub fn missing_batch_acknowledgment_reconnects_despite_inbound_activity_test() {
-  let cfg = session.Config(..kraken_fixture.config(), ticker_ack_timeout_ms: 80)
+  let base_cfg = kraken_fixture.config()
+  let #(schedule, timers, cancelled) =
+    manual_schedule(base_cfg.schedule, fn(_, message) {
+      case message {
+        GenerationEvent(_, TickerAcknowledgmentDeadline(_)) -> True
+        _ -> False
+      }
+    })
+  let cfg = session.Config(..base_cfg, schedule:)
   use fixture, url <- kraken_fixture.with_server([kraken_fixture.ManualTickers])
   use client, first, ready <- kraken_fixture.with_client(fixture, url, cfg)
   assert next_request(fixture, 0) == kraken_fixture.InstrumentSubscribe
@@ -392,6 +427,8 @@ pub fn missing_batch_acknowledgment_reconnects_despite_inbound_activity_test() {
   )
   let assert kraken_fixture.TickerSubscribe(["BTC/USD", "ETH/USD"], original_id) =
     next_request(fixture, 0)
+  let ack_timer = unwrap(process.receive(timers, 1000))
+  assert ack_timer.delay_ms == 5000
   send_fixture_text(
     first,
     kraken_fixture.ticker_confirmation_json("BTC/USD", original_id),
@@ -402,7 +439,12 @@ pub fn missing_batch_acknowledgment_reconnects_despite_inbound_activity_test() {
     subject,
     ReplaceTickerInterests(owner, set.from_list(["BTC/USD"])),
   )
-  send_periodic_text(first, heartbeat)
+  send_fixture_text(first, heartbeat)
+  send_fixture_text(first, heartbeat)
+  assert process.receive(cancelled, 20) == Error(Nil)
+  assert process.receive(timers, 0) == Error(Nil)
+  assert process.receive(fixture.opened, 0) == Error(Nil)
+  ack_timer.fire()
 
   let second = kraken_fixture.await_open(fixture, 1)
   let fields = kraken_fixture.await_ready(ready, client.pid, 1)
@@ -562,7 +604,7 @@ pub fn ticker_updates_keep_the_socket_open_until_inbound_traffic_stops_test() {
   )
   let _ = await_price(store, 101.0, 100)
 
-  let reason = await_retry_logs(logs, string.inspect(client.pid), 0, 15)
+  let reason = await_retry_logs(logs, string.inspect(client.pid), 0, 5000)
   assert string.contains(reason, "Kraken inbound inactivity timeout")
   let _ = kraken_fixture.await_open(fixture, 1)
   let _ = kraken_fixture.await_ready(logs, client.pid, 1)
@@ -1251,6 +1293,40 @@ pub fn supervisor_shutdown_stops_active_worker_and_exits_with_shutdown_test() {
   await_dead(socket, 150)
 }
 
+pub fn supervisor_shutdown_cancels_pending_reconnect_timer_test() {
+  let base_cfg = kraken_fixture.config()
+  let #(schedule, reconnect_timers, cancelled) =
+    manual_schedule(base_cfg.schedule, fn(_, message) {
+      case message {
+        GenerationEvent(_, ReconnectDelayElapsed) -> True
+        _ -> False
+      }
+    })
+  let cfg = session.Config(..base_cfg, schedule:)
+
+  use fixture, url <- kraken_fixture.with_server([])
+  use client, first, _ <- kraken_fixture.with_client(fixture, url, cfg)
+
+  process.send(first.control, kraken_fixture.Close)
+  let reconnect = unwrap(process.receive(reconnect_timers, 1000))
+  assert reconnect.delay_ms == 5000
+
+  process.unlink(client.pid)
+  let monitor = process.monitor(client.pid)
+  let shutdown = atom.create("shutdown")
+  process.send_abnormal_exit(client.pid, shutdown)
+
+  let down =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down })
+    |> process.selector_receive(1000)
+
+  let assert Ok(process.ProcessDown(_, _, process.Abnormal(reason))) = down
+  assert decode.run(reason, atom.decoder()) == Ok(shutdown)
+  assert process.receive(cancelled, 1000) == Ok(Nil)
+  assert process.receive(fixture.opened, 0) == Error(Nil)
+}
+
 pub fn kraken_interface_releases_ticker_interest_when_subscriber_exits_test() {
   use fixture, url <- kraken_fixture.with_server([])
   let assert Ok(started) =
@@ -1329,7 +1405,7 @@ pub fn normal_close_preserves_cache_counts_and_ignores_old_connection_events_tes
   let assert [first_socket] = linked_processes(first_worker)
 
   process.send(first.control, kraken_fixture.Close)
-  assert await_retry_logs(logs, session_pid, 0, 15) == "Normal"
+  assert await_retry_logs(logs, session_pid, 0, 5000) == "Normal"
   let second = kraken_fixture.await_open(fixture, 1)
 
   assert process.is_alive(client.pid)
@@ -1588,15 +1664,19 @@ pub fn repeated_handshake_failures_back_off_and_cap_with_jitter_test() {
   let client_logger =
     logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
-  let delays = process.new_subject()
-  let cfg =
-    session.Config(..kraken_fixture.config(), jitter_ms: fn() {
-      process.send(delays, time.monotonic_time_ms())
-      5
+  let base_cfg = kraken_fixture.config()
+  let #(schedule, timers, _) =
+    manual_schedule(base_cfg.schedule, fn(_, message) {
+      case message {
+        GenerationEvent(_, ReconnectDelayElapsed) -> True
+        _ -> False
+      }
     })
+  let cfg = session.Config(..base_cfg, jitter_ms: fn() { 5 }, schedule:)
 
   use fixture, url <- kraken_fixture.with_server([
     kraken_fixture.Accept(True),
+    kraken_fixture.Reject,
     kraken_fixture.Reject,
     kraken_fixture.Reject,
     kraken_fixture.Reject,
@@ -1617,49 +1697,65 @@ pub fn repeated_handshake_failures_back_off_and_cap_with_jitter_test() {
 
   process.send(first.control, kraken_fixture.Close)
 
-  list.each([#(0, 20), #(1, 35), #(2, 65), #(3, 65), #(4, 65)], fn(expected) {
-    let #(generation, delay_ms) = expected
-    let reason = await_retry_logs(logs, session_pid, generation, delay_ms)
-    case generation {
-      0 -> {
-        assert reason == "Normal"
+  list.each(
+    [
+      #(0, 5005),
+      #(1, 10_005),
+      #(2, 20_005),
+      #(3, 40_005),
+      #(4, 60_005),
+      #(5, 60_005),
+    ],
+    fn(expected) {
+      let #(generation, delay_ms) = expected
+      let reason = await_retry_logs(logs, session_pid, generation, delay_ms)
+      case generation {
+        0 -> {
+          assert reason == "Normal"
+        }
+        _ -> {
+          assert string.contains(reason, "503")
+        }
       }
-      _ -> {
-        assert string.contains(reason, "503")
-      }
-    }
 
-    let assert Ok(scheduled) = process.receive(delays, 2000)
-    let #(attempt, attempted) = unwrap(process.receive(fixture.attempts, 2000))
+      let timer = unwrap(process.receive(timers, 1000))
+      assert timer.delay_ms == delay_ms
+      timer.fire()
 
-    assert attempt == generation + 1
-    assert attempted - scheduled >= delay_ms - 1
-    assert attempted - scheduled < delay_ms + 80
-  })
+      let #(attempt, _) = unwrap(process.receive(fixture.attempts, 2000))
+      assert attempt == generation + 1
+    },
+  )
 
-  let _ = kraken_fixture.await_open(fixture, 5)
+  let _ = kraken_fixture.await_open(fixture, 6)
   let _ =
     kraken_fixture.await_session_log(
       logs,
       session_pid,
       glight.Info,
       "Kraken connection ready",
-      5,
+      6,
     )
   Nil
 }
 
 pub fn stable_connection_resets_retry_delay_test() {
-  let delays = process.new_subject()
-  let cfg =
-    session.Config(
-      ..kraken_fixture.config(),
-      stable_connection_ms: 50,
-      jitter_ms: fn() {
-        process.send(delays, time.monotonic_time_ms())
-        0
-      },
-    )
+  let base_cfg = kraken_fixture.config()
+  let #(schedule, stability_timers, _) =
+    manual_schedule(base_cfg.schedule, fn(_, message) {
+      case message {
+        GenerationEvent(_, StabilityIntervalElapsed) -> True
+        _ -> False
+      }
+    })
+  let #(schedule, reconnect_timers, _) =
+    manual_schedule(schedule, fn(_, message) {
+      case message {
+        GenerationEvent(_, ReconnectDelayElapsed) -> True
+        _ -> False
+      }
+    })
+  let cfg = session.Config(..base_cfg, schedule:)
 
   use fixture, url <- kraken_fixture.with_server([
     kraken_fixture.Accept(True),
@@ -1667,29 +1763,45 @@ pub fn stable_connection_resets_retry_delay_test() {
   ])
   use client, first, ready <- kraken_fixture.with_client(fixture, url, cfg)
   let _ = await_attempt(fixture, 0)
+  let initial_stability = unwrap(process.receive(stability_timers, 1000))
+  assert initial_stability.delay_ms == 60_000
 
   process.send(first.control, kraken_fixture.Close)
+  let first_retry = unwrap(process.receive(reconnect_timers, 1000))
+  assert first_retry.delay_ms == 5000
+  first_retry.fire()
   let _ = await_attempt(fixture, 1)
+
+  let second_retry = unwrap(process.receive(reconnect_timers, 1000))
+  assert second_retry.delay_ms == 10_000
+  second_retry.fire()
   let second = kraken_fixture.await_open(fixture, 2)
   let _ = await_attempt(fixture, 2)
 
-  let _ = unwrap(process.receive(delays, 1000))
-  let _ = unwrap(process.receive(delays, 1000))
-
   let _ = kraken_fixture.await_ready(ready, client.pid, 2)
-  process.sleep(cfg.stable_connection_ms + 30)
+  let stability = unwrap(process.receive(stability_timers, 1000))
+  assert stability.delay_ms == 60_000
+  stability.fire()
 
   process.send(second.control, kraken_fixture.Close)
-  let assert Ok(scheduled) = process.receive(delays, 1000)
-  let attempted = await_attempt(fixture, 3)
-
-  assert attempted - scheduled >= 14
-  assert attempted - scheduled < 55
+  let reset_retry = unwrap(process.receive(reconnect_timers, 1000))
+  assert reset_retry.delay_ms == 5000
+  reset_retry.fire()
+  let _ = await_attempt(fixture, 3)
+  Nil
 }
 
 pub fn instrument_update_does_not_complete_discovery_test() {
   use fixture, url <- kraken_fixture.with_server([kraken_fixture.Accept(False)])
-  let cfg = session.Config(..kraken_fixture.config(), discovery_timeout_ms: 60)
+  let base_cfg = kraken_fixture.config()
+  let #(schedule, timers, cancelled) =
+    manual_schedule(base_cfg.schedule, fn(_, message) {
+      case message {
+        GenerationEvent(_, DiscoveryDeadlineReached) -> True
+        _ -> False
+      }
+    })
+  let cfg = session.Config(..base_cfg, schedule:)
   use client <- kraken_fixture.start_client(url, cfg)
 
   let first = kraken_fixture.await_open(fixture, 0)
@@ -1697,12 +1809,18 @@ pub fn instrument_update_does_not_complete_discovery_test() {
     await_request(fixture, 0, fn(req) {
       req == kraken_fixture.InstrumentSubscribe
     })
+  let deadline = unwrap(process.receive(timers, 1000))
+  assert deadline.delay_ms == 10_000
+
   process.send(
     first.control,
     kraken_fixture.Send(
       kraken_fixture.instrument_json("update", [#("BTC/USD", "online")]),
     ),
   )
+  assert process.receive(cancelled, 20) == Error(Nil)
+  assert process.receive(fixture.opened, 0) == Error(Nil)
+  deadline.fire()
   let _ = kraken_fixture.await_open(fixture, 1)
 
   assert process.is_alive(client.pid)
@@ -1713,16 +1831,32 @@ pub fn heartbeats_do_not_extend_the_instrument_snapshot_deadline_test() {
   let client_logger =
     logger.factory_with_sink(glight.Info, process.send(logs, _))
     |> logger.with_source("kraken")
-  let cfg =
-    session.Config(..inactivity_test_config(), discovery_timeout_ms: 180)
+  let base_cfg = inactivity_test_config()
+  let #(schedule, timers, cancelled) =
+    manual_schedule(base_cfg.schedule, fn(_, message) {
+      case message {
+        GenerationEvent(_, DiscoveryDeadlineReached) -> True
+        _ -> False
+      }
+    })
+  let cfg = session.Config(..base_cfg, schedule:)
   use fixture, url <- kraken_fixture.with_server([kraken_fixture.Accept(False)])
   use client <- kraken_fixture.start_client_with_logger(url, cfg, client_logger)
 
   let first = kraken_fixture.await_open(fixture, 0)
   assert next_request(fixture, 0) == kraken_fixture.InstrumentSubscribe
-  send_periodic_text(first, heartbeat)
+  let deadline = unwrap(process.receive(timers, 1000))
+  assert deadline.delay_ms == 10_000
 
-  let reason = await_retry_logs(logs, string.inspect(client.pid), 0, 15)
+  send_periodic_text(first, heartbeat)
+  assert process.receive(fixture.opened, 200) == Error(Nil)
+  assert process.is_alive(first.pid)
+  assert process.receive(cancelled, 0) == Error(Nil)
+  assert process.receive(timers, 0) == Error(Nil)
+
+  deadline.fire()
+
+  let reason = await_retry_logs(logs, string.inspect(client.pid), 0, 5000)
   assert reason == "Kraken instrument snapshot deadline exceeded"
   let _ = kraken_fixture.await_open(fixture, 1)
   let _ = kraken_fixture.await_ready(logs, client.pid, 1)
@@ -1754,6 +1888,35 @@ pub fn send_failure_reconnects_without_recreating_price_store_test() {
   assert process.receive(created, 1000) == Ok(Nil)
   assert process.receive(created, 0) == Error(Nil)
   assert process.is_alive(client.pid)
+}
+
+type ScheduledTimer {
+  ScheduledTimer(delay_ms: Int, fire: fn() -> Nil)
+}
+
+fn manual_schedule(
+  base: fn(Int, Subject(session.Message), session.Message) -> fn() -> Nil,
+  matches: fn(Int, session.Message) -> Bool,
+) -> #(
+  fn(Int, Subject(session.Message), session.Message) -> fn() -> Nil,
+  Subject(ScheduledTimer),
+  Subject(Nil),
+) {
+  let timers = process.new_subject()
+  let cancelled = process.new_subject()
+  let schedule = fn(delay_ms, target, message) {
+    case matches(delay_ms, message) {
+      True -> {
+        process.send(
+          timers,
+          ScheduledTimer(delay_ms:, fire: fn() { process.send(target, message) }),
+        )
+        fn() { process.send(cancelled, Nil) }
+      }
+      False -> base(delay_ms, target, message)
+    }
+  }
+  #(schedule, timers, cancelled)
 }
 
 fn assert_periodic_text_keeps_socket_open(

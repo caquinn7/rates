@@ -13,7 +13,6 @@ pub type KrakenRequest {
 pub type Method {
   /// Starts receiving messages for the requested channel and symbols.
   Subscribe
-
   /// Stops receiving messages for the requested channel and symbols.
   Unsubscribe
 }
@@ -23,7 +22,6 @@ pub type Params {
   /// The instrument channel, which provides trading pair metadata for
   /// discovering supported symbols.
   Instruments
-
   /// The ticker channel for the listed Kraken symbols, such as `BTC/USD`.
   Tickers(List(String))
 }
