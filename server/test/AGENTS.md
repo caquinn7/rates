@@ -16,6 +16,7 @@ Most slowdowns here come from idle wall-clock waiting: OTP supervision teardown 
 
 Prefer existing test hooks over waiting on `1000ms+` production timers:
 
+- **Kraken session timers**: Pass a manual or scaled `schedule` callback on `session.Config` ([session.gleam](../src/server/integrations/kraken/internal/session.gleam)) to capture discovery, stability, reconnect, ticker ack, and ticker send/cooldown timers (see [kraken_fixture.gleam](./server/support/kraken_fixture.gleam) and [client_recovery_test.gleam](./server/integrations/kraken/client_recovery_test.gleam)). Assert exact production delays (`1000`, `5000`, `10_000`, `30_000`, `60_000`) while triggering timers manually.
 - **Market feed retries**: Pass a manual or scaled `schedule_retry` on `market_feed.Config` ([market_feed.gleam](../src/server/market_feed.gleam)). Record raw requested delays on a `Subject` so backoff tests assert exact production values (`1000`, `2000`, ...) while waiting only tens of milliseconds (or manually advancing).
 - **Rate subscriber refreshes**: Use `subscriber.start_with_scheduler` ([subscriber.gleam](../src/server/converter/subscriber.gleam)) to trigger refreshes on demand.
 - **Market catalog refreshes**: Pass a custom scheduler to `catalog.start_with_dependencies` to capture refresh callbacks rather than waiting on `10_000ms` / `300_000ms` timers.
@@ -31,7 +32,7 @@ Prefer existing test hooks over waiting on `1000ms+` production timers:
 
 ### Keep real-time fixture timeouts small with clear margins
 
-- When exercising real timers (such as Kraken `session.Config` inactivity, discovery, ack, stability, or cooldown windows in [client_recovery_test.gleam](./server/integrations/kraken/client_recovery_test.gleam) and [kraken_fixture.gleam](./server/support/kraken_fixture.gleam)), keep windows around `50–200ms` with 3–4x relative margins between heartbeat/activity intervals and timeouts rather than `500–800ms`.
+- When exercising real socket timers (such as `inactivity_timeout_ms` on Kraken `session.Config` in [client_recovery_test.gleam](./server/integrations/kraken/client_recovery_test.gleam)), keep windows around `50–200ms` with 3–4x relative margins between heartbeat/activity intervals and timeouts rather than `500–800ms`.
 - Allow `>= delay_ms - 1` when asserting elapsed milliseconds against `erlang:send_after` / monotonic time.
 
 ## Avoiding Flakiness

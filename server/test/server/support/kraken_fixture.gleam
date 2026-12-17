@@ -93,14 +93,25 @@ type NextAttempt {
 pub fn config() -> session.Config {
   session.Config(
     ..session.default_config(),
-    connect_timeout_ms: 500,
-    discovery_timeout_ms: 500,
-    stable_connection_ms: 10_000,
-    retry_base_ms: 15,
-    retry_max_ms: 60,
     jitter_ms: fn() { 0 },
-    ticker_send_interval_ms: 5,
+    schedule: fast_schedule,
   )
+}
+
+fn fast_schedule(
+  delay_ms: Int,
+  target: Subject(session.Message),
+  message: session.Message,
+) -> fn() -> Nil {
+  let scaled_delay_ms = case message {
+    session.GenerationEvent(_, session.TickerSendReady(_)) ->
+      int.max(5, delay_ms / 20)
+    session.GenerationEvent(_, session.ReconnectDelayElapsed) ->
+      int.max(1, delay_ms / 500)
+    _ -> delay_ms
+  }
+
+  session.default_schedule(scaled_delay_ms, target, message)
 }
 
 /// Runs a test with a ready Kraken client and the fixture's request stream.

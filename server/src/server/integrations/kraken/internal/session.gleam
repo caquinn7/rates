@@ -4,7 +4,7 @@
 
 import gleam/bool
 import gleam/dict.{type Dict}
-import gleam/erlang/process.{type Monitor, type Pid, type Subject, type Timer}
+import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
 import gleam/int
 import gleam/list
@@ -27,45 +27,60 @@ import server/integrations/kraken/price_store.{type PriceStore}
 import server/utils/logger.{type Logger}
 import server/utils/time
 
+const connect_timeout_ms = 5000
+
+const inactivity_timeout_ms = 10_000
+
+const discovery_timeout_ms = 10_000
+
+const stable_connection_ms = 60_000
+
+const retry_base_ms = 5000
+
+const retry_max_ms = 60_000
+
+const ticker_send_interval_ms = 100
+
+const ticker_ack_timeout_ms = 5000
+
+const ticker_cooldown_base_ms = 1000
+
+const ticker_cooldown_max_ms = 30_000
+
 /// Timing and transport settings for the Kraken session.
 ///
-/// All durations are in milliseconds. `default_config` provides production
-/// defaults; timings and injected functions can be overridden for tests.
+/// `default_config` provides production defaults; the inactivity timeout and
+/// injected functions can be overridden for tests.
 pub type Config {
   Config(
-    /// Timeout passed to each WebSocket handshake attempt. Initial failures are
-    /// returned to the caller; failures after startup trigger reconnection.
-    connect_timeout_ms: Int,
     /// Maximum silence after the handshake or the most recent inbound text
-    /// message. A missed deadline closes the socket and triggers reconnection.
+    /// message, in milliseconds. A missed deadline closes the socket and
+    /// triggers reconnection.
     inactivity_timeout_ms: Int,
-    /// Maximum wait for the instrument snapshot after the handshake.
-    /// A missed deadline triggers reconnection.
-    discovery_timeout_ms: Int,
-    /// Time the connection must remain ready after instrument discovery before
-    /// resetting the retry delay to `retry_base_ms`.
-    stable_connection_ms: Int,
-    /// Initial reconnect delay before jitter. Doubled on each retry until
-    /// `retry_max_ms` is reached.
-    retry_base_ms: Int,
-    /// Maximum reconnect delay before jitter is added. The total scheduled
-    /// delay can exceed this limit by the amount of jitter.
-    retry_max_ms: Int,
     /// Called once per scheduled retry to produce extra delay. Must return a
     /// nonnegative number of milliseconds, added after capping the retry delay.
     jitter_ms: fn() -> Int,
-    /// Minimum interval between ticker subscription changes on one connection.
-    ticker_send_interval_ms: Int,
-    /// Deadline for all remaining symbols in a sent ticker request.
-    ticker_ack_timeout_ms: Int,
-    /// Initial pause after a ticker request exceeds Kraken's message rate.
-    ticker_cooldown_base_ms: Int,
-    /// Upper bound for the pause after repeated rate-limit rejections.
-    ticker_cooldown_max_ms: Int,
+    /// Schedules a session timer message after the requested delay in
+    /// milliseconds and returns a cancellation callback. Injectable for tests.
+    schedule: fn(Int, Subject(Message), Message) -> fn() -> Nil,
     /// Sends encoded Kraken JSON as a WebSocket text message. Returning an error
     /// closes the socket and triggers reconnection. Injectable for transport tests.
     send_text: SendText,
   )
+}
+
+/// Schedules a message with `process.send_after` and returns a cancellation
+/// callback.
+pub fn default_schedule(
+  delay_ms: Int,
+  target: Subject(Message),
+  message: Message,
+) -> fn() -> Nil {
+  let timer = process.send_after(target, delay_ms, message)
+  fn() {
+    let _ = process.cancel_timer(timer)
+    Nil
+  }
 }
 
 /// Returns production defaults using the connection adapter's text sender.
@@ -76,17 +91,9 @@ pub type Config {
 /// after the connection remains ready for 60 seconds.
 pub fn default_config() -> Config {
   Config(
-    connect_timeout_ms: 5000,
-    inactivity_timeout_ms: 10_000,
-    discovery_timeout_ms: 10_000,
-    stable_connection_ms: 60_000,
-    retry_base_ms: 5000,
-    retry_max_ms: 60_000,
+    inactivity_timeout_ms:,
     jitter_ms: fn() { int.random(1001) },
-    ticker_send_interval_ms: 100,
-    ticker_ack_timeout_ms: 5000,
-    ticker_cooldown_base_ms: 1000,
-    ticker_cooldown_max_ms: 30_000,
+    schedule: default_schedule,
     send_text: connection.send_text,
   )
 }
@@ -223,7 +230,7 @@ type TickerBatch {
   TickerBatch(
     method: Method,
     awaiting: Set(String),
-    deadline: Timer,
+    deadline: fn() -> Nil,
     failed: Bool,
   )
 }
@@ -240,7 +247,7 @@ type TickerSendGate {
     /// replaced timers.
     wait_id: Reference,
     /// Cancels the wait when it is replaced or the connection closes.
-    timer: Timer,
+    cancel: fn() -> Nil,
     /// Whether the wait is a rate-limit cooldown. Further rate-limit rejections
     /// share the active cooldown.
     cooling_down: Bool,
@@ -291,8 +298,9 @@ type State {
     subscriptions: Dict(String, TickerSubscription),
     /// References released automatically when their owning process exits.
     owned_interests: Dict(Pid, OwnedInterest),
-    /// Snapshot deadline during discovery or backoff reset timer while ready.
-    phase_timer: Option(Timer),
+    /// Snapshot deadline during discovery, backoff reset timer while ready, or
+    /// reconnect delay timer while waiting to reconnect.
+    phase_timer: Option(fn() -> Nil),
     /// Delay before the next reconnect attempt, in milliseconds before jitter.
     retry_delay_ms: Int,
     /// ID for the next ticker request. The sequence spans reconnects.
@@ -324,7 +332,7 @@ pub fn start(
 ) -> actor.StartResult(SessionHandle) {
   let context = Context(logger:, url:, config:)
 
-  actor.new_with_initialiser(config.connect_timeout_ms + 1000, fn(self) {
+  actor.new_with_initialiser(connect_timeout_ms + 1000, fn(self) {
     let worker = start_worker(context, self, 0)
 
     let selector =
@@ -333,7 +341,7 @@ pub fn start(
       |> process.select_monitors(ProcessExited)
 
     // Preserve the constructor's handshake/error contract and ETS ownership.
-    use socket <- result.try(await_initial_connection(selector, config))
+    use socket <- result.try(await_initial_connection(selector))
     use price_store <- result.try(
       create_store()
       |> result.map_error(fn(reason) {
@@ -358,9 +366,9 @@ pub fn start(
         subscriptions: dict.new(),
         owned_interests: dict.new(),
         phase_timer: None,
-        retry_delay_ms: config.retry_base_ms,
+        retry_delay_ms: retry_base_ms,
         next_request_id: 0,
-        ticker_requests: new_ticker_requests(config),
+        ticker_requests: new_ticker_requests(),
         disconnected_at: None,
       )
 
@@ -370,7 +378,7 @@ pub fn start(
       |> process.select_trapped_exits(fn(exit) { LinkedExit(exit.reason) })
 
     state
-    |> begin_discovery(config, worker, socket)
+    |> begin_discovery(context, _, worker, socket)
     |> actor.initialised
     |> actor.selecting(selector)
     |> actor.returning(SessionHandle(self, price_store, pair_store))
@@ -386,14 +394,14 @@ pub fn start(
   |> actor.start
 }
 
-fn await_initial_connection(selector, config: Config) {
-  case process.selector_receive(selector, config.connect_timeout_ms + 500) {
+fn await_initial_connection(selector) {
+  case process.selector_receive(selector, connect_timeout_ms + 500) {
     Ok(GenerationEvent(0, ConnectionEvent(connection.Connected(socket)))) ->
       Ok(socket)
     Ok(GenerationEvent(0, ConnectionEvent(connection.Failed(reason)))) ->
       Error(reason)
     Ok(ProcessExited(down)) -> Error(string.inspect(down))
-    Ok(_) -> await_initial_connection(selector, config)
+    Ok(_) -> await_initial_connection(selector)
     Error(_) -> Error("Timed out waiting for Kraken handshake")
   }
 }
@@ -452,11 +460,7 @@ fn shutdown(
   state: State,
   reason: process.ExitReason,
 ) -> actor.Next(State, Message) {
-  cancel_timer(state.phase_timer)
-  cancel_ticker_send(state.ticker_requests.gate)
-  dict.each(state.ticker_requests.pending, fn(_, batch) {
-    cancel_timer(Some(batch.deadline))
-  })
+  cancel_connection_timers(state)
 
   case state.phase {
     Connecting(worker)
@@ -497,7 +501,7 @@ fn handle_event(context: Context, state: State, event: Event) -> State {
     ConnectionEvent(event), phase -> {
       case event, phase {
         connection.Connected(socket), Connecting(worker) ->
-          begin_discovery(state, context.config, worker, socket)
+          begin_discovery(context, state, worker, socket)
 
         connection.Failed(reason), Connecting(_)
         | connection.Failed(reason), Discovering(_, _)
@@ -516,17 +520,13 @@ fn handle_event(context: Context, state: State, event: Event) -> State {
       disconnect(context, state, "Kraken instrument snapshot deadline exceeded")
 
     StabilityIntervalElapsed, Ready(_, _) ->
-      State(
-        ..state,
-        retry_delay_ms: context.config.retry_base_ms,
-        phase_timer: None,
-      )
+      State(..state, retry_delay_ms: retry_base_ms, phase_timer: None)
 
     ReconnectDelayElapsed, WaitingToReconnect -> {
       let generation = state.generation + 1
       let worker = start_worker(context, state.self, generation)
 
-      State(..state, generation:, phase: Connecting(worker))
+      State(..state, generation:, phase: Connecting(worker), phase_timer: None)
     }
 
     TickerSendReady(wait_id), Ready(_, _) -> {
@@ -617,7 +617,7 @@ fn start_worker(
       },
       context.logger,
       context.url,
-      context.config.connect_timeout_ms,
+      connect_timeout_ms,
       context.config.inactivity_timeout_ms,
       context.config.send_text,
     )
@@ -629,15 +629,20 @@ fn start_worker(
 /// `Discovering` with the worker and socket.
 /// Keeps the instrument subscription open for updates after the first snapshot.
 fn begin_discovery(
+  context: Context,
   state: State,
-  config: Config,
   worker: Worker,
   socket: connection.Socket,
 ) -> State {
   connection.send(socket, KrakenRequest(request.Subscribe, Instruments, None))
 
   let discovery =
-    schedule_event(state, config.discovery_timeout_ms, DiscoveryDeadlineReached)
+    schedule_event(
+      context,
+      state,
+      discovery_timeout_ms,
+      DiscoveryDeadlineReached,
+    )
 
   State(
     ..state,
@@ -662,8 +667,9 @@ fn finish_discovery(
 
   let stability_timer =
     schedule_event(
+      context,
       state,
-      context.config.stable_connection_ms,
+      stable_connection_ms,
       StabilityIntervalElapsed,
     )
 
@@ -692,11 +698,7 @@ fn disconnect(context: Context, state: State, reason: String) -> State {
     Stopping(_) | WaitingToReconnect -> state
 
     Connecting(worker) | Discovering(worker, _) | Ready(worker, _) -> {
-      cancel_timer(state.phase_timer)
-      cancel_ticker_send(state.ticker_requests.gate)
-      dict.each(state.ticker_requests.pending, fn(_, batch) {
-        cancel_timer(Some(batch.deadline))
-      })
+      cancel_connection_timers(state)
 
       context.logger
       |> logger.with("generation", int.to_string(state.generation))
@@ -722,7 +724,7 @@ fn disconnect(context: Context, state: State, reason: String) -> State {
         phase_timer: None,
         disconnected_at:,
         subscriptions:,
-        ticker_requests: new_ticker_requests(context.config),
+        ticker_requests: new_ticker_requests(),
       )
     }
   }
@@ -734,7 +736,8 @@ fn disconnect(context: Context, state: State, reason: String) -> State {
 /// Called once the previous worker's exit has been observed.
 fn schedule_reconnect(context: Context, state: State) -> State {
   let delay = state.retry_delay_ms + context.config.jitter_ms()
-  let _ = schedule_event(state, delay, ReconnectDelayElapsed)
+  let reconnect_timer =
+    schedule_event(context, state, delay, ReconnectDelayElapsed)
 
   context.logger
   |> logger.with("generation", int.to_string(state.generation))
@@ -744,10 +747,8 @@ fn schedule_reconnect(context: Context, state: State) -> State {
   State(
     ..state,
     phase: WaitingToReconnect,
-    retry_delay_ms: int.min(
-      state.retry_delay_ms * 2,
-      context.config.retry_max_ms,
-    ),
+    phase_timer: Some(reconnect_timer),
+    retry_delay_ms: int.min(state.retry_delay_ms * 2, retry_max_ms),
   )
 }
 
@@ -878,8 +879,8 @@ fn put_subscription(
   State(..state, subscriptions:)
 }
 
-fn new_ticker_requests(config: Config) -> TickerRequests {
-  TickerRequests(dict.new(), SendReady, config.ticker_cooldown_base_ms, None)
+fn new_ticker_requests() -> TickerRequests {
+  TickerRequests(dict.new(), SendReady, ticker_cooldown_base_ms, None)
 }
 
 /// Compares current eligible interest with Kraken's last confirmed state.
@@ -930,8 +931,9 @@ fn send_ticker_batch(
 
   let deadline =
     schedule_event(
+      context,
       state,
-      context.config.ticker_ack_timeout_ms,
+      ticker_ack_timeout_ms,
       TickerAcknowledgmentDeadline(req_id),
     )
   let status = case method {
@@ -954,7 +956,7 @@ fn send_ticker_batch(
       ),
     ),
   )
-  |> wait_for_ticker_send(context.config.ticker_send_interval_ms, False)
+  |> wait_for_ticker_send(context, _, ticker_send_interval_ms, False)
 }
 
 fn update_ticker_status(
@@ -1005,7 +1007,6 @@ fn settle_ticker_reply(
 
       let state =
         record_ticker_reply(
-          context.config,
           state,
           req_id,
           TickerBatch(
@@ -1069,16 +1070,11 @@ fn settle_ticker_reply(
   }
 }
 
-fn record_ticker_reply(
-  config: Config,
-  state: State,
-  req_id: Int,
-  batch: TickerBatch,
-) -> State {
+fn record_ticker_reply(state: State, req_id: Int, batch: TickerBatch) -> State {
   let requests = state.ticker_requests
   let requests = case set.is_empty(batch.awaiting) {
     True -> {
-      cancel_timer(Some(batch.deadline))
+      batch.deadline()
       let requests =
         TickerRequests(
           ..requests,
@@ -1088,7 +1084,7 @@ fn record_ticker_reply(
         Some(first_retry) if req_id >= first_retry && !batch.failed ->
           TickerRequests(
             ..requests,
-            next_cooldown_ms: config.ticker_cooldown_base_ms,
+            next_cooldown_ms: ticker_cooldown_base_ms,
             retry_from: None,
           )
         _ -> requests
@@ -1127,19 +1123,17 @@ fn begin_ticker_cooldown(
         ..state,
         ticker_requests: TickerRequests(
           ..requests,
-          next_cooldown_ms: int.min(
-            delay * 2,
-            context.config.ticker_cooldown_max_ms,
-          ),
+          next_cooldown_ms: int.min(delay * 2, ticker_cooldown_max_ms),
           retry_from: Some(state.next_request_id),
         ),
       )
-      |> wait_for_ticker_send(delay, True)
+      |> wait_for_ticker_send(context, _, delay, True)
     }
   }
 }
 
 fn wait_for_ticker_send(
+  context: Context,
   state: State,
   delay_ms: Int,
   cooling_down: Bool,
@@ -1147,41 +1141,50 @@ fn wait_for_ticker_send(
   let requests = state.ticker_requests
   cancel_ticker_send(requests.gate)
   let wait_id = reference.new()
-  let timer = schedule_event(state, delay_ms, TickerSendReady(wait_id))
+  let cancel =
+    schedule_event(context, state, delay_ms, TickerSendReady(wait_id))
   State(
     ..state,
     ticker_requests: TickerRequests(
       ..requests,
-      gate: WaitingToSend(wait_id, timer, cooling_down),
+      gate: WaitingToSend(wait_id, cancel, cooling_down),
     ),
   )
+}
+
+fn cancel_connection_timers(state: State) -> Nil {
+  cancel_timer(state.phase_timer)
+  cancel_ticker_send(state.ticker_requests.gate)
+  dict.each(state.ticker_requests.pending, fn(_, batch) { batch.deadline() })
 }
 
 fn cancel_ticker_send(gate: TickerSendGate) -> Nil {
   case gate {
     SendReady -> Nil
-    WaitingToSend(_, timer, _) -> cancel_timer(Some(timer))
+    WaitingToSend(_, cancel, _) -> cancel()
   }
 }
 
 /// Enqueues an event after `delay_ms` milliseconds, tagged with the current
 /// connection attempt number. Events from an earlier attempt are ignored by
 /// `handle_message`, even if already queued when their timer is cancelled.
-/// Returns the timer handle so the caller can cancel it when needed.
-fn schedule_event(state: State, delay_ms: Int, event: Event) -> Timer {
-  process.send_after(
-    state.self,
+/// Returns the cancellation callback so the caller can cancel it when needed.
+fn schedule_event(
+  context: Context,
+  state: State,
+  delay_ms: Int,
+  event: Event,
+) -> fn() -> Nil {
+  context.config.schedule(
     delay_ms,
+    state.self,
     GenerationEvent(state.generation, event),
   )
 }
 
-fn cancel_timer(timer: Option(Timer)) -> Nil {
-  case timer {
-    Some(timer) -> {
-      let _ = process.cancel_timer(timer)
-      Nil
-    }
+fn cancel_timer(cancel: Option(fn() -> Nil)) -> Nil {
+  case cancel {
+    Some(cancel) -> cancel()
     None -> Nil
   }
 }
