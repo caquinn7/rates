@@ -101,15 +101,6 @@ pub fn default_config() -> Config {
 /// Messages handled by the Kraken session to track client interest and manage
 /// connection recovery.
 pub type Message {
-  /// Adds one client's interest in a symbol, retaining it through reconnects.
-  /// The first interest is subscribed upstream once the symbol is eligible
-  /// and the session is ready.
-  Subscribe(String)
-
-  /// Removes one client's interest in a symbol. Sends an upstream unsubscribe
-  /// when the last reference to a requested ticker is removed.
-  Unsubscribe(String)
-
   /// Replaces the ticker interests held by the given process.
   ReplaceTickerInterests(owner: Pid, symbols: Set(String))
 
@@ -411,14 +402,6 @@ fn await_initial_connection(selector) {
 /// and schedules recovery when the current connection worker exits.
 fn handle_message(context: Context, state: State, message: Message) -> State {
   case message {
-    Subscribe(symbol) ->
-      add_interest(state, symbol)
-      |> send_ticker_changes(context, _)
-
-    Unsubscribe(symbol) ->
-      remove_interest(state, symbol)
-      |> send_ticker_changes(context, _)
-
     ReplaceTickerInterests(owner, symbols) ->
       replace_ticker_interests(state, owner, symbols)
       |> send_ticker_changes(context, _)
@@ -843,8 +826,9 @@ fn replace_ticker_interests(
   set.fold(set.difference(previous_symbols, symbols), state, remove_interest)
 }
 
-/// Counts a subscriber's interest even if the pair was delisted between lookup
-/// and `Subscribe`, so its matching `Unsubscribe` removes that same interest.
+/// Counts an owner's interest even if the pair was delisted between lookup
+/// and `ReplaceTickerInterests`, so removing that interest later decrements
+/// the same count.
 fn add_interest(state: State, symbol: String) -> State {
   let subscriptions =
     dict.upsert(state.subscriptions, symbol, fn(subscription) {
