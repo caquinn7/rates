@@ -104,7 +104,7 @@ fn fast_schedule(
   message: session.Message,
 ) -> fn() -> Nil {
   let scaled_delay_ms = case message {
-    session.GenerationEvent(_, session.TickerSendReady(_)) ->
+    session.GenerationEvent(_, session.TickerSendReady) ->
       int.max(5, delay_ms / 20)
     session.GenerationEvent(_, session.ReconnectDelayElapsed) ->
       int.max(1, delay_ms / 500)

@@ -5,7 +5,6 @@
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
-import gleam/erlang/reference.{type Reference}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -135,7 +134,7 @@ pub type Event {
   ReconnectDelayElapsed
 
   /// Lets a paced or rate-limited ticker send proceed.
-  TickerSendReady(Reference)
+  TickerSendReady
 
   /// The ticker request must have resolved every symbol by this deadline.
   TickerAcknowledgmentDeadline(Int)
@@ -216,47 +215,41 @@ type TickerStatus {
   Declined
 }
 
-/// Symbols still awaiting replies for one request on the current connection.
-type TickerBatch {
-  TickerBatch(
+/// Cumulative outcome of replies received for the active ticker batch.
+type TickerBatchOutcome {
+  BatchSucceeded
+  BatchRejected
+  BatchRateLimited(affected: Int)
+}
+
+/// Lifecycle of the single ticker subscribe or unsubscribe batch allowed at a
+/// time on the current connection.
+type TickerRequestState {
+  /// Allows the next eligible ticker batch to be sent immediately.
+  TickerIdle
+
+  /// One ticker batch is awaiting replies and guarded by an acknowledgment
+  /// deadline.
+  TickerInFlight(
+    req_id: Int,
     method: Method,
     awaiting: Set(String),
     deadline: fn() -> Nil,
-    failed: Bool,
+    outcome: TickerBatchOutcome,
   )
-}
 
-/// Controls when the session can send its next ticker subscribe or unsubscribe
-/// request on the current connection.
-type TickerSendGate {
-  /// Allows the next eligible ticker request to be sent.
-  SendReady
-
-  /// Pauses ticker requests for the normal send interval or a rate-limit cooldown.
-  WaitingToSend(
-    /// Identifies this wait so the session can ignore expiry messages from
-    /// replaced timers.
-    wait_id: Reference,
-    /// Cancels the wait when it is replaced or the connection closes.
-    cancel: fn() -> Nil,
-    /// Whether the wait is a rate-limit cooldown. Further rate-limit rejections
-    /// share the active cooldown.
-    cooling_down: Bool,
-  )
+  /// Pauses the next ticker batch for the normal send interval or a rate-limit
+  /// cooldown after the previous batch settled.
+  TickerWaiting(cancel: fn() -> Nil)
 }
 
 /// Ticker request state for the current WebSocket connection.
 type TickerRequests {
   TickerRequests(
-    /// Batches still awaiting symbol replies, keyed by request ID.
-    pending: Dict(Int, TickerBatch),
-    /// Whether ticker requests can be sent or are waiting for a timer.
-    gate: TickerSendGate,
+    /// Current state of the single-batch ticker request state machine.
+    state: TickerRequestState,
     /// Duration in milliseconds to use when the next cooldown starts.
     next_cooldown_ms: Int,
-    /// The lowest request ID whose batch can reset backoff by completing
-    /// successfully. Set when cooldown starts and cleared when backoff resets.
-    retry_from: Option(Int),
   )
 }
 
@@ -296,6 +289,8 @@ type State {
     retry_delay_ms: Int,
     /// ID for the next ticker request. The sequence spans reconnects.
     next_request_id: Int,
+    /// In-flight ticker batch, send pacing/cooldown timer, and rate-limit
+    /// backoff for the current connection. Reset on disconnect.
     ticker_requests: TickerRequests,
     /// Monotonic timestamp in milliseconds when the current outage began.
     /// Cleared when the connection becomes ready.
@@ -512,32 +507,32 @@ fn handle_event(context: Context, state: State, event: Event) -> State {
       State(..state, generation:, phase: Connecting(worker), phase_timer: None)
     }
 
-    TickerSendReady(wait_id), Ready(_, _) -> {
+    TickerSendReady, Ready(_, _) -> {
       let requests = state.ticker_requests
-      case requests.gate {
-        WaitingToSend(current_wait_id, _, _) if current_wait_id == wait_id ->
-          State(
-            ..state,
-            ticker_requests: TickerRequests(..requests, gate: SendReady),
+      case requests.state {
+        TickerWaiting(_) ->
+          send_ticker_changes(
+            context,
+            State(
+              ..state,
+              ticker_requests: TickerRequests(..requests, state: TickerIdle),
+            ),
           )
-          |> send_ticker_changes(context, _)
         _ -> state
       }
     }
 
-    TickerAcknowledgmentDeadline(req_id), Ready(_, _) -> {
-      use <- bool.guard(
-        !dict.has_key(state.ticker_requests.pending, req_id),
-        state,
-      )
-
-      disconnect(
-        context,
-        state,
-        "Kraken ticker acknowledgment deadline exceeded for request "
-          <> int.to_string(req_id),
-      )
-    }
+    TickerAcknowledgmentDeadline(req_id), Ready(_, _) ->
+      case state.ticker_requests.state {
+        TickerInFlight(current_req_id, ..) if current_req_id == req_id ->
+          disconnect(
+            context,
+            state,
+            "Kraken ticker acknowledgment deadline exceeded for request "
+              <> int.to_string(req_id),
+          )
+        _ -> state
+      }
 
     _, _ -> state
   }
@@ -864,7 +859,7 @@ fn put_subscription(
 }
 
 fn new_ticker_requests() -> TickerRequests {
-  TickerRequests(dict.new(), SendReady, ticker_cooldown_base_ms, None)
+  TickerRequests(state: TickerIdle, next_cooldown_ms: ticker_cooldown_base_ms)
 }
 
 /// Compares current eligible interest with Kraken's last confirmed state.
@@ -882,8 +877,8 @@ fn ticker_changes(state: State) -> #(List(String), List(String)) {
 }
 
 fn send_ticker_changes(context: Context, state: State) -> State {
-  case state.phase, state.ticker_requests.gate {
-    Ready(_, socket), SendReady -> {
+  case state.phase, state.ticker_requests.state {
+    Ready(_, socket), TickerIdle -> {
       case ticker_changes(state) {
         #([], []) -> state
         #([], removes) ->
@@ -933,14 +928,15 @@ fn send_ticker_batch(
     next_request_id: req_id + 1,
     ticker_requests: TickerRequests(
       ..requests,
-      pending: dict.insert(
-        requests.pending,
-        req_id,
-        TickerBatch(method:, awaiting:, deadline:, failed: False),
+      state: TickerInFlight(
+        req_id:,
+        method:,
+        awaiting:,
+        deadline:,
+        outcome: BatchSucceeded,
       ),
     ),
   )
-  |> wait_for_ticker_send(context, _, ticker_send_interval_ms, False)
 }
 
 fn update_ticker_status(
@@ -964,7 +960,7 @@ fn update_ticker_status(
   })
 }
 
-/// Resolves only the matching members of the batch. A failure without a
+/// Resolves only the matching members of the active batch. A failure without a
 /// symbol applies to the portion that has not yet received a reply.
 fn settle_ticker_reply(
   context: Context,
@@ -975,30 +971,16 @@ fn settle_ticker_reply(
   reply: Result(Nil, Rejection),
 ) -> State {
   let requests = state.ticker_requests
-  case dict.get(requests.pending, req_id) {
-    Ok(batch) if batch.method == method -> {
+  case requests.state {
+    TickerInFlight(current_req_id, current_method, awaiting, deadline, outcome)
+      if current_req_id == req_id && current_method == method
+    -> {
       let affected = case symbol {
-        Some(symbol) ->
-          set.intersection(batch.awaiting, set.from_list([symbol]))
-        None -> batch.awaiting
+        Some(symbol) -> set.intersection(awaiting, set.from_list([symbol]))
+        None -> awaiting
       }
       use <- bool.guard(set.is_empty(affected), state)
 
-      let failed = case reply {
-        Error(RateLimited) | Error(OtherRejection(_)) -> True
-        _ -> batch.failed
-      }
-
-      let state =
-        record_ticker_reply(
-          state,
-          req_id,
-          TickerBatch(
-            ..batch,
-            awaiting: set.difference(batch.awaiting, affected),
-            failed:,
-          ),
-        )
       let state =
         update_ticker_status(state, affected, fn(status) {
           case method, reply, status {
@@ -1014,17 +996,7 @@ fn settle_ticker_reply(
           }
         })
 
-      case reply {
-        Ok(Nil) | Error(AlreadyUnsubscribed) ->
-          send_ticker_changes(context, state)
-        Error(RateLimited) ->
-          begin_ticker_cooldown(
-            context,
-            state,
-            method,
-            req_id,
-            set.size(affected),
-          )
+      let disconnect_reason = case reply {
         Error(OtherRejection(reason)) -> {
           context.logger
           |> logger.with("generation", int.to_string(state.generation))
@@ -1040,12 +1012,38 @@ fn settle_ticker_reply(
 
           case method == request.Unsubscribe && affected_ticker_needs_removal {
             True ->
-              disconnect(
-                context,
-                state,
-                "Kraken rejected a required ticker unsubscribe: " <> reason,
+              Some("Kraken rejected a required ticker unsubscribe: " <> reason)
+            False -> None
+          }
+        }
+        _ -> None
+      }
+
+      case disconnect_reason {
+        Some(reason) -> disconnect(context, state, reason)
+        None -> {
+          let outcome = merge_batch_outcome(outcome, reply, set.size(affected))
+          let remaining = set.difference(awaiting, affected)
+
+          case set.is_empty(remaining) {
+            True -> {
+              deadline()
+              finish_ticker_batch(context, state, method, req_id, outcome)
+            }
+            False ->
+              State(
+                ..state,
+                ticker_requests: TickerRequests(
+                  ..requests,
+                  state: TickerInFlight(
+                    req_id:,
+                    method:,
+                    awaiting: remaining,
+                    deadline:,
+                    outcome:,
+                  ),
+                ),
               )
-            False -> send_ticker_changes(context, state)
           }
         }
       }
@@ -1054,46 +1052,35 @@ fn settle_ticker_reply(
   }
 }
 
-fn record_ticker_reply(state: State, req_id: Int, batch: TickerBatch) -> State {
-  let requests = state.ticker_requests
-  let requests = case set.is_empty(batch.awaiting) {
-    True -> {
-      batch.deadline()
-      let requests =
-        TickerRequests(
-          ..requests,
-          pending: dict.delete(requests.pending, req_id),
-        )
-      case requests.retry_from {
-        Some(first_retry) if req_id >= first_retry && !batch.failed ->
-          TickerRequests(
-            ..requests,
-            next_cooldown_ms: ticker_cooldown_base_ms,
-            retry_from: None,
-          )
-        _ -> requests
-      }
-    }
-    False ->
-      TickerRequests(
-        ..requests,
-        pending: dict.insert(requests.pending, req_id, batch),
-      )
+fn merge_batch_outcome(
+  outcome: TickerBatchOutcome,
+  reply: Result(Nil, Rejection),
+  affected_count: Int,
+) -> TickerBatchOutcome {
+  case outcome, reply {
+    BatchRateLimited(previous), Error(RateLimited) ->
+      BatchRateLimited(previous + affected_count)
+    _, Error(RateLimited) -> BatchRateLimited(affected_count)
+    BatchRateLimited(_), _ -> outcome
+    _, Error(OtherRejection(_)) -> BatchRejected
+    BatchRejected, _ -> BatchRejected
+    BatchSucceeded, Ok(Nil) | BatchSucceeded, Error(AlreadyUnsubscribed) ->
+      BatchSucceeded
   }
-  State(..state, ticker_requests: requests)
 }
 
-fn begin_ticker_cooldown(
+fn finish_ticker_batch(
   context: Context,
   state: State,
   method: Method,
   req_id: Int,
-  affected: Int,
+  outcome: TickerBatchOutcome,
 ) -> State {
   let requests = state.ticker_requests
-  case requests.gate {
-    WaitingToSend(_, _, True) -> state
-    _ -> {
+  let #(delay_ms, next_cooldown_ms) = case outcome {
+    BatchSucceeded -> #(ticker_send_interval_ms, ticker_cooldown_base_ms)
+    BatchRejected -> #(ticker_send_interval_ms, requests.next_cooldown_ms)
+    BatchRateLimited(affected) -> {
       let delay = requests.next_cooldown_ms
       context.logger
       |> logger.with("generation", int.to_string(state.generation))
@@ -1103,49 +1090,26 @@ fn begin_ticker_cooldown(
       |> logger.with("retry_delay_ms", int.to_string(delay))
       |> logger.warning("Kraken ticker message rate exceeded")
 
-      State(
-        ..state,
-        ticker_requests: TickerRequests(
-          ..requests,
-          next_cooldown_ms: int.min(delay * 2, ticker_cooldown_max_ms),
-          retry_from: Some(state.next_request_id),
-        ),
-      )
-      |> wait_for_ticker_send(context, _, delay, True)
+      #(delay, int.min(delay * 2, ticker_cooldown_max_ms))
     }
   }
-}
 
-fn wait_for_ticker_send(
-  context: Context,
-  state: State,
-  delay_ms: Int,
-  cooling_down: Bool,
-) -> State {
-  let requests = state.ticker_requests
-  cancel_ticker_send(requests.gate)
-  let wait_id = reference.new()
-  let cancel =
-    schedule_event(context, state, delay_ms, TickerSendReady(wait_id))
+  let cancel = schedule_event(context, state, delay_ms, TickerSendReady)
   State(
     ..state,
     ticker_requests: TickerRequests(
-      ..requests,
-      gate: WaitingToSend(wait_id, cancel, cooling_down),
+      state: TickerWaiting(cancel),
+      next_cooldown_ms:,
     ),
   )
 }
 
 fn cancel_connection_timers(state: State) -> Nil {
   cancel_timer(state.phase_timer)
-  cancel_ticker_send(state.ticker_requests.gate)
-  dict.each(state.ticker_requests.pending, fn(_, batch) { batch.deadline() })
-}
-
-fn cancel_ticker_send(gate: TickerSendGate) -> Nil {
-  case gate {
-    SendReady -> Nil
-    WaitingToSend(_, cancel, _) -> cancel()
+  case state.ticker_requests.state {
+    TickerIdle -> Nil
+    TickerInFlight(deadline:, ..) -> deadline()
+    TickerWaiting(cancel) -> cancel()
   }
 }
 
