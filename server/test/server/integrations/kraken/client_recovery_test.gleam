@@ -140,7 +140,7 @@ pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
   let #(schedule, timers, _) =
     manual_schedule(base_cfg.schedule, fn(delay_ms, message) {
       case message {
-        GenerationEvent(_, TickerSendReady(_)) -> delay_ms >= 1000
+        GenerationEvent(_, TickerSendReady) -> delay_ms >= 1000
         _ -> False
       }
     })
@@ -217,7 +217,7 @@ pub fn subscribe_cooldown_retries_current_interests_after_mixed_replies_test() {
       0,
     )
   assert dict.get(fields, "retry_delay_ms") == Ok("1000")
-  assert dict.get(fields, "affected_symbols") == Ok("1")
+  assert dict.get(fields, "affected_symbols") == Ok("2")
   let initial_cooldown = unwrap(process.receive(timers, 1000))
   assert initial_cooldown.delay_ms == 1000
 
@@ -338,7 +338,7 @@ pub fn unsubscribe_cooldown_retries_only_symbols_without_new_interest_test() {
   let #(schedule, timers, _) =
     manual_schedule(base_cfg.schedule, fn(delay_ms, message) {
       case message {
-        GenerationEvent(_, TickerSendReady(_)) -> delay_ms >= 1000
+        GenerationEvent(_, TickerSendReady) -> delay_ms >= 1000
         _ -> False
       }
     })
@@ -467,8 +467,89 @@ pub fn missing_batch_acknowledgment_reconnects_despite_inbound_activity_test() {
   assert process.receive(fixture.opened, 0) == Error(Nil)
 }
 
-fn send_fixture_text(opened: kraken_fixture.Opened, text: String) -> Nil {
-  process.send(opened.control, kraken_fixture.Send(text))
+pub fn interest_changes_while_batch_in_flight_coalesce_after_settlement_test() {
+  use fixture, url <- kraken_fixture.with_server([kraken_fixture.ManualTickers])
+  use client, opened, _ <- kraken_fixture.with_client(
+    fixture,
+    url,
+    kraken_fixture.config(),
+  )
+  assert next_request(fixture, 0) == kraken_fixture.InstrumentSubscribe
+  send_fixture_text(
+    opened,
+    kraken_fixture.instrument_json("update", [
+      #("DOGE/USD", "online"),
+      #("SOL/USD", "online"),
+    ]),
+  )
+  await_pair(client.data.pair_store, "SOL/USD", True, 100)
+
+  let subject = client.data.subject
+  let owner = process.self()
+  set_interests(subject, owner, ["BTC/USD"])
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD"], first_id) =
+    next_request(fixture, 0)
+
+  set_interests(subject, owner, ["BTC/USD", "ETH/USD"])
+  set_interests(subject, owner, ["BTC/USD", "ETH/USD", "DOGE/USD"])
+  set_interests(subject, owner, ["BTC/USD", "ETH/USD", "SOL/USD"])
+  kraken_fixture.assert_no_ticker_request(fixture.requests, 30)
+
+  send_fixture_text(
+    opened,
+    kraken_fixture.ticker_confirmation_json("BTC/USD", first_id),
+  )
+  let assert kraken_fixture.TickerSubscribe(["ETH/USD", "SOL/USD"], second_id) =
+    next_request(fixture, 0)
+  assert second_id > first_id
+}
+
+pub fn partial_rate_limit_stays_in_flight_until_ack_deadline_reconnects_test() {
+  let base_cfg = kraken_fixture.config()
+  let #(schedule, timers, cancelled) =
+    manual_schedule(base_cfg.schedule, fn(_, message) {
+      case message {
+        GenerationEvent(_, TickerAcknowledgmentDeadline(_))
+        | GenerationEvent(_, TickerSendReady) -> True
+        _ -> False
+      }
+    })
+  let cfg = session.Config(..base_cfg, schedule:)
+  use fixture, url <- kraken_fixture.with_server([kraken_fixture.ManualTickers])
+  use client, first, ready <- kraken_fixture.with_client(fixture, url, cfg)
+  assert next_request(fixture, 0) == kraken_fixture.InstrumentSubscribe
+
+  let subject = client.data.subject
+  let owner = process.self()
+  set_interests(subject, owner, ["BTC/USD", "ETH/USD"])
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD", "ETH/USD"], original_id) =
+    next_request(fixture, 0)
+  let ack_timer = unwrap(process.receive(timers, 1000))
+  assert ack_timer.delay_ms == 5000
+
+  send_fixture_text(
+    first,
+    kraken_fixture.ticker_rejection_json(
+      "subscribe",
+      original_id,
+      Some("BTC/USD"),
+      "Exceeded msg rate",
+    ),
+  )
+  send_fixture_text(first, heartbeat)
+  assert process.receive(cancelled, 20) == Error(Nil)
+  assert process.receive(timers, 20) == Error(Nil)
+  kraken_fixture.assert_no_ticker_request(fixture.requests, 20)
+  assert process.receive(fixture.opened, 0) == Error(Nil)
+
+  ack_timer.fire()
+  let _ = kraken_fixture.await_open(fixture, 1)
+  let fields = kraken_fixture.await_ready(ready, client.pid, 1)
+  assert dict.get(fields, "restored_symbols") == Ok("2")
+  assert next_request(fixture, 1) == kraken_fixture.InstrumentSubscribe
+  let assert kraken_fixture.TickerSubscribe(["BTC/USD", "ETH/USD"], replay_id) =
+    next_request(fixture, 1)
+  assert replay_id > original_id
 }
 
 pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
@@ -886,6 +967,15 @@ pub fn releasing_pending_ticker_requires_fresh_confirmation_on_resubscribe_test(
 
   let subject = client.data.subject
   let owner = process.self()
+  use eth_owner <- with_owner
+  set_interests(subject, eth_owner, ["ETH/USD"])
+  let assert kraken_fixture.TickerSubscribe(["ETH/USD"], eth_id) =
+    next_request(fixture, 0)
+  send_fixture_text(
+    opened,
+    kraken_fixture.ticker_confirmation_json("ETH/USD", eth_id),
+  )
+
   set_interests(subject, owner, ["BTC/USD"])
   let assert kraken_fixture.TickerSubscribe(["BTC/USD"], old_id) =
     next_request(fixture, 0)
@@ -917,9 +1007,6 @@ pub fn releasing_pending_ticker_requires_fresh_confirmation_on_resubscribe_test(
   assert new_id > old_id
 
   // The ETH quote proves the session has processed the preceding BTC frames.
-  set_interests(subject, owner, ["BTC/USD", "ETH/USD"])
-  let assert kraken_fixture.TickerSubscribe(["ETH/USD"], eth_id) =
-    next_request(fixture, 0)
   process.send(
     opened.control,
     kraken_fixture.Send(kraken_fixture.ticker_confirmation_json(
@@ -930,13 +1017,6 @@ pub fn releasing_pending_ticker_requires_fresh_confirmation_on_resubscribe_test(
   process.send(
     opened.control,
     kraken_fixture.Send(kraken_fixture.ticker_json("BTC/USD", 999)),
-  )
-  process.send(
-    opened.control,
-    kraken_fixture.Send(kraken_fixture.ticker_confirmation_json(
-      "ETH/USD",
-      eth_id,
-    )),
   )
   process.send(
     opened.control,
@@ -1144,8 +1224,15 @@ pub fn relisting_restores_shared_interest_and_requires_fresh_confirmation_test()
   // The first BTC release keeps its shared ticker alive, so ETH is next.
   set_interests(client.data.subject, first_owner, [])
   set_interests(client.data.subject, third_owner, [])
-  let assert kraken_fixture.TickerUnsubscribe(["ETH/USD"], _) =
+  let assert kraken_fixture.TickerUnsubscribe(["ETH/USD"], eth_unsubscribe_id) =
     next_request(fixture, 0)
+  send_fixture_text(
+    opened,
+    kraken_fixture.ticker_unsubscribe_confirmation_json(
+      "ETH/USD",
+      eth_unsubscribe_id,
+    ),
+  )
 
   set_interests(client.data.subject, second_owner, [])
   let assert kraken_fixture.TickerUnsubscribe(["BTC/USD"], _) =
@@ -2074,6 +2161,10 @@ fn connection_worker(session_pid: Pid, owners: List(Pid)) -> Pid {
     monitored_processes(session_pid)
     |> list.filter(fn(pid) { !list.contains(owners, pid) })
   worker
+}
+
+fn send_fixture_text(opened: kraken_fixture.Opened, text: String) -> Nil {
+  process.send(opened.control, kraken_fixture.Send(text))
 }
 
 @external(erlang, "process_test_ffi", "monitored_processes")
