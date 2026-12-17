@@ -38,15 +38,10 @@ type SocketState {
   )
 }
 
-/// Transport handle passed to `SendText` while processing a request.
+/// Transport handle passed to the text sender callback while processing a request.
 pub opaque type TextSender {
   TextSender(stratus.Connection)
 }
-
-/// Sends encoded JSON using a transport handle, returning a failure
-/// description if writing fails. Tests can override this to inject send failures.
-pub type SendText =
-  fn(TextSender, String) -> Result(Nil, String)
 
 /// Notifications sent to the session about a connection attempt and its messages.
 pub type Event {
@@ -83,7 +78,7 @@ pub fn start(
   url: String,
   connect_timeout_ms: Int,
   inactivity_timeout_ms: Int,
-  send_text: SendText,
+  send_text: fn(TextSender, String) -> Result(Nil, String),
 ) -> Pid {
   process.spawn_unlinked(fn() {
     process.trap_exits(True)
@@ -101,9 +96,7 @@ pub fn start(
     {
       Ok(socket) -> {
         let socket_monitor = process.monitor(socket.pid)
-
         notify(Connected(Socket(socket.data)))
-
         await_shutdown(
           owner_monitor,
           socket_monitor,
@@ -112,12 +105,10 @@ pub fn start(
           logger,
         )
       }
-
       Error(reason) -> {
         logger
         |> logger.with("reason", reason)
         |> logger.warning("Kraken connection attempt failed")
-
         notify(Failed(reason))
       }
     }
@@ -128,7 +119,6 @@ pub fn start(
 /// Transport write errors are reported asynchronously through `Failed`.
 pub fn send(socket: Socket, message: KrakenRequest) -> Nil {
   let Socket(subject) = socket
-
   message
   |> SendRequest
   |> stratus.to_user_message
@@ -136,10 +126,9 @@ pub fn send(socket: Socket, message: KrakenRequest) -> Nil {
 }
 
 /// Sends a WebSocket text message using the adapter's transport.
-/// This is the default `SendText` implementation; errors become descriptions.
+/// Errors are converted into descriptions.
 pub fn send_text(sender: TextSender, text: String) -> Result(Nil, String) {
   let TextSender(conn) = sender
-
   conn
   |> stratus.send_text_message(text)
   |> result.map_error(string.inspect)
@@ -155,7 +144,7 @@ fn connect(
   inactivity_timeout_ms: Int,
   notify: fn(Event) -> Nil,
   logger: Logger,
-  send_text: SendText,
+  send_text: fn(TextSender, String) -> Result(Nil, String),
 ) -> Result(
   actor.Started(Subject(stratus.InternalMessage(SocketMessage))),
   String,
@@ -211,7 +200,7 @@ fn handle_message(
   conn: stratus.Connection,
   notify: fn(Event) -> Nil,
   logger: Logger,
-  send_text: SendText,
+  send_text: fn(TextSender, String) -> Result(Nil, String),
   inactivity_timeout_ms: Int,
 ) -> stratus.Next(SocketState, SocketMessage) {
   case message {

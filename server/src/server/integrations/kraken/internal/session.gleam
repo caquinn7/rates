@@ -13,7 +13,7 @@ import gleam/otp/actor
 import gleam/result
 import gleam/set.{type Set}
 import gleam/string
-import server/integrations/kraken/internal/connection.{type SendText}
+import server/integrations/kraken/internal/connection
 import server/integrations/kraken/internal/request.{
   type Method, Instruments, KrakenRequest, Tickers,
 }
@@ -65,7 +65,7 @@ pub type Config {
     schedule: fn(Int, Subject(Message), Message) -> fn() -> Nil,
     /// Sends encoded Kraken JSON as a WebSocket text message. Returning an error
     /// closes the socket and triggers reconnection. Injectable for transport tests.
-    send_text: SendText,
+    send_text: fn(connection.TextSender, String) -> Result(Nil, String),
   )
 }
 

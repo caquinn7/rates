@@ -442,6 +442,7 @@ pub fn missing_batch_acknowledgment_reconnects_despite_inbound_activity_test() {
   send_fixture_text(first, heartbeat)
   send_fixture_text(first, heartbeat)
   assert process.receive(cancelled, 20) == Error(Nil)
+  assert process.receive(timers, 0) == Error(Nil)
   assert process.receive(fixture.opened, 0) == Error(Nil)
   ack_timer.fire()
 
@@ -1290,6 +1291,40 @@ pub fn supervisor_shutdown_stops_active_worker_and_exits_with_shutdown_test() {
   assert decode.run(reason, atom.decoder()) == Ok(shutdown)
   assert !process.is_alive(worker)
   await_dead(socket, 150)
+}
+
+pub fn supervisor_shutdown_cancels_pending_reconnect_timer_test() {
+  let base_cfg = kraken_fixture.config()
+  let #(schedule, reconnect_timers, cancelled) =
+    manual_schedule(base_cfg.schedule, fn(_, message) {
+      case message {
+        GenerationEvent(_, ReconnectDelayElapsed) -> True
+        _ -> False
+      }
+    })
+  let cfg = session.Config(..base_cfg, schedule:)
+
+  use fixture, url <- kraken_fixture.with_server([])
+  use client, first, _ <- kraken_fixture.with_client(fixture, url, cfg)
+
+  process.send(first.control, kraken_fixture.Close)
+  let reconnect = unwrap(process.receive(reconnect_timers, 1000))
+  assert reconnect.delay_ms == 5000
+
+  process.unlink(client.pid)
+  let monitor = process.monitor(client.pid)
+  let shutdown = atom.create("shutdown")
+  process.send_abnormal_exit(client.pid, shutdown)
+
+  let down =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down })
+    |> process.selector_receive(1000)
+
+  let assert Ok(process.ProcessDown(_, _, process.Abnormal(reason))) = down
+  assert decode.run(reason, atom.decoder()) == Ok(shutdown)
+  assert process.receive(cancelled, 1000) == Ok(Nil)
+  assert process.receive(fixture.opened, 0) == Error(Nil)
 }
 
 pub fn kraken_interface_releases_ticker_interest_when_subscriber_exits_test() {

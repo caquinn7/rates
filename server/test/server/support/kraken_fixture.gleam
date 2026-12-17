@@ -89,7 +89,7 @@ type NextAttempt {
   )
 }
 
-/// Default timeouts and deterministic backoff for the fixture client.
+/// Deterministic jitter and fast scheduling for the fixture client.
 pub fn config() -> session.Config {
   session.Config(
     ..session.default_config(),
