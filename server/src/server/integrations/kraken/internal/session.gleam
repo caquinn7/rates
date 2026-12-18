@@ -6,7 +6,6 @@ import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
-import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
@@ -17,9 +16,12 @@ import server/integrations/kraken/internal/request.{
   type Method, Instruments, KrakenRequest, Tickers,
 }
 import server/integrations/kraken/internal/response.{
-  type InstrumentPair, type KrakenResponse, type Rejection, AlreadyUnsubscribed,
-  InstrumentSnapshot, InstrumentUpdate, OtherRejection, RateLimited,
+  type KrakenResponse, type Rejection, InstrumentSnapshot, InstrumentUpdate,
   SubscriptionRejected, TickerAcknowledged, TickerResponse,
+}
+import server/integrations/kraken/internal/subscriptions.{
+  type PairChanges, type Subscriptions, BatchRequest, Disconnect, NoAction,
+  PairChanges, RateLimitLog, RejectionLog, ReplyResult, WaitToSend,
 }
 import server/integrations/kraken/pair_store.{type PairStore}
 import server/integrations/kraken/price_store.{type PriceStore}
@@ -37,14 +39,6 @@ const stable_connection_ms = 60_000
 const retry_base_ms = 5000
 
 const retry_max_ms = 60_000
-
-const ticker_send_interval_ms = 100
-
-const ticker_ack_timeout_ms = 5000
-
-const ticker_cooldown_base_ms = 1000
-
-const ticker_cooldown_max_ms = 30_000
 
 /// Timing and transport settings for the Kraken session.
 ///
@@ -190,69 +184,6 @@ pub type SessionHandle {
   )
 }
 
-/// Client interest and the current upstream status for one ticker.
-type TickerSubscription {
-  TickerSubscription(
-    /// Number of clients interested in this symbol. Upstream state can outlive
-    /// the final reference until the ticker is removed.
-    reference_count: Int,
-    status: TickerStatus,
-  )
-}
-
-/// The upstream subscription state for a ticker on the current connection.
-type TickerStatus {
-  /// The symbol has no upstream subscription or outstanding request.
-  Idle
-  /// The subscribe request awaits a reply. If the pair relisted after the
-  /// request was sent, a rejection lets the session try again.
-  Subscribing(relisted: Bool)
-  /// Kraken has acknowledged the subscription.
-  Confirmed
-  /// The ticker still exists upstream while its removal awaits a reply.
-  Unsubscribing
-  /// Kraken rejected the subscribe. Retry after interest or eligibility changes.
-  Declined
-}
-
-/// Cumulative outcome of replies received for the active ticker batch.
-type TickerBatchOutcome {
-  BatchSucceeded
-  BatchRejected
-  BatchRateLimited(affected: Int)
-}
-
-/// Lifecycle of the single ticker subscribe or unsubscribe batch allowed at a
-/// time on the current connection.
-type TickerRequestState {
-  /// Allows the next eligible ticker batch to be sent immediately.
-  TickerIdle
-
-  /// One ticker batch is awaiting replies and guarded by an acknowledgment
-  /// deadline.
-  TickerInFlight(
-    req_id: Int,
-    method: Method,
-    awaiting: Set(String),
-    deadline: fn() -> Nil,
-    outcome: TickerBatchOutcome,
-  )
-
-  /// Pauses the next ticker batch for the normal send interval or a rate-limit
-  /// cooldown after the previous batch settled.
-  TickerWaiting(cancel: fn() -> Nil)
-}
-
-/// Ticker request state for the current WebSocket connection.
-type TickerRequests {
-  TickerRequests(
-    /// Current state of the single-batch ticker request state machine.
-    state: TickerRequestState,
-    /// Duration in milliseconds to use when the next cooldown starts.
-    next_cooldown_ms: Int,
-  )
-}
-
 /// Tracks one process's contribution to the shared ticker subscriptions.
 type OwnedInterest {
   OwnedInterest(
@@ -275,23 +206,17 @@ type State {
     phase: Phase,
     /// Zero-based connection attempt number used to discard stale events.
     generation: Int,
-    /// Eligible symbols from the latest instrument data, kept across reconnects.
-    /// `None` until the first instrument snapshot.
-    supported_symbols: Option(Set(String)),
-    /// Client interest and upstream status, keyed by symbol.
-    subscriptions: Dict(String, TickerSubscription),
+    /// Pure ticker subscription, pair membership, and batching state machine.
+    subscriptions: Subscriptions,
     /// References released automatically when their owning process exits.
     owned_interests: Dict(Pid, OwnedInterest),
     /// Snapshot deadline during discovery, backoff reset timer while ready, or
     /// reconnect delay timer while waiting to reconnect.
     phase_timer: Option(fn() -> Nil),
+    /// Active ticker acknowledgment deadline or send/cooldown timer.
+    ticker_timer: Option(fn() -> Nil),
     /// Delay before the next reconnect attempt, in milliseconds before jitter.
     retry_delay_ms: Int,
-    /// ID for the next ticker request. The sequence spans reconnects.
-    next_request_id: Int,
-    /// In-flight ticker batch, send pacing/cooldown timer, and rate-limit
-    /// backoff for the current connection. Reset on disconnect.
-    ticker_requests: TickerRequests,
     /// Monotonic timestamp in milliseconds when the current outage began.
     /// Cleared when the connection becomes ready.
     disconnected_at: Option(Int),
@@ -348,13 +273,11 @@ pub fn start(
         pair_store:,
         phase: Connecting(worker),
         generation: 0,
-        supported_symbols: None,
-        subscriptions: dict.new(),
+        subscriptions: subscriptions.new(),
         owned_interests: dict.new(),
         phase_timer: None,
+        ticker_timer: None,
         retry_delay_ms: retry_base_ms,
-        next_request_id: 0,
-        ticker_requests: new_ticker_requests(),
         disconnected_at: None,
       )
 
@@ -507,31 +430,18 @@ fn handle_event(context: Context, state: State, event: Event) -> State {
       State(..state, generation:, phase: Connecting(worker), phase_timer: None)
     }
 
-    TickerSendReady, Ready(_, _) -> {
-      let requests = state.ticker_requests
-      case requests.state {
-        TickerWaiting(_) ->
-          send_ticker_changes(
-            context,
-            State(
-              ..state,
-              ticker_requests: TickerRequests(..requests, state: TickerIdle),
-            ),
-          )
-        _ -> state
+    TickerSendReady, Ready(_, _) ->
+      case subscriptions.send_ready(state.subscriptions) {
+        Some(subscriptions) ->
+          State(..state, subscriptions:, ticker_timer: None)
+          |> send_ticker_changes(context, _)
+        None -> state
       }
-    }
 
-    TickerAcknowledgmentDeadline(req_id), Ready(_, _) ->
-      case state.ticker_requests.state {
-        TickerInFlight(current_req_id, ..) if current_req_id == req_id ->
-          disconnect(
-            context,
-            state,
-            "Kraken ticker acknowledgment deadline exceeded for request "
-              <> int.to_string(req_id),
-          )
-        _ -> state
+    TickerAcknowledgmentDeadline(request_id), Ready(_, _) ->
+      case subscriptions.ack_deadline_expired(state.subscriptions, request_id) {
+        Some(reason) -> disconnect(context, state, reason)
+        None -> state
       }
 
     _, _ -> state
@@ -545,31 +455,59 @@ fn receive_message(
 ) -> State {
   case message, state.phase {
     InstrumentSnapshot(instruments), Discovering(worker, socket) -> {
-      let symbols = list.fold(instruments, set.new(), apply_instrument)
-      finish_discovery(context, replace_pairs(state, symbols), worker, socket)
+      let #(subscriptions, changes) =
+        subscriptions.apply_instrument_snapshot(
+          state.subscriptions,
+          instruments,
+        )
+      apply_pair_changes(state, changes)
+      finish_discovery(context, State(..state, subscriptions:), worker, socket)
     }
 
-    InstrumentSnapshot(instruments), Ready(_, _) ->
-      replace_pairs(state, list.fold(instruments, set.new(), apply_instrument))
+    InstrumentSnapshot(instruments), Ready(_, _) -> {
+      let #(subscriptions, changes) =
+        subscriptions.apply_instrument_snapshot(
+          state.subscriptions,
+          instruments,
+        )
+      apply_pair_changes(state, changes)
+      State(..state, subscriptions:)
       |> send_ticker_changes(context, _)
+    }
 
     InstrumentUpdate(instruments), Ready(_, _) -> {
-      let current = option.unwrap(state.supported_symbols, set.new())
-      replace_pairs(state, list.fold(instruments, current, apply_instrument))
+      let #(subscriptions, changes) =
+        subscriptions.apply_instrument_update(state.subscriptions, instruments)
+      apply_pair_changes(state, changes)
+      State(..state, subscriptions:)
       |> send_ticker_changes(context, _)
     }
 
-    TickerAcknowledged(method, symbol, req_id), Ready(_, _) ->
-      settle_ticker_reply(context, state, method, req_id, Some(symbol), Ok(Nil))
+    TickerAcknowledged(method, symbol, request_id), Ready(_, _) ->
+      settle_ticker_reply(
+        context,
+        state,
+        method,
+        request_id,
+        Some(symbol),
+        Ok(Nil),
+      )
 
-    SubscriptionRejected(method, Some(req_id), symbol, reason), Ready(_, _) ->
-      settle_ticker_reply(context, state, method, req_id, symbol, Error(reason))
+    SubscriptionRejected(method, Some(request_id), symbol, reason), Ready(_, _)
+    ->
+      settle_ticker_reply(
+        context,
+        state,
+        method,
+        request_id,
+        symbol,
+        Error(reason),
+      )
 
     TickerResponse(symbol, price, timestamp), Ready(_, _) -> {
-      case supports(state, symbol), dict.get(state.subscriptions, symbol) {
-        True, Ok(TickerSubscription(count, Confirmed)) if count > 0 ->
-          price_store.insert(state.price_store, symbol, price, timestamp)
-        _, _ -> Nil
+      case subscriptions.accepts_price(state.subscriptions, symbol) {
+        True -> price_store.insert(state.price_store, symbol, price, timestamp)
+        False -> Nil
       }
       state
     }
@@ -639,7 +577,8 @@ fn finish_discovery(
   socket: connection.Socket,
 ) -> State {
   let state = State(..state, phase: Ready(worker, socket))
-  let #(replay_symbols, _) = ticker_changes(state)
+  let restored_symbols =
+    subscriptions.pending_subscribe_count(state.subscriptions)
 
   cancel_timer(state.phase_timer)
 
@@ -658,7 +597,7 @@ fn finish_discovery(
   context.logger
   |> logger.with("generation", int.to_string(state.generation))
   |> logger.with("downtime_ms", int.to_string(downtime_ms))
-  |> logger.with("restored_symbols", int.to_string(list.length(replay_symbols)))
+  |> logger.with("restored_symbols", int.to_string(restored_symbols))
   |> logger.info("Kraken connection ready")
 
   State(..state, disconnected_at: None, phase_timer: Some(stability_timer))
@@ -689,20 +628,13 @@ fn disconnect(context: Context, state: State, reason: String) -> State {
         state.disconnected_at
         |> option.lazy_or(fn() { Some(time.monotonic_time_ms()) })
 
-      let subscriptions =
-        state.subscriptions
-        |> dict.filter(fn(_, subscription) { subscription.reference_count > 0 })
-        |> dict.map_values(fn(_, subscription) {
-          TickerSubscription(..subscription, status: Idle)
-        })
-
       State(
         ..state,
         phase: Stopping(worker),
         phase_timer: None,
+        ticker_timer: None,
         disconnected_at:,
-        subscriptions:,
-        ticker_requests: new_ticker_requests(),
+        subscriptions: subscriptions.reset_connection(state.subscriptions),
       )
     }
   }
@@ -730,49 +662,15 @@ fn schedule_reconnect(context: Context, state: State) -> State {
   )
 }
 
-/// Publishes the first pair registry and subsequent membership changes.
-/// Evicts cached prices for removed pairs before changing published membership.
-/// Interest survives pair removal. A relisted pair can be subscribed again
-/// even if Kraken declined a previous request for it.
-fn replace_pairs(state: State, symbols: Set(String)) -> State {
-  // Metadata-only updates leave membership alone.
-  use <- bool.guard(state.supported_symbols == Some(symbols), state)
-
-  let previous = option.unwrap(state.supported_symbols, set.new())
-  let added = set.difference(symbols, previous)
-  let removed = set.difference(previous, symbols)
-
-  // Readers can still see removed symbols until membership is updated.
-  set.each(removed, price_store.delete_price(state.price_store, _))
-
-  let state =
-    update_ticker_status(state, added, fn(status) {
-      case status {
-        Declined -> Idle
-        Subscribing(_) -> Subscribing(relisted: True)
-        _ -> status
-      }
-    })
-
-  pair_store.apply_changes(state.pair_store, added:, removed:)
-  State(..state, supported_symbols: Some(symbols))
-}
-
-/// Applies one pair from a snapshot or update to the set of supported symbols.
-/// Removes the pair for `delisted` and includes it for every other status.
-fn apply_instrument(symbols: Set(String), pair: InstrumentPair) -> Set(String) {
-  case pair.status {
-    "delisted" -> set.delete(symbols, pair.symbol)
-    _ -> set.insert(symbols, pair.symbol)
-  }
-}
-
-/// Checks whether a symbol belongs to the latest known pair registry.
-/// Returns `False` before the first snapshot.
-fn supports(state: State, symbol: String) -> Bool {
-  case state.supported_symbols {
-    Some(symbols) -> set.contains(symbols, symbol)
-    None -> False
+/// Evicts cached prices for removed pairs before updating published membership.
+fn apply_pair_changes(state: State, changes: Option(PairChanges)) -> Nil {
+  case changes {
+    Some(PairChanges(added:, removed:)) -> {
+      // Readers can still see removed symbols until membership is updated.
+      set.each(removed, price_store.delete_price(state.price_store, _))
+      pair_store.apply_changes(state.pair_store, added:, removed:)
+    }
+    None -> Nil
   }
 }
 
@@ -815,302 +713,105 @@ fn replace_ticker_interests(
       )
   }
 
-  let state = State(..state, owned_interests:)
-  let state =
-    set.fold(set.difference(symbols, previous_symbols), state, add_interest)
-  set.fold(set.difference(previous_symbols, symbols), state, remove_interest)
-}
-
-/// Counts an owner's interest even if the pair was delisted between lookup
-/// and `ReplaceTickerInterests`, so removing that interest later decrements
-/// the same count.
-fn add_interest(state: State, symbol: String) -> State {
   let subscriptions =
-    dict.upsert(state.subscriptions, symbol, fn(subscription) {
-      case subscription {
-        Some(TickerSubscription(count, status)) ->
-          TickerSubscription(count + 1, status)
-        None -> TickerSubscription(1, Idle)
-      }
-    })
+    subscriptions.apply_interest_changes(
+      state.subscriptions,
+      added: set.difference(symbols, previous_symbols),
+      removed: set.difference(previous_symbols, symbols),
+    )
 
-  State(..state, subscriptions:)
+  State(..state, owned_interests:, subscriptions:)
 }
 
-fn remove_interest(state: State, symbol: String) -> State {
-  case dict.get(state.subscriptions, symbol) {
-    Ok(TickerSubscription(count, status)) if count > 0 ->
-      put_subscription(state, symbol, TickerSubscription(count - 1, status))
+fn send_ticker_changes(context: Context, state: State) -> State {
+  case state.phase {
+    Ready(_, socket) ->
+      case subscriptions.next_batch(state.subscriptions) {
+        #(
+          subscriptions,
+          Some(BatchRequest(request_id:, method:, symbols:, ack_timeout_ms:)),
+        ) -> {
+          connection.send(
+            socket,
+            KrakenRequest(method, Tickers(symbols), Some(request_id)),
+          )
+          let deadline =
+            schedule_event(
+              context,
+              state,
+              ack_timeout_ms,
+              TickerAcknowledgmentDeadline(request_id),
+            )
+          State(..state, subscriptions:, ticker_timer: Some(deadline))
+        }
+        #(_, None) -> state
+      }
     _ -> state
   }
 }
 
-fn put_subscription(
-  state: State,
-  symbol: String,
-  subscription: TickerSubscription,
-) -> State {
-  let subscriptions = case subscription {
-    TickerSubscription(0, Idle) | TickerSubscription(0, Declined) ->
-      dict.delete(state.subscriptions, symbol)
-    _ -> dict.insert(state.subscriptions, symbol, subscription)
-  }
-  State(..state, subscriptions:)
-}
-
-fn new_ticker_requests() -> TickerRequests {
-  TickerRequests(state: TickerIdle, next_cooldown_ms: ticker_cooldown_base_ms)
-}
-
-/// Compares current eligible interest with Kraken's last confirmed state.
-/// An in-flight operation settles before another can be sent for that symbol.
-fn ticker_changes(state: State) -> #(List(String), List(String)) {
-  dict.fold(state.subscriptions, #([], []), fn(changes, symbol, subscription) {
-    let #(adds, removes) = changes
-    let wanted = subscription.reference_count > 0 && supports(state, symbol)
-    case subscription.status, wanted {
-      Idle, True -> #([symbol, ..adds], removes)
-      Confirmed, False -> #(adds, [symbol, ..removes])
-      _, _ -> changes
-    }
-  })
-}
-
-fn send_ticker_changes(context: Context, state: State) -> State {
-  case state.phase, state.ticker_requests.state {
-    Ready(_, socket), TickerIdle -> {
-      case ticker_changes(state) {
-        #([], []) -> state
-        #([], removes) ->
-          send_ticker_batch(
-            context,
-            state,
-            socket,
-            request.Unsubscribe,
-            removes,
-          )
-        #(adds, _) ->
-          send_ticker_batch(context, state, socket, request.Subscribe, adds)
-      }
-    }
-    _, _ -> state
-  }
-}
-
-fn send_ticker_batch(
-  context: Context,
-  state: State,
-  socket: connection.Socket,
-  method: Method,
-  symbols: List(String),
-) -> State {
-  let req_id = state.next_request_id
-  let symbols = list.sort(symbols, string.compare)
-  connection.send(socket, KrakenRequest(method, Tickers(symbols), Some(req_id)))
-
-  let deadline =
-    schedule_event(
-      context,
-      state,
-      ticker_ack_timeout_ms,
-      TickerAcknowledgmentDeadline(req_id),
-    )
-  let status = case method {
-    request.Subscribe -> Subscribing(relisted: False)
-    request.Unsubscribe -> Unsubscribing
-  }
-  let awaiting = set.from_list(symbols)
-  let state = update_ticker_status(state, awaiting, fn(_) { status })
-  let requests = state.ticker_requests
-
-  State(
-    ..state,
-    next_request_id: req_id + 1,
-    ticker_requests: TickerRequests(
-      ..requests,
-      state: TickerInFlight(
-        req_id:,
-        method:,
-        awaiting:,
-        deadline:,
-        outcome: BatchSucceeded,
-      ),
-    ),
-  )
-}
-
-fn update_ticker_status(
-  state: State,
-  symbols: Set(String),
-  update: fn(TickerStatus) -> TickerStatus,
-) -> State {
-  set.fold(symbols, state, fn(state, symbol) {
-    case dict.get(state.subscriptions, symbol) {
-      Ok(subscription) ->
-        put_subscription(
-          state,
-          symbol,
-          TickerSubscription(
-            ..subscription,
-            status: update(subscription.status),
-          ),
-        )
-      Error(Nil) -> state
-    }
-  })
-}
-
-/// Resolves only the matching members of the active batch. A failure without a
-/// symbol applies to the portion that has not yet received a reply.
 fn settle_ticker_reply(
   context: Context,
   state: State,
   method: Method,
-  req_id: Int,
+  request_id: Int,
   symbol: Option(String),
   reply: Result(Nil, Rejection),
 ) -> State {
-  let requests = state.ticker_requests
-  case requests.state {
-    TickerInFlight(current_req_id, current_method, awaiting, deadline, outcome)
-      if current_req_id == req_id && current_method == method
-    -> {
-      let affected = case symbol {
-        Some(symbol) -> set.intersection(awaiting, set.from_list([symbol]))
-        None -> awaiting
-      }
-      use <- bool.guard(set.is_empty(affected), state)
+  let ReplyResult(subscriptions:, rejected:, action:) =
+    subscriptions.settle_reply(
+      state.subscriptions,
+      method,
+      request_id,
+      symbol,
+      reply,
+    )
 
-      let state =
-        update_ticker_status(state, affected, fn(status) {
-          case method, reply, status {
-            request.Subscribe, Ok(Nil), _ -> Confirmed
-            request.Subscribe, Error(RateLimited), _
-            | request.Subscribe, Error(_), Subscribing(relisted: True)
-            -> Idle
-            request.Subscribe, Error(_), _ -> Declined
-            request.Unsubscribe, Ok(Nil), _
-            | request.Unsubscribe, Error(AlreadyUnsubscribed), _
-            -> Idle
-            request.Unsubscribe, Error(_), _ -> Confirmed
-          }
-        })
-
-      let disconnect_reason = case reply {
-        Error(OtherRejection(reason)) -> {
-          context.logger
-          |> logger.with("generation", int.to_string(state.generation))
-          |> logger.with("operation", string.inspect(method))
-          |> logger.with("request_id", int.to_string(req_id))
-          |> logger.with("affected_symbols", int.to_string(set.size(affected)))
-          |> logger.with("reason", reason)
-          |> logger.warning("Kraken rejected ticker request")
-
-          let #(_, removals) = ticker_changes(state)
-          let affected_ticker_needs_removal =
-            list.any(removals, set.contains(affected, _))
-
-          case method == request.Unsubscribe && affected_ticker_needs_removal {
-            True ->
-              Some("Kraken rejected a required ticker unsubscribe: " <> reason)
-            False -> None
-          }
-        }
-        _ -> None
-      }
-
-      case disconnect_reason {
-        Some(reason) -> disconnect(context, state, reason)
-        None -> {
-          let outcome = merge_batch_outcome(outcome, reply, set.size(affected))
-          let remaining = set.difference(awaiting, affected)
-
-          case set.is_empty(remaining) {
-            True -> {
-              deadline()
-              finish_ticker_batch(context, state, method, req_id, outcome)
-            }
-            False ->
-              State(
-                ..state,
-                ticker_requests: TickerRequests(
-                  ..requests,
-                  state: TickerInFlight(
-                    req_id:,
-                    method:,
-                    awaiting: remaining,
-                    deadline:,
-                    outcome:,
-                  ),
-                ),
-              )
-          }
-        }
-      }
-    }
-    _ -> state
-  }
-}
-
-fn merge_batch_outcome(
-  outcome: TickerBatchOutcome,
-  reply: Result(Nil, Rejection),
-  affected_count: Int,
-) -> TickerBatchOutcome {
-  case outcome, reply {
-    BatchRateLimited(previous), Error(RateLimited) ->
-      BatchRateLimited(previous + affected_count)
-    _, Error(RateLimited) -> BatchRateLimited(affected_count)
-    BatchRateLimited(_), _ -> outcome
-    _, Error(OtherRejection(_)) -> BatchRejected
-    BatchRejected, _ -> BatchRejected
-    BatchSucceeded, Ok(Nil) | BatchSucceeded, Error(AlreadyUnsubscribed) ->
-      BatchSucceeded
-  }
-}
-
-fn finish_ticker_batch(
-  context: Context,
-  state: State,
-  method: Method,
-  req_id: Int,
-  outcome: TickerBatchOutcome,
-) -> State {
-  let requests = state.ticker_requests
-  let #(delay_ms, next_cooldown_ms) = case outcome {
-    BatchSucceeded -> #(ticker_send_interval_ms, ticker_cooldown_base_ms)
-    BatchRejected -> #(ticker_send_interval_ms, requests.next_cooldown_ms)
-    BatchRateLimited(affected) -> {
-      let delay = requests.next_cooldown_ms
+  case rejected {
+    Some(RejectionLog(method:, request_id:, affected_symbols:, reason:)) ->
       context.logger
       |> logger.with("generation", int.to_string(state.generation))
       |> logger.with("operation", string.inspect(method))
-      |> logger.with("request_id", int.to_string(req_id))
-      |> logger.with("affected_symbols", int.to_string(affected))
-      |> logger.with("retry_delay_ms", int.to_string(delay))
-      |> logger.warning("Kraken ticker message rate exceeded")
-
-      #(delay, int.min(delay * 2, ticker_cooldown_max_ms))
-    }
+      |> logger.with("request_id", int.to_string(request_id))
+      |> logger.with("affected_symbols", int.to_string(affected_symbols))
+      |> logger.with("reason", reason)
+      |> logger.warning("Kraken rejected ticker request")
+    None -> Nil
   }
 
-  let cancel = schedule_event(context, state, delay_ms, TickerSendReady)
-  State(
-    ..state,
-    ticker_requests: TickerRequests(
-      state: TickerWaiting(cancel),
-      next_cooldown_ms:,
-    ),
-  )
+  let state = State(..state, subscriptions:)
+  case action {
+    NoAction -> state
+    WaitToSend(delay_ms:, rate_limited:) -> {
+      cancel_timer(state.ticker_timer)
+
+      case rate_limited {
+        Some(RateLimitLog(
+          method:,
+          request_id:,
+          affected_symbols:,
+          retry_delay_ms:,
+        )) ->
+          context.logger
+          |> logger.with("generation", int.to_string(state.generation))
+          |> logger.with("operation", string.inspect(method))
+          |> logger.with("request_id", int.to_string(request_id))
+          |> logger.with("affected_symbols", int.to_string(affected_symbols))
+          |> logger.with("retry_delay_ms", int.to_string(retry_delay_ms))
+          |> logger.warning("Kraken ticker message rate exceeded")
+        None -> Nil
+      }
+
+      let cancel = schedule_event(context, state, delay_ms, TickerSendReady)
+      State(..state, ticker_timer: Some(cancel))
+    }
+    Disconnect(reason) -> disconnect(context, state, reason)
+  }
 }
 
 fn cancel_connection_timers(state: State) -> Nil {
   cancel_timer(state.phase_timer)
-  case state.ticker_requests.state {
-    TickerIdle -> Nil
-    TickerInFlight(deadline:, ..) -> deadline()
-    TickerWaiting(cancel) -> cancel()
-  }
+  cancel_timer(state.ticker_timer)
 }
 
 /// Enqueues an event after `delay_ms` milliseconds, tagged with the current
