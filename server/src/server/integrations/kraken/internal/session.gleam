@@ -139,23 +139,32 @@ pub type Event {
 type Phase {
   /// Waiting for the worker to establish a WebSocket connection.
   /// A successful handshake starts instrument discovery.
-  Connecting(Worker)
+  Connecting(worker: Worker)
 
   /// The handshake has completed and the instrument snapshot is pending.
   /// Ticker subscriptions are sent after discovery establishes supported pairs.
-  Discovering(Worker, connection.Socket)
+  Discovering(
+    worker: Worker,
+    socket: connection.Socket,
+    discovery_timer: fn() -> Nil,
+  )
 
   /// Instruments are known and ticker subscriptions can be managed on the socket.
   /// Incoming prices for confirmed subscriptions update the shared price store.
-  Ready(Worker, connection.Socket)
+  Ready(
+    worker: Worker,
+    socket: connection.Socket,
+    stability_timer: Option(fn() -> Nil),
+    ticker_timer: Option(fn() -> Nil),
+  )
 
   /// The connection has failed and worker shutdown has been requested.
   /// Retains the worker until its monitor confirms exit, then schedules a retry.
-  Stopping(Worker)
+  Stopping(worker: Worker)
 
   /// The previous worker has exited and the retry delay is running.
   /// No worker or socket is retained; the next attempt starts after the delay.
-  WaitingToReconnect
+  WaitingToReconnect(reconnect_timer: fn() -> Nil)
 }
 
 /// Tracks the process responsible for one WebSocket connection attempt.
@@ -202,7 +211,7 @@ type State {
     price_store: PriceStore,
     /// Handle to the session-owned pair table, reused across reconnects.
     pair_store: PairStore,
-    /// Current connection phase, including any worker and socket handles.
+    /// Current connection phase, including any worker, socket, and active timers.
     phase: Phase,
     /// Zero-based connection attempt number used to discard stale events.
     generation: Int,
@@ -210,11 +219,6 @@ type State {
     subscriptions: Subscriptions,
     /// References released automatically when their owning process exits.
     owned_interests: Dict(Pid, OwnedInterest),
-    /// Snapshot deadline during discovery, backoff reset timer while ready, or
-    /// reconnect delay timer while waiting to reconnect.
-    phase_timer: Option(fn() -> Nil),
-    /// Active ticker acknowledgment deadline or send/cooldown timer.
-    ticker_timer: Option(fn() -> Nil),
     /// Delay before the next reconnect attempt, in milliseconds before jitter.
     retry_delay_ms: Int,
     /// Monotonic timestamp in milliseconds when the current outage began.
@@ -275,8 +279,6 @@ pub fn start(
         generation: 0,
         subscriptions: subscriptions.new(),
         owned_interests: dict.new(),
-        phase_timer: None,
-        ticker_timer: None,
         retry_delay_ms: retry_base_ms,
         disconnected_at: None,
       )
@@ -325,13 +327,8 @@ fn handle_message(context: Context, state: State, message: Message) -> State {
       |> send_ticker_changes(context, _)
 
     ProcessExited(process.ProcessDown(monitor, pid, reason)) ->
-      case state.phase {
-        Connecting(worker)
-          | Discovering(worker, _)
-          | Ready(worker, _)
-          | Stopping(worker)
-          if pid == worker.pid && monitor == worker.monitor
-        -> {
+      case active_worker(state.phase) {
+        Some(worker) if pid == worker.pid && monitor == worker.monitor -> {
           let state = disconnect(context, state, string.inspect(reason))
           schedule_reconnect(context, state)
         }
@@ -361,13 +358,10 @@ fn shutdown(
   state: State,
   reason: process.ExitReason,
 ) -> actor.Next(State, Message) {
-  cancel_connection_timers(state)
+  cancel_phase_timers(state.phase)
 
-  case state.phase {
-    Connecting(worker)
-    | Discovering(worker, _)
-    | Ready(worker, _)
-    | Stopping(worker) -> {
+  case active_worker(state.phase) {
+    Some(worker) -> {
       process.kill(worker.pid)
       let _ =
         process.new_selector()
@@ -375,7 +369,7 @@ fn shutdown(
         |> process.selector_receive(1000)
       Nil
     }
-    WaitingToReconnect -> Nil
+    None -> Nil
   }
 
   case reason {
@@ -405,40 +399,50 @@ fn handle_event(context: Context, state: State, event: Event) -> State {
           begin_discovery(context, state, worker, socket)
 
         connection.Failed(reason), Connecting(_)
-        | connection.Failed(reason), Discovering(_, _)
-        | connection.Failed(reason), Ready(_, _)
+        | connection.Failed(reason), Discovering(..)
+        | connection.Failed(reason), Ready(..)
         -> disconnect(context, state, reason)
 
-        connection.Received(message), Discovering(_, _)
-        | connection.Received(message), Ready(_, _)
+        connection.Received(message), Discovering(..)
+        | connection.Received(message), Ready(..)
         -> receive_message(context, state, message)
 
         _, _ -> state
       }
     }
 
-    DiscoveryDeadlineReached, Discovering(_, _) ->
+    DiscoveryDeadlineReached, Discovering(..) ->
       disconnect(context, state, "Kraken instrument snapshot deadline exceeded")
 
-    StabilityIntervalElapsed, Ready(_, _) ->
-      State(..state, retry_delay_ms: retry_base_ms, phase_timer: None)
+    StabilityIntervalElapsed, Ready(worker, socket, _, ticker_timer) ->
+      State(
+        ..state,
+        phase: Ready(worker, socket, None, ticker_timer),
+        retry_delay_ms: retry_base_ms,
+      )
 
-    ReconnectDelayElapsed, WaitingToReconnect -> {
+    ReconnectDelayElapsed, WaitingToReconnect(_) -> {
       let generation = state.generation + 1
       let worker = start_worker(context, state.self, generation)
 
-      State(..state, generation:, phase: Connecting(worker), phase_timer: None)
+      State(..state, generation:, phase: Connecting(worker))
     }
 
-    TickerSendReady, Ready(_, _) ->
+    TickerSendReady, Ready(worker, socket, stability_timer, _) ->
       case subscriptions.send_ready(state.subscriptions) {
         Some(subscriptions) ->
-          State(..state, subscriptions:, ticker_timer: None)
-          |> send_ticker_changes(context, _)
+          send_ticker_changes(
+            context,
+            State(
+              ..state,
+              phase: Ready(worker, socket, stability_timer, None),
+              subscriptions:,
+            ),
+          )
         None -> state
       }
 
-    TickerAcknowledgmentDeadline(request_id), Ready(_, _) ->
+    TickerAcknowledgmentDeadline(request_id), Ready(..) ->
       case subscriptions.ack_deadline_expired(state.subscriptions, request_id) {
         Some(reason) -> disconnect(context, state, reason)
         None -> state
@@ -454,36 +458,36 @@ fn receive_message(
   message: KrakenResponse,
 ) -> State {
   case message, state.phase {
-    InstrumentSnapshot(instruments), Discovering(worker, socket) -> {
+    InstrumentSnapshot(instruments),
+      Discovering(worker, socket, discovery_timer)
+    -> {
       let #(subscriptions, changes) =
         subscriptions.apply_instrument_snapshot(
           state.subscriptions,
           instruments,
         )
-      apply_pair_changes(state, changes)
-      finish_discovery(context, State(..state, subscriptions:), worker, socket)
+      apply_pair_changes(state, subscriptions, changes)
+      |> finish_discovery(context, _, worker, socket, discovery_timer)
     }
 
-    InstrumentSnapshot(instruments), Ready(_, _) -> {
+    InstrumentSnapshot(instruments), Ready(..) -> {
       let #(subscriptions, changes) =
         subscriptions.apply_instrument_snapshot(
           state.subscriptions,
           instruments,
         )
-      apply_pair_changes(state, changes)
-      State(..state, subscriptions:)
+      apply_pair_changes(state, subscriptions, changes)
       |> send_ticker_changes(context, _)
     }
 
-    InstrumentUpdate(instruments), Ready(_, _) -> {
+    InstrumentUpdate(instruments), Ready(..) -> {
       let #(subscriptions, changes) =
         subscriptions.apply_instrument_update(state.subscriptions, instruments)
-      apply_pair_changes(state, changes)
-      State(..state, subscriptions:)
+      apply_pair_changes(state, subscriptions, changes)
       |> send_ticker_changes(context, _)
     }
 
-    TickerAcknowledged(method, symbol, request_id), Ready(_, _) ->
+    TickerAcknowledged(method, symbol, request_id), Ready(..) ->
       settle_ticker_reply(
         context,
         state,
@@ -493,8 +497,7 @@ fn receive_message(
         Ok(Nil),
       )
 
-    SubscriptionRejected(method, Some(request_id), symbol, reason), Ready(_, _)
-    ->
+    SubscriptionRejected(method, Some(request_id), symbol, reason), Ready(..) ->
       settle_ticker_reply(
         context,
         state,
@@ -504,7 +507,7 @@ fn receive_message(
         Error(reason),
       )
 
-    TickerResponse(symbol, price, timestamp), Ready(_, _) -> {
+    TickerResponse(symbol, price, timestamp), Ready(..) -> {
       case subscriptions.accepts_price(state.subscriptions, symbol) {
         True -> price_store.insert(state.price_store, symbol, price, timestamp)
         False -> Nil
@@ -552,7 +555,7 @@ fn begin_discovery(
 ) -> State {
   connection.send(socket, KrakenRequest(request.Subscribe, Instruments, None))
 
-  let discovery =
+  let discovery_timer =
     schedule_event(
       context,
       state,
@@ -560,11 +563,7 @@ fn begin_discovery(
       DiscoveryDeadlineReached,
     )
 
-  State(
-    ..state,
-    phase: Discovering(worker, socket),
-    phase_timer: Some(discovery),
-  )
+  State(..state, phase: Discovering(worker, socket, discovery_timer))
 }
 
 /// Marks the connection ready after its first instrument snapshot is applied.
@@ -575,13 +574,12 @@ fn finish_discovery(
   state: State,
   worker: Worker,
   socket: connection.Socket,
+  discovery_timer: fn() -> Nil,
 ) -> State {
-  let state = State(..state, phase: Ready(worker, socket))
+  discovery_timer()
+
   let restored_symbols =
     subscriptions.pending_subscribe_count(state.subscriptions)
-
-  cancel_timer(state.phase_timer)
-
   let stability_timer =
     schedule_event(
       context,
@@ -600,22 +598,26 @@ fn finish_discovery(
   |> logger.with("restored_symbols", int.to_string(restored_symbols))
   |> logger.info("Kraken connection ready")
 
-  State(..state, disconnected_at: None, phase_timer: Some(stability_timer))
+  State(
+    ..state,
+    phase: Ready(worker, socket, Some(stability_timer), None),
+    disconnected_at: None,
+  )
   |> send_ticker_changes(context, _)
 }
 
 /// Begins recovery after a connection failure, ignoring repeated calls while
-/// stopping or waiting to reconnect. Cancels the phase timer, logs the failure,
-/// requests worker termination, and enters `Stopping` until the worker exits.
-/// Preserves cached prices and the start of the current outage, and marks all
-/// remaining subscriptions as idle for replay on the next connection.
+/// stopping or waiting to reconnect. Cancels active phase timers, logs the
+/// failure, requests worker termination, and enters `Stopping` until the worker
+/// exits. Preserves cached prices and the start of the current outage, and marks
+/// all remaining subscriptions as idle for replay on the next connection.
 /// The worker's exit notification schedules the retry.
 fn disconnect(context: Context, state: State, reason: String) -> State {
   case state.phase {
-    Stopping(_) | WaitingToReconnect -> state
+    Stopping(_) | WaitingToReconnect(_) -> state
 
-    Connecting(worker) | Discovering(worker, _) | Ready(worker, _) -> {
-      cancel_connection_timers(state)
+    Connecting(worker) | Discovering(worker, _, _) | Ready(worker, _, _, _) -> {
+      cancel_phase_timers(state.phase)
 
       context.logger
       |> logger.with("generation", int.to_string(state.generation))
@@ -631,8 +633,6 @@ fn disconnect(context: Context, state: State, reason: String) -> State {
       State(
         ..state,
         phase: Stopping(worker),
-        phase_timer: None,
-        ticker_timer: None,
         disconnected_at:,
         subscriptions: subscriptions.reset_connection(state.subscriptions),
       )
@@ -656,14 +656,17 @@ fn schedule_reconnect(context: Context, state: State) -> State {
 
   State(
     ..state,
-    phase: WaitingToReconnect,
-    phase_timer: Some(reconnect_timer),
+    phase: WaitingToReconnect(reconnect_timer),
     retry_delay_ms: int.min(state.retry_delay_ms * 2, retry_max_ms),
   )
 }
 
 /// Evicts cached prices for removed pairs before updating published membership.
-fn apply_pair_changes(state: State, changes: Option(PairChanges)) -> Nil {
+fn apply_pair_changes(
+  state: State,
+  subscriptions: Subscriptions,
+  changes: Option(PairChanges),
+) -> State {
   case changes {
     Some(PairChanges(added:, removed:)) -> {
       // Readers can still see removed symbols until membership is updated.
@@ -672,6 +675,7 @@ fn apply_pair_changes(state: State, changes: Option(PairChanges)) -> Nil {
     }
     None -> Nil
   }
+  State(..state, subscriptions:)
 }
 
 /// Applies the difference between an owner's old and new ticker sets to the
@@ -725,7 +729,7 @@ fn replace_ticker_interests(
 
 fn send_ticker_changes(context: Context, state: State) -> State {
   case state.phase {
-    Ready(_, socket) ->
+    Ready(worker, socket, stability_timer, _) ->
       case subscriptions.next_batch(state.subscriptions) {
         #(
           subscriptions,
@@ -742,7 +746,11 @@ fn send_ticker_changes(context: Context, state: State) -> State {
               ack_timeout_ms,
               TickerAcknowledgmentDeadline(request_id),
             )
-          State(..state, subscriptions:, ticker_timer: Some(deadline))
+          State(
+            ..state,
+            phase: Ready(worker, socket, stability_timer, Some(deadline)),
+            subscriptions:,
+          )
         }
         #(_, None) -> state
       }
@@ -782,36 +790,63 @@ fn settle_ticker_reply(
   let state = State(..state, subscriptions:)
   case action {
     NoAction -> state
-    WaitToSend(delay_ms:, rate_limited:) -> {
-      cancel_timer(state.ticker_timer)
+    WaitToSend(delay_ms:, rate_limited:) ->
+      case state.phase {
+        Ready(worker, socket, stability_timer, ticker_timer) -> {
+          cancel_timer(ticker_timer)
 
-      case rate_limited {
-        Some(RateLimitLog(
-          method:,
-          request_id:,
-          affected_symbols:,
-          retry_delay_ms:,
-        )) ->
-          context.logger
-          |> logger.with("generation", int.to_string(state.generation))
-          |> logger.with("operation", string.inspect(method))
-          |> logger.with("request_id", int.to_string(request_id))
-          |> logger.with("affected_symbols", int.to_string(affected_symbols))
-          |> logger.with("retry_delay_ms", int.to_string(retry_delay_ms))
-          |> logger.warning("Kraken ticker message rate exceeded")
-        None -> Nil
+          case rate_limited {
+            Some(RateLimitLog(
+              method:,
+              request_id:,
+              affected_symbols:,
+              retry_delay_ms:,
+            )) ->
+              context.logger
+              |> logger.with("generation", int.to_string(state.generation))
+              |> logger.with("operation", string.inspect(method))
+              |> logger.with("request_id", int.to_string(request_id))
+              |> logger.with(
+                "affected_symbols",
+                int.to_string(affected_symbols),
+              )
+              |> logger.with("retry_delay_ms", int.to_string(retry_delay_ms))
+              |> logger.warning("Kraken ticker message rate exceeded")
+            None -> Nil
+          }
+
+          let cancel = schedule_event(context, state, delay_ms, TickerSendReady)
+          State(
+            ..state,
+            phase: Ready(worker, socket, stability_timer, Some(cancel)),
+          )
+        }
+        _ -> state
       }
-
-      let cancel = schedule_event(context, state, delay_ms, TickerSendReady)
-      State(..state, ticker_timer: Some(cancel))
-    }
     Disconnect(reason) -> disconnect(context, state, reason)
   }
 }
 
-fn cancel_connection_timers(state: State) -> Nil {
-  cancel_timer(state.phase_timer)
-  cancel_timer(state.ticker_timer)
+fn active_worker(phase: Phase) -> Option(Worker) {
+  case phase {
+    Connecting(worker)
+    | Discovering(worker, _, _)
+    | Ready(worker, _, _, _)
+    | Stopping(worker) -> Some(worker)
+    WaitingToReconnect(_) -> None
+  }
+}
+
+fn cancel_phase_timers(phase: Phase) -> Nil {
+  case phase {
+    Connecting(_) | Stopping(_) -> Nil
+    Discovering(_, _, discovery_timer) -> discovery_timer()
+    Ready(_, _, stability_timer, ticker_timer) -> {
+      cancel_timer(stability_timer)
+      cancel_timer(ticker_timer)
+    }
+    WaitingToReconnect(reconnect_timer) -> reconnect_timer()
+  }
 }
 
 /// Enqueues an event after `delay_ms` milliseconds, tagged with the current
