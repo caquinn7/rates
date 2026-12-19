@@ -1,6 +1,6 @@
 import gleam/json
 import gleam/option.{None, Some}
-import server/integrations/kraken/internal/request.{
+import server/integrations/kraken/client/request.{
   Instruments, KrakenRequest, Subscribe, Tickers, Unsubscribe,
 }
 

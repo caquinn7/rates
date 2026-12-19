@@ -16,7 +16,7 @@ import server/converter/rate_subscriber_config
 import server/converter/rate_subscriber_factory.{
   type RateSubscriberFactory, RateSubscriberFactory,
 }
-import server/integrations/kraken/internal/session as kraken_session
+import server/integrations/kraken/client/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
 import server/integrations/kraken/symbol as kraken_symbol

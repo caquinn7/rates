@@ -12,12 +12,12 @@ import gleam/string
 import glight
 import server/converter/internal/kraken_interface
 import server/integrations/kraken/client as kraken_client
-import server/integrations/kraken/internal/connection
-import server/integrations/kraken/internal/request as kraken_request
-import server/integrations/kraken/internal/response.{
+import server/integrations/kraken/client/connection
+import server/integrations/kraken/client/request as kraken_request
+import server/integrations/kraken/client/response.{
   TickerAcknowledged, TickerResponse,
 }
-import server/integrations/kraken/internal/session.{
+import server/integrations/kraken/client/session.{
   ConnectionEvent, DiscoveryDeadlineReached, GenerationEvent,
   ReconnectDelayElapsed, ReplaceTickerInterests, StabilityIntervalElapsed,
   TickerAcknowledgmentDeadline, TickerSendReady,

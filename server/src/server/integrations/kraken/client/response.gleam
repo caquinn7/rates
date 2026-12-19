@@ -1,7 +1,7 @@
 import gleam/dynamic/decode.{type Decoder}
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import server/integrations/kraken/internal/request.{type Method}
+import server/integrations/kraken/client/request.{type Method}
 import server/utils/time
 import shared/numbers/positive_float.{type PositiveFloat}
 

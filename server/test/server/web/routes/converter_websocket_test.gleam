@@ -26,7 +26,7 @@ import server/integrations/coin_market_cap/client.{
 import server/integrations/coin_market_cap/cmc_conversion.{
   type CmcConversion, CmcConversion, QuoteItem,
 }
-import server/integrations/kraken/internal/session as kraken_session
+import server/integrations/kraken/client/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
 import server/integrations/kraken/symbol as kraken_symbol

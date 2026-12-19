@@ -15,7 +15,7 @@ import gleam/otp/actor
 import gleam/string
 import glight
 import mist
-import server/integrations/kraken/internal/session
+import server/integrations/kraken/client/session
 import server/integrations/kraken/price_store
 import server/utils/logger.{type LogEntry, type Logger, LogEntry}
 import server/utils/time

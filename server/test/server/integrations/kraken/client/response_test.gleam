@@ -1,8 +1,8 @@
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
-import server/integrations/kraken/internal/request.{Subscribe, Unsubscribe}
-import server/integrations/kraken/internal/response.{
+import server/integrations/kraken/client/request.{Subscribe, Unsubscribe}
+import server/integrations/kraken/client/response.{
   InstrumentPair, InstrumentSnapshot, InstrumentUpdate, OtherMessage,
   OtherRejection, RateLimited, SubscriptionRejected, TickerAcknowledged,
   TickerResponse, TickerWithoutPrice,

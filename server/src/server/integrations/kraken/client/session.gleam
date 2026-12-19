@@ -11,15 +11,15 @@ import gleam/otp/actor
 import gleam/result
 import gleam/set.{type Set}
 import gleam/string
-import server/integrations/kraken/internal/connection
-import server/integrations/kraken/internal/request.{
+import server/integrations/kraken/client/connection
+import server/integrations/kraken/client/request.{
   type Method, Instruments, KrakenRequest, Tickers,
 }
-import server/integrations/kraken/internal/response.{
+import server/integrations/kraken/client/response.{
   type KrakenResponse, type Rejection, InstrumentSnapshot, InstrumentUpdate,
   SubscriptionRejected, TickerAcknowledged, TickerResponse,
 }
-import server/integrations/kraken/internal/subscriptions.{
+import server/integrations/kraken/client/subscriptions.{
   type PairChanges, type Subscriptions, BatchRequest, Disconnect, NoAction,
   PairChanges, RateLimitLog, RejectionLog, ReplyResult, WaitToSend,
 }
