@@ -234,8 +234,8 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
       initial.currencies,
       #(ethereum_id, usd_id),
       "25",
-      Some(rate(4.0)),
     )
+  let second = converter.with_rate(second, Some(rate(4.0)))
   let second = converter.with_amount(second, Right, "100")
   let initial =
     Model(..initial, converters: list.append(initial.converters, [second]))

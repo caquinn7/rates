@@ -117,7 +117,6 @@ pub fn new(
   currencies: List(Currency),
   selected_currency_ids: #(Int, Int),
   left_amount: String,
-  rate: Option(PositiveFloat),
 ) -> Result(Converter, NewConverterError) {
   let empty_converter = {
     let empty_converter_input = fn(side) {
@@ -158,7 +157,7 @@ pub fn new(
   |> with_master_currency_list(currencies)
   |> with_selected_currency(Left, from_currency)
   |> with_selected_currency(Right, to_currency)
-  |> with_rate(rate)
+  |> with_rate(None)
   |> with_amount(Left, left_amount)
   |> Ok
 }

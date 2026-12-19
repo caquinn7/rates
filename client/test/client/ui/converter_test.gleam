@@ -22,8 +22,7 @@ import shared/rates/rate_request.{RateRequest}
 // new
 
 pub fn new_returns_error_when_currency_list_is_empty_test() {
-  assert converter.new("test", [], #(1, 2), "100", None)
-    == Error(EmptyCurrencyList)
+  assert converter.new("test", [], #(1, 2), "100") == Error(EmptyCurrencyList)
 }
 
 pub fn new_returns_error_when_left_currency_id_not_found_test() {
@@ -32,7 +31,7 @@ pub fn new_returns_error_when_left_currency_id_not_found_test() {
     Crypto(2, "ETH", "Ethereum", None),
   ]
 
-  assert converter.new("test", currencies, #(999, 2), "100", None)
+  assert converter.new("test", currencies, #(999, 2), "100")
     == Error(SelectedCurrencyNotFound(999))
 }
 
@@ -42,7 +41,7 @@ pub fn new_returns_error_when_right_currency_id_not_found_test() {
     Crypto(2, "ETH", "Ethereum", None),
   ]
 
-  assert converter.new("test", currencies, #(1, 999), "100", None)
+  assert converter.new("test", currencies, #(1, 999), "100")
     == Error(SelectedCurrencyNotFound(999))
 }
 
@@ -52,9 +51,7 @@ pub fn new_returns_ok_with_valid_inputs_test() {
     Crypto(2, "ETH", "Ethereum", None),
   ]
 
-  let rate = Some(positive_float.from_float_unsafe(2.5))
-  let result =
-    converter.new("my-converter", currencies, #(1, 2), "100.50", rate)
+  let result = converter.new("my-converter", currencies, #(1, 2), "100.50")
 
   let assert Ok(converter) = result
 
@@ -75,7 +72,8 @@ pub fn new_returns_ok_with_valid_inputs_test() {
   assert left_currency_selector.selected_currency.id == 1
   assert right_currency_selector.selected_currency.id == 2
 
-  assert converter.rate == rate
+  assert converter.rate == None
+  assert right_converter_input.amount_input.parsed == None
 
   assert left_converter_input.amount_input.parsed
     == Some(non_negative_float.from_float_unsafe(100.5))

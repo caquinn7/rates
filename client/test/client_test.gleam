@@ -87,11 +87,11 @@ pub fn model_to_client_state_with_multiple_converters_test() {
   ]
 
   let assert Ok(converter1) =
-    converter.new("converter-1", currencies, #(1, 2), "100", None)
+    converter.new("converter-1", currencies, #(1, 2), "100")
   let assert Ok(converter2) =
-    converter.new("converter-2", currencies, #(2, 3), "2.5", None)
+    converter.new("converter-2", currencies, #(2, 3), "2.5")
   let assert Ok(converter3) =
-    converter.new("converter-3", currencies, #(3, 1), "500", None)
+    converter.new("converter-3", currencies, #(3, 1), "500")
 
   let model =
     Model(
@@ -120,7 +120,7 @@ pub fn model_to_client_state_uses_default_amount_when_unparseable_test() {
   ]
 
   let assert Ok(converter1) =
-    converter.new("converter-1", currencies, #(1, 2), "100", None)
+    converter.new("converter-1", currencies, #(1, 2), "100")
 
   // Set an unparseable amount by using with_amount with an invalid string
   let converter_with_bad_amount =

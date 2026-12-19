@@ -236,8 +236,9 @@ pub fn seeded_amounts_keep_existing_formatting_until_edited_test() {
       [Crypto(1, "Bitcoin", "BTC", None), Fiat(2, "US Dollar", "USD", "$")],
       #(1, 2),
       "1.23456789",
-      Some(positive_float.from_float_unsafe(2.0)),
     )
+  let original =
+    converter.with_rate(original, Some(positive_float.from_float_unsafe(2.0)))
   assert amount_input(original, Left).raw == "1.2346"
   assert amount_input(original, Left).entered_text == None
   assert amount_input(original, Right).raw == "2.47"
@@ -694,9 +695,8 @@ fn new_converter() -> Converter {
       [Crypto(1, "Bitcoin", "BTC", None), Crypto(2, "Ethereum", "ETH", None)],
       #(1, 2),
       "1000",
-      Some(positive_float.from_float_unsafe(2.0)),
     )
-  converter
+  converter.with_rate(converter, Some(positive_float.from_float_unsafe(2.0)))
 }
 
 fn new_mixed_converter() -> Converter {
@@ -706,9 +706,8 @@ fn new_mixed_converter() -> Converter {
       [Crypto(1, "Bitcoin", "BTC", None), Fiat(2, "US Dollar", "USD", "$")],
       #(1, 2),
       "1000",
-      Some(positive_float.from_float_unsafe(2.0)),
     )
-  converter
+  converter.with_rate(converter, Some(positive_float.from_float_unsafe(2.0)))
 }
 
 fn input_event(text: String) -> InputEvent {

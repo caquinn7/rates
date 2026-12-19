@@ -71,7 +71,6 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
         page_data.currencies,
         #(converter_state.from, converter_state.to),
         float.to_string(converter_state.amount),
-        None,
       )
       |> result.map(converter.waiting_for_rate)
       |> result.map_error(fn(err) {
@@ -424,7 +423,6 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
           model.currencies,
           #(from, to),
           float.to_string(amount),
-          None,
         )
       let new_converter = converter.waiting_for_rate(new_converter)
 
