@@ -1693,10 +1693,7 @@ pub fn update_user_pressed_key_other_does_nothing_test() {
   let target = empty_converter()
 
   let #(result_converter, effect) =
-    converter.update(
-      target,
-      UserPressedKeyInCurrencySelector(Left, Other("Space")),
-    )
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, Other))
 
   // Should not change the converter
   assert result_converter == target

@@ -15,7 +15,6 @@ import client/websocket/websocket.{
   OnTextMessage, OnUnsupportedMessageType,
 }
 import gleam/dict
-import gleam/dynamic
 import gleam/float
 import gleam/function
 import gleam/int
@@ -684,7 +683,7 @@ fn encode_state_in_url(model: Model) {
       let updated_url =
         window.get_url_with_updated_query_param("state", encoded_state)
 
-      history.replace_state(dynamic.nil(), Some(updated_url))
+      history.replace_url(updated_url)
     }
   }
 }

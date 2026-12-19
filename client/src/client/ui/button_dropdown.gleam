@@ -46,7 +46,7 @@ pub type NavKey {
   ArrowUp
   ArrowDown
   Enter
-  Other(String)
+  Other
 }
 
 pub fn calculate_next_focused_index(

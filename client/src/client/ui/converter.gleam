@@ -197,7 +197,7 @@ pub fn with_rate(
     None -> finish_amount_edits(Converter(..converter, rate: None))
     Some(_) -> converter
   }
-  with_rate_with_custom_glow(converter, rate, border_color_from_rate_change)
+  apply_rate(converter, rate)
 }
 
 pub fn with_rate_error(
@@ -241,12 +241,7 @@ fn clear_calculated_amount(converter: Converter) -> Converter {
   )
 }
 
-fn with_rate_with_custom_glow(
-  converter: Converter,
-  rate: Option(PositiveFloat),
-  color_from_rate_change: fn(Option(PositiveFloat), Option(PositiveFloat)) ->
-    Option(RateChangeColor),
-) -> Converter {
+fn apply_rate(converter: Converter, rate: Option(PositiveFloat)) -> Converter {
   // When a new exchange rate comes in, we want to:
   // - Recalculate the opposite input field if the user previously entered a number
   // - Leave the inputs unchanged if there’s no valid parsed input
@@ -321,7 +316,7 @@ fn with_rate_with_custom_glow(
               ),
               parsed: Some(converted_amount),
               entered_text: None,
-              border_color: color_from_rate_change(previous_rate, rate),
+              border_color: border_color_from_rate_change(previous_rate, rate),
             )
 
           ConverterInput(..converter_input, amount_input:)
@@ -966,7 +961,7 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
       case key {
         ArrowDown | ArrowUp -> navigate_currency_selector(converter, side, key)
         Enter -> select_focused_currency(converter, side)
-        Other(_) -> #(converter, NoEffect)
+        Other -> #(converter, NoEffect)
       }
     }
 
@@ -1000,7 +995,7 @@ pub fn view(converter: Converter) -> Element(Msg) {
         "ArrowUp" -> ArrowUp
         "ArrowDown" -> ArrowDown
         "Enter" -> Enter
-        _ -> Other(key)
+        _ -> Other
       })
     }
 

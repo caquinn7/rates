@@ -9,6 +9,7 @@ export function withBrowser(run) {
   const previousBrowser = activeBrowser;
   const browser = {
     url: new URL("https://rates.test/"),
+    historyState: { page: "rates" },
     writes: 0,
     now: 0,
     nextTimerId: 1,
@@ -52,8 +53,10 @@ export function withBrowser(run) {
   Object.defineProperty(globalThis, "history", {
     configurable: true,
     value: {
-      replaceState(_state, _title, url) {
+      get state() { return browser.historyState; },
+      replaceState(state, _title, url) {
         browser.url = new URL(url);
+        browser.historyState = state;
         browser.writes += 1;
       },
     },
@@ -83,6 +86,10 @@ export function encodedState() {
 
 export function urlWriteCount() {
   return activeBrowser.writes;
+}
+
+export function historyState() {
+  return JSON.stringify(activeBrowser.historyState) ?? "";
 }
 
 export function setPageUrl(url) {

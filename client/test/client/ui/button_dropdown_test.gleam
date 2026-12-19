@@ -43,9 +43,8 @@ pub fn calculate_next_focused_index_enter_key_preserves_index_test() {
 
 pub fn calculate_next_focused_index_other_key_preserves_index_test() {
   assert Some(3)
-    == button_dropdown.calculate_next_focused_index(Some(3), Other("x"), 5)
-  assert None
-    == button_dropdown.calculate_next_focused_index(None, Other("Escape"), 5)
+    == button_dropdown.calculate_next_focused_index(Some(3), Other, 5)
+  assert None == button_dropdown.calculate_next_focused_index(None, Other, 5)
 }
 
 pub fn calculate_next_focused_index_empty_list_returns_none_test() {
