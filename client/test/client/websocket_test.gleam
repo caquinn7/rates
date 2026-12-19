@@ -1,4 +1,6 @@
-import client/websocket/websocket.{type WebSocketEvent, InvalidUrl}
+import client/websocket/websocket.{
+  type WebSocketEvent, InvalidUrl, OnTextMessage, OnUnsupportedMessageType,
+}
 import gleam/dynamic
 import gleam/function
 import gleam/list
@@ -36,6 +38,23 @@ pub fn init_dispatches_invalid_url_for_unparseable_or_unsupported_urls_test() {
   })
 }
 
+pub fn init_dispatches_text_and_rejects_binary_messages_test() {
+  use <- with_browser
+  init_socket("/ws/converter")
+
+  receive_text_message("hello")
+  receive_binary_messages()
+  receive_text_message("")
+
+  assert take_messages()
+    == [
+      OnTextMessage("hello"),
+      OnUnsupportedMessageType,
+      OnUnsupportedMessageType,
+      OnTextMessage(""),
+    ]
+}
+
 fn init_socket(path: String) -> Nil {
   effect.perform(
     websocket.init(path, function.identity),
@@ -63,3 +82,9 @@ fn take_messages() -> List(WebSocketEvent)
 
 @external(javascript, "./url_persistence_test_ffi.mjs", "socketUrls")
 fn socket_urls() -> List(String)
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "receiveTextMessage")
+fn receive_text_message(text: String) -> Nil
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "receiveBinaryMessages")
+fn receive_binary_messages() -> Nil

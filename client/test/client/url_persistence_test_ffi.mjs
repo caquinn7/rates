@@ -111,6 +111,16 @@ export function openSocket() {
   activeBrowser.sockets.at(-1).onopen({});
 }
 
+export function receiveTextMessage(text) {
+  activeBrowser.sockets.at(-1).onmessage({ data: text });
+}
+
+export function receiveBinaryMessages() {
+  const socket = activeBrowser.sockets.at(-1);
+  socket.onmessage({ data: new Blob(["binary"]) });
+  socket.onmessage({ data: new ArrayBuffer(4) });
+}
+
 export function pendingTimerCount() {
   return activeBrowser.timers.length;
 }

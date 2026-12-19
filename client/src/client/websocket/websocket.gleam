@@ -6,6 +6,7 @@ pub type WebSocketEvent {
   InvalidUrl
   OnOpen(WebSocket)
   OnTextMessage(String)
+  OnUnsupportedMessageType
   OnClose(WebSocketCloseReason)
 }
 
@@ -53,7 +54,14 @@ pub fn init(path: String, wrapper: fn(WebSocketEvent) -> a) -> Effect(a) {
         do_init(
           url,
           fn(ws) { dispatch(wrapper(OnOpen(ws))) },
-          fn(text) { dispatch(wrapper(OnTextMessage(text))) },
+          fn(message) {
+            dispatch(
+              wrapper(case message {
+                Ok(text) -> OnTextMessage(text)
+                Error(Nil) -> OnUnsupportedMessageType
+              }),
+            )
+          },
           fn(code) {
             code
             |> code_to_reason
@@ -85,7 +93,7 @@ fn resolve_url(path: String) -> Result(String, Nil)
 fn do_init(
   url: String,
   on_open: fn(WebSocket) -> Nil,
-  on_message: fn(String) -> Nil,
+  on_message: fn(Result(String, Nil)) -> Nil,
   on_close: fn(Int) -> Nil,
 ) -> Nil
 

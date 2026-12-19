@@ -12,7 +12,7 @@ import client/ui/converter.{type Converter}
 import client/ui/icons
 import client/websocket/websocket.{
   type WebSocket, type WebSocketEvent, InvalidUrl, OnClose, OnOpen,
-  OnTextMessage,
+  OnTextMessage, OnUnsupportedMessageType,
 }
 import gleam/dict
 import gleam/dynamic
@@ -228,6 +228,11 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         |> effect.batch
 
       #(model, effect)
+    }
+
+    FromWebSocket(OnUnsupportedMessageType) -> {
+      echo "received unsupported websocket message type"
+      #(Model(..model, protocol_error: True), effect.none())
     }
 
     FromWebSocket(OnTextMessage(msg)) -> {
