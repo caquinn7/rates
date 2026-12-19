@@ -1,5 +1,6 @@
 import client/websocket/websocket.{
-  type WebSocketEvent, InvalidUrl, OnTextMessage, OnUnsupportedMessageType,
+  type WebSocketEvent, InvalidUrl, OnClose, OnTextMessage,
+  OnUnsupportedMessageType,
 }
 import gleam/dynamic
 import gleam/function
@@ -55,6 +56,17 @@ pub fn init_dispatches_text_and_rejects_binary_messages_test() {
     ]
 }
 
+pub fn init_dispatches_raw_close_codes_test() {
+  list.each([1000, 1006, 4001], fn(code) {
+    use <- with_browser
+    init_socket("/ws/converter")
+
+    close_socket(code)
+
+    assert take_messages() == [OnClose(code)]
+  })
+}
+
 fn init_socket(path: String) -> Nil {
   effect.perform(
     websocket.init(path, function.identity),
@@ -88,3 +100,6 @@ fn receive_text_message(text: String) -> Nil
 
 @external(javascript, "./url_persistence_test_ffi.mjs", "receiveBinaryMessages")
 fn receive_binary_messages() -> Nil
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "closeSocket")
+fn close_socket(code: Int) -> Nil

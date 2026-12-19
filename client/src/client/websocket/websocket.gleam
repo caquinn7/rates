@@ -7,41 +7,7 @@ pub type WebSocketEvent {
   OnOpen(WebSocket)
   OnTextMessage(String)
   OnUnsupportedMessageType
-  OnClose(WebSocketCloseReason)
-}
-
-pub type WebSocketCloseReason {
-  Normal
-  GoingAway
-  ProtocolError
-  UnexpectedTypeOfData
-  NoCodeFromServer
-  AbnormalClose
-  IncomprehensibleFrame
-  PolicyViolated
-  MessageTooBig
-  FailedExtensionNegotation
-  UnexpectedFailure
-  FailedTLSHandshake
-  Other(Int)
-}
-
-fn code_to_reason(code: Int) -> WebSocketCloseReason {
-  case code {
-    1000 -> Normal
-    1001 -> GoingAway
-    1002 -> ProtocolError
-    1003 -> UnexpectedTypeOfData
-    1005 -> NoCodeFromServer
-    1006 -> AbnormalClose
-    1007 -> IncomprehensibleFrame
-    1008 -> PolicyViolated
-    1009 -> MessageTooBig
-    1010 -> FailedExtensionNegotation
-    1011 -> UnexpectedFailure
-    1015 -> FailedTLSHandshake
-    _ -> Other(code)
-  }
+  OnClose(code: Int)
 }
 
 /// Initialize a websocket and wrap its asynchronous events in Lustre messages.
@@ -62,19 +28,10 @@ pub fn init(path: String, wrapper: fn(WebSocketEvent) -> a) -> Effect(a) {
               }),
             )
           },
-          fn(code) {
-            code
-            |> code_to_reason
-            |> OnClose
-            |> wrapper
-            |> dispatch
-          },
+          fn(code) { dispatch(wrapper(OnClose(code))) },
         )
 
-      _ ->
-        InvalidUrl
-        |> wrapper
-        |> dispatch
+      _ -> dispatch(wrapper(InvalidUrl))
     }
   })
 }

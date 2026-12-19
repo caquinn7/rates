@@ -199,8 +199,8 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
   case msg {
     FromWebSocket(InvalidUrl) -> panic as "invalid url used to open websocket"
 
-    FromWebSocket(OnClose(reason)) -> {
-      echo "socket closed. reason: " <> string.inspect(reason)
+    FromWebSocket(OnClose(code)) -> {
+      echo "socket closed. code: " <> int.to_string(code)
       #(
         Model(..model, socket: None),
         schedule_reconnection(model.reconnect_attempts),

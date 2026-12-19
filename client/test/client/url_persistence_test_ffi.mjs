@@ -111,6 +111,10 @@ export function openSocket() {
   activeBrowser.sockets.at(-1).onopen({});
 }
 
+export function closeSocket(code) {
+  activeBrowser.sockets.at(-1).onclose({ code });
+}
+
 export function receiveTextMessage(text) {
   activeBrowser.sockets.at(-1).onmessage({ data: text });
 }

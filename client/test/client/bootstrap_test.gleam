@@ -4,7 +4,7 @@ import client.{
 }
 import client/side.{Left, Right}
 import client/ui/converter.{Current, Failed, NotTracked, Waiting}
-import client/websocket/websocket.{GoingAway, OnClose, OnTextMessage}
+import client/websocket/websocket.{OnClose, OnTextMessage}
 import gleam/dynamic
 import gleam/json
 import gleam/list
@@ -118,7 +118,7 @@ pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test(
   let assert [target, ..] = loaded.converters
   assert target.rate_status == Current
 
-  let disconnected = update(loaded, FromWebSocket(OnClose(GoingAway)))
+  let disconnected = update(loaded, FromWebSocket(OnClose(1001)))
   assert disconnected.converters == loaded.converters
   let reconnecting = update(disconnected, AppScheduledReconnection)
   open_socket()
@@ -134,7 +134,7 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
   let #(initial, effects) = client.init(data)
   perform(effects)
 
-  let disconnected = update(initial, FromWebSocket(OnClose(GoingAway)))
+  let disconnected = update(initial, FromWebSocket(OnClose(1001)))
   assert disconnected.converters == initial.converters
   assert saved_state() == ClientState(data.converters)
   assert sent_messages() == []
