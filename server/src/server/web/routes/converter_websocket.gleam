@@ -14,7 +14,9 @@ import mist.{
   Shutdown, Text,
 }
 import server/converter/rate_error.{type RateError, CmcError, CurrencyNotFound}
-import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult} as rate_subscriber
+import server/converter/subscriber.{
+  type RateSubscriber, type SubscriptionResult, SubscriptionResult,
+} as rate_subscriber
 import server/converter/subscriber_factory.{type SubscriberFactory}
 import server/utils/logger.{type Logger}
 import shared/numbers/positive_float
@@ -169,7 +171,7 @@ fn handle_rate_result(
   conn: WebsocketConnection,
   logger: Logger,
 ) -> mist.Next(State, SubscriptionResult) {
-  let #(subscriber, rate_result) = result
+  let SubscriptionResult(subscriber, rate_result) = result
   let subscription_id = rate_subscriber.get_subscription_id(subscriber)
 
   // Unsubscribing queues a stop behind any lookup already in progress.

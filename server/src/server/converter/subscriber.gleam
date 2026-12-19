@@ -29,8 +29,12 @@ pub opaque type RateSubscriber {
 }
 
 /// A rate result paired with the handle of the subscriber that produced it.
-pub type SubscriptionResult =
-  #(RateSubscriber, Result(RateResponse, RateError))
+pub type SubscriptionResult {
+  SubscriptionResult(
+    subscriber: RateSubscriber,
+    result: Result(RateResponse, RateError),
+  )
+}
 
 /// Schedules an update by invoking its delivery callback after a delay in milliseconds.
 /// The callback enqueues the update on the actor; it never handles it directly.
@@ -211,7 +215,7 @@ fn handle_subscribe(
     }
 
     Error(error) -> {
-      process.send(state.reply_to, #(state.self, Error(error)))
+      process.send(state.reply_to, SubscriptionResult(state.self, Error(error)))
       actor.continue(state)
     }
   }
@@ -276,7 +280,7 @@ fn fetch_reply_and_reschedule(
   let #(result, next_source) =
     rate_source_strategy.execute_strategy(source, rate_request, strategy_config)
 
-  process.send(state.reply_to, #(state.self, result))
+  process.send(state.reply_to, SubscriptionResult(state.self, result))
 
   case source, next_source {
     KrakenStrategy(symbol), CmcStrategy -> kraken.unsubscribe(symbol)

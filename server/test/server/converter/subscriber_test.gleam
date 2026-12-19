@@ -9,7 +9,9 @@ import gleam/otp/actor
 import glight
 import server/converter/internal/kraken_interface.{KrakenInterface}
 import server/converter/rate_error.{CmcError, CurrencyNotFound}
-import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult}
+import server/converter/subscriber.{
+  type RateSubscriber, type SubscriptionResult, SubscriptionResult,
+}
 import server/converter/subscriber_config.{type SubscriberConfig}
 import server/converter/subscriber_factory.{type SubscriberFactory}
 import server/integrations/coin_market_cap/client.{
@@ -95,7 +97,7 @@ pub fn subscribe_subscribes_to_kraken_and_returns_rate_response_test() {
   subscriber.stop(target)
 
   // assert
-  let assert Ok(#(received_subscriber, Ok(rate_response))) =
+  let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
     process.receive(subject, 1000)
 
   assert received_subscriber == target
@@ -152,7 +154,7 @@ pub fn shared_factory_creates_independent_subscribers_test() {
     from,
     price,
   ) {
-    let assert Ok(#(received_subscriber, Ok(rate))) =
+    let assert Ok(SubscriptionResult(received_subscriber, Ok(rate))) =
       process.receive(replies, 1000)
     assert received_subscriber == expected_subscriber
     assert rate.from == from
@@ -240,7 +242,7 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
   subscriber.stop(target)
 
   // assert
-  let assert Ok(#(received_subscriber, Ok(rate_response))) =
+  let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
     process.receive(subject, 1000)
 
   assert received_subscriber == target
@@ -308,7 +310,7 @@ pub fn subscribe_falls_back_to_cmc_when_price_not_found_test() {
   subscriber.stop(target)
 
   // assert
-  let assert Ok(#(received_subscriber, Ok(rate_response))) =
+  let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
     process.receive(subject, 1000)
 
   assert received_subscriber == target
@@ -394,7 +396,7 @@ fn assert_failed_fallback_releases_interest(start_with_kraken_price: Bool) {
 
   case start_with_kraken_price {
     True -> {
-      let assert Ok(#(received_subscriber, Ok(response))) =
+      let assert Ok(SubscriptionResult(received_subscriber, Ok(response))) =
         process.receive(replies, 1000)
       assert received_subscriber == target
       assert response.source == Kraken
@@ -404,7 +406,7 @@ fn assert_failed_fallback_releases_interest(start_with_kraken_price: Bool) {
     False -> Nil
   }
 
-  let assert Ok(#(received_subscriber, Error(error))) =
+  let assert Ok(SubscriptionResult(received_subscriber, Error(error))) =
     process.receive(replies, 1000)
   assert received_subscriber == target
   let assert CmcError(received_request, _) = error
@@ -499,8 +501,10 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
   let assert Ok(#(True, symbol, pid)) = process.receive(interest, 1000)
   let monitor = process.monitor(pid)
   assert kraken_symbol.to_string(symbol) == "BTC/USD"
-  let assert Ok(#(first_subscriber, Error(CmcError(failed_request, _)))) =
-    process.receive(replies, 1000)
+  let assert Ok(SubscriptionResult(
+    first_subscriber,
+    Error(CmcError(failed_request, _)),
+  )) = process.receive(replies, 1000)
   assert first_subscriber == target
   assert failed_request == request
   assert_overflow_warning()
@@ -511,7 +515,7 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
   let refresh = await_scheduled_update(updates, 30_000)
   refresh()
   assert process.receive(interest, 1000) == Ok(#(True, symbol, pid))
-  let assert Ok(#(next_subscriber, Ok(response))) =
+  let assert Ok(SubscriptionResult(next_subscriber, Ok(response))) =
     process.receive(replies, 1000)
   assert next_subscriber == target
   assert response.from == request.from
@@ -601,7 +605,8 @@ fn assert_cmc_fallback_and_recovery(
   subscriber.subscribe(target, RateRequest(1, 2781))
   let assert Ok(#("subscribe", pid)) = process.receive(interest, 1000)
   let monitor = process.monitor(pid)
-  let assert Ok(#(_, Ok(initial))) = process.receive(subject, 1000)
+  let assert Ok(SubscriptionResult(_, Ok(initial))) =
+    process.receive(subject, 1000)
   assert initial.source == CoinMarketCap
   assert initial.rate == Some(cmc_price)
   assert process.receive(interest, 1000) == Ok(#("unsubscribe", pid))
@@ -609,7 +614,8 @@ fn assert_cmc_fallback_and_recovery(
   // Verify the CMC interval, then deliver the scheduled update immediately.
   let recover = await_scheduled_update(updates, cmc_refresh_interval_ms)
   recover()
-  let assert Ok(#(_, Ok(recovered))) = process.receive(subject, 1000)
+  let assert Ok(SubscriptionResult(_, Ok(recovered))) =
+    process.receive(subject, 1000)
   assert recovered.source == Kraken
   assert recovered.rate == Some(kraken_price)
   assert recovered.timestamp == 200
@@ -618,7 +624,8 @@ fn assert_cmc_fallback_and_recovery(
   // Recovery retains interest and restores the requested Kraken interval.
   let refresh = await_scheduled_update(updates, base_refresh_interval_ms)
   refresh()
-  let assert Ok(#(_, Ok(next))) = process.receive(subject, 1000)
+  let assert Ok(SubscriptionResult(_, Ok(next))) =
+    process.receive(subject, 1000)
   assert next.source == Kraken
   assert process.receive(interest, 0) == Error(Nil)
   subscriber.stop(target)
@@ -667,7 +674,7 @@ pub fn subscribe_returns_error_when_currency_id_not_found_test() {
   subscriber.stop(target)
 
   // assert
-  let assert Ok(#(received_subscriber, Error(rate_err))) =
+  let assert Ok(SubscriptionResult(received_subscriber, Error(rate_err))) =
     process.receive(subject, 1000)
 
   assert received_subscriber == target
@@ -716,7 +723,7 @@ pub fn subscribe_returns_error_when_both_sources_fail_test() {
   subscriber.subscribe(target, RateRequest(1, 2781))
 
   // assert
-  let assert Ok(#(received_subscriber, Error(rate_err))) =
+  let assert Ok(SubscriptionResult(received_subscriber, Error(rate_err))) =
     process.receive(subject, 1000)
 
   assert received_subscriber == target
@@ -727,7 +734,8 @@ pub fn subscribe_returns_error_when_both_sources_fail_test() {
   let refresh = await_scheduled_update(updates, 30_000)
   refresh()
 
-  assert process.receive(subject, 1000) == Ok(#(target, Error(rate_err)))
+  assert process.receive(subject, 1000)
+    == Ok(SubscriptionResult(target, Error(rate_err)))
   assert process.receive(provider_calls, 1000) == Ok(pid)
   let _ = await_scheduled_update(updates, 30_000)
 
@@ -785,7 +793,7 @@ pub fn subscribe_schedules_get_latest_rate_test() {
   let refresh = await_scheduled_update(updates, 1000)
   refresh()
 
-  let assert Ok(#(received_subscriber, Ok(rate_response))) =
+  let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
     process.receive(subject, 1500)
 
   assert received_subscriber == target
@@ -850,7 +858,7 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
   subscriber.subscribe(target, RateRequest(1027, 2781))
 
   // assert 
-  let assert Ok(#(received_subscriber, Ok(rate_response))) =
+  let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
     process.receive(subject, 1500)
 
   assert received_subscriber == target
@@ -858,7 +866,7 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
   assert rate_response.to == 2781
   let old_refresh = await_scheduled_update(updates, 1000)
 
-  let assert Ok(#(received_subscriber, Ok(rate_response))) =
+  let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
     process.receive(subject, 1500)
 
   assert received_subscriber == target
@@ -870,7 +878,8 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
   let current_refresh = await_scheduled_update(updates, 1000)
   old_refresh()
   current_refresh()
-  let assert Ok(#(_, Ok(latest))) = process.receive(subject, 1000)
+  let assert Ok(SubscriptionResult(_, Ok(latest))) =
+    process.receive(subject, 1000)
   assert latest.from == 1027
   assert latest.rate == Some(expected_price)
   assert process.receive(subject, 0) == Error(Nil)
@@ -969,7 +978,8 @@ fn assert_invalid_request_invalidates_pending_refresh(source) {
   old_refresh()
   stop_refresh_test(fixture)
 
-  let assert Ok(#(_, Error(error))) = process.receive(fixture.replies, 1000)
+  let assert Ok(SubscriptionResult(_, Error(error))) =
+    process.receive(fixture.replies, 1000)
   assert error == CurrencyNotFound(invalid_request, 999)
   assert_no_refresh_activity(fixture)
 }
@@ -1036,7 +1046,8 @@ pub fn scheduled_update_downgrades_from_kraken_to_cmc_test() {
   subscriber.subscribe(target, RateRequest(1, 2781))
 
   // assert
-  let assert Ok(#(_, Ok(rate_response))) = process.receive(subject, 1000)
+  let assert Ok(SubscriptionResult(_, Ok(rate_response))) =
+    process.receive(subject, 1000)
 
   assert rate_response.source == Kraken
   assert rate_response.rate == Some(expected_kraken_price)
@@ -1044,7 +1055,8 @@ pub fn scheduled_update_downgrades_from_kraken_to_cmc_test() {
   let refresh = await_scheduled_update(updates, 1000)
   refresh()
 
-  let assert Ok(#(_, Ok(rate_response))) = process.receive(subject, 1500)
+  let assert Ok(SubscriptionResult(_, Ok(rate_response))) =
+    process.receive(subject, 1500)
 
   assert rate_response.source == CoinMarketCap
   assert rate_response.rate == Some(expected_cmc_price)
@@ -1089,7 +1101,7 @@ pub fn stop_unsubscribes_from_kraken_test() {
 
   subscriber.subscribe(target, RateRequest(1, 2781))
 
-  let assert Ok(#(_, Ok(_))) = process.receive(subject, 1000)
+  let assert Ok(SubscriptionResult(_, Ok(_))) = process.receive(subject, 1000)
 
   // act 
   subscriber.stop(target)
@@ -1168,7 +1180,8 @@ fn subscribe_and_capture_refresh(fixture: RefreshTest, request: RateRequest) {
 }
 
 fn await_refresh(fixture: RefreshTest, request: RateRequest) -> fn() -> Nil {
-  let assert Ok(#(_, Ok(response))) = process.receive(fixture.replies, 1000)
+  let assert Ok(SubscriptionResult(_, Ok(response))) =
+    process.receive(fixture.replies, 1000)
   assert response.from == request.from
   assert response.to == request.to
   assert response.source == fixture.source

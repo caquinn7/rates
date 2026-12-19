@@ -13,7 +13,9 @@ import gleam/string
 import glight
 import server/converter/internal/cmc_rate_handler.{type RequestCmcConversion}
 import server/converter/internal/kraken_interface.{KrakenInterface}
-import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult}
+import server/converter/subscriber.{
+  type RateSubscriber, type SubscriptionResult, SubscriptionResult,
+}
 import server/converter/subscriber_config
 import server/converter/subscriber_factory.{type SubscriberFactory}
 import server/integrations/coin_market_cap/client.{
@@ -341,7 +343,7 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
       CoinMarketCap,
       123,
     )
-  process.send(reply_to, #(target, Ok(rate)))
+  process.send(reply_to, SubscriptionResult(target, Ok(rate)))
   let _ = receive_log(events, glight.Debug, "Received websocket message")
   let success =
     receive_log(events, glight.Debug, "Successfully fetched subscription rate")
