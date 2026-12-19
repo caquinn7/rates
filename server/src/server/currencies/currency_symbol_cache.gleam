@@ -14,7 +14,7 @@ import gleam/erlang/process.{type Subject}
 import gleam/option.{Some}
 import gleam/otp/actor
 import gleam/result
-import server/currencies/internal/cache_request.{type Reply}
+import server/currencies/currency_symbol_cache/request.{type Reply} as cache_request
 import server/utils/single_value_store.{type SingleValueStore, Protected}
 import server/utils/time
 import shared/currency.{type Currency}

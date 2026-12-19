@@ -9,7 +9,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{None}
 import mist
-import server/converter/rate_subscriber_factory.{RateSubscriberFactory}
+import server/converter/rate_subscriber/factory.{RateSubscriberFactory}
 import server/currencies/currency_repository.{CurrencyRepository}
 import server/currencies/currency_symbol_cache
 import server/utils/logger

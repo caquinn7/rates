@@ -8,9 +8,9 @@ import gleam/result
 import gleam/string
 import server/currencies/currency_catalog_loader.{type LoadError}
 import server/currencies/currency_repository.{type CurrencyRepository}
+import server/currencies/currency_store
 import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
-import server/currencies/currency_symbol_cache_factory
-import server/currencies/internal/currency_store
+import server/currencies/currency_symbol_cache/factory as currency_symbol_cache_factory
 import server/integrations/coin_market_cap/client.{
   type CmcRequestError, type CmcResponse,
 } as cmc_client

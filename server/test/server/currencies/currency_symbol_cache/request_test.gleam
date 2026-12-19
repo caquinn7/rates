@@ -1,6 +1,6 @@
 import exception
 import gleam/erlang/process.{type Pid, type Subject}
-import server/currencies/internal/cache_request.{type Reply}
+import server/currencies/currency_symbol_cache/request.{type Reply} as cache_request
 import server/utils/time
 
 pub fn call_returns_reply_and_removes_monitor_test() {

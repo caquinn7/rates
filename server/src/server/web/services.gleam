@@ -1,5 +1,5 @@
 import gleam/option.{type Option}
-import server/converter/rate_subscriber_factory.{type RateSubscriberFactory}
+import server/converter/rate_subscriber/factory.{type RateSubscriberFactory}
 import server/currencies/currency_repository.{type CurrencyRepository}
 import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
 import server/market_feed.{type MarketFeed}

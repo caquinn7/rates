@@ -13,10 +13,10 @@ import gleam/string
 import glight
 import server/application
 import server/application/lifecycle
-import server/converter/internal/kraken_interface
 import server/converter/rate_subscriber
-import server/converter/rate_subscriber_config
-import server/converter/rate_subscriber_factory.{RateSubscriberFactory}
+import server/converter/rate_subscriber/config as rate_subscriber_config
+import server/converter/rate_subscriber/factory.{RateSubscriberFactory}
+import server/converter/rate_subscriber/kraken_interface
 import server/currencies/currency_service
 import server/currencies/currency_symbol_cache
 import server/integrations/coin_market_cap/client.{

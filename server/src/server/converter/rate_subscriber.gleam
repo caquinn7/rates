@@ -11,12 +11,12 @@ import gleam/erlang/reference.{type Reference}
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor.{type Initialised, type Next}
-import server/converter/internal/rate_source_strategy.{
+import server/converter/rate_error.{type RateError}
+import server/converter/rate_subscriber/config.{type RateSubscriberConfig} as rate_subscriber_config
+import server/converter/rate_subscriber/rate_source_strategy.{
   type KrakenFallbackReason, type RateSourceStrategy, CmcStrategy,
   KrakenStrategy, PriceUnavailable, ReciprocalOutOfRange, StrategyConfig,
 }
-import server/converter/rate_error.{type RateError}
-import server/converter/rate_subscriber_config.{type RateSubscriberConfig}
 import server/utils/logger.{type Logger}
 import shared/rates/rate_request.{type RateRequest}
 import shared/rates/rate_response.{type RateResponse}

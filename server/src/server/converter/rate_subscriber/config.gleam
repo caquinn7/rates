@@ -1,4 +1,4 @@
-import server/converter/internal/kraken_interface.{type KrakenInterface}
+import server/converter/rate_subscriber/kraken_interface.{type KrakenInterface}
 import server/integrations/coin_market_cap/client.{
   type CmcConversionParameters, type CmcRequestError, type CmcResponse,
 }

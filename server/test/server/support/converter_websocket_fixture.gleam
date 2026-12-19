@@ -6,15 +6,15 @@ import gleam/list
 import gleam/option.{Some}
 import gleam/otp/actor
 import gleam/set
-import server/converter/internal/kraken_interface.{
-  type KrakenInterface, KrakenInterface,
-}
 import server/converter/rate_subscriber.{
   type RateSubscriber, type SubscriptionResult,
 }
-import server/converter/rate_subscriber_config
-import server/converter/rate_subscriber_factory.{
+import server/converter/rate_subscriber/config as rate_subscriber_config
+import server/converter/rate_subscriber/factory.{
   type RateSubscriberFactory, RateSubscriberFactory,
+}
+import server/converter/rate_subscriber/kraken_interface.{
+  type KrakenInterface, KrakenInterface,
 }
 import server/integrations/kraken/client/session as kraken_session
 import server/integrations/kraken/pair_store
