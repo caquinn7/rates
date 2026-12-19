@@ -753,7 +753,7 @@ fn with_market_services(
     })
   use <- exception.defer(fn() { websocket_fixture.stop_process(cache_owner) })
   let cache = unwrap(process.receive(cache_ready, 1000))
-  let create_rate_subscriber =
+  let rate_subscriber_factory =
     converter_websocket_fixture.kraken_subscriber_factory(
       kraken,
       process.new_subject(),
@@ -767,7 +767,7 @@ fn with_market_services(
         get_all: fn() { panic },
       ),
       currency_symbol_cache: cache,
-      create_rate_subscriber:,
+      rate_subscriber_factory:,
       market_feed: feed,
       logger_factory: logger.factory(),
     )

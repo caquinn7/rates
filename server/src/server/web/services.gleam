@@ -1,5 +1,5 @@
 import gleam/option.{type Option}
-import server/converter/subscriber_factory.{type SubscriberFactory}
+import server/converter/rate_subscriber_factory.{type RateSubscriberFactory}
 import server/currencies/currency_repository.{type CurrencyRepository}
 import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
 import server/market_feed.{type MarketFeed}
@@ -11,7 +11,7 @@ pub type Services {
   Services(
     currency_repository: CurrencyRepository,
     currency_symbol_cache: CurrencySymbolCache,
-    create_rate_subscriber: SubscriberFactory,
+    rate_subscriber_factory: RateSubscriberFactory,
     market_feed: Option(MarketFeed),
     logger_factory: LoggerFactory,
   )

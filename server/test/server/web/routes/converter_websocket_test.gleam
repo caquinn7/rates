@@ -11,13 +11,17 @@ import gleam/otp/actor.{InitTimeout}
 import gleam/result
 import gleam/string
 import glight
-import server/converter/internal/cmc_rate_handler.{type RequestCmcConversion}
 import server/converter/internal/kraken_interface.{KrakenInterface}
-import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult}
-import server/converter/subscriber_config
-import server/converter/subscriber_factory.{type SubscriberFactory}
+import server/converter/rate_subscriber.{
+  type RateSubscriber, type SubscriptionResult, SubscriptionResult,
+}
+import server/converter/rate_subscriber_config
+import server/converter/rate_subscriber_factory.{
+  type RateSubscriberFactory, RateSubscriberFactory,
+}
 import server/integrations/coin_market_cap/client.{
-  type CmcRequestError, type CmcResponse, CmcApiSuccess, CmcStatus, HttpError,
+  type CmcConversionParameters, type CmcRequestError, type CmcResponse,
+  CmcApiSuccess, CmcStatus, HttpError,
 }
 import server/integrations/coin_market_cap/cmc_conversion.{
   type CmcConversion, CmcConversion, QuoteItem,
@@ -235,17 +239,18 @@ pub fn subscriber_start_failure_closes_socket_and_stops_partial_batch_test() {
     )
   // Fail the second subscriber's startup after the first has started.
   let failing_id = subscription_id.from_string_unsafe("unavailable")
-  let factory = fn(id, reply_to) {
-    case id == failing_id {
-      True -> Error(InitTimeout)
-      False ->
-        converter_websocket_fixture.create_rate_subscriber(
-          id,
-          reply_to,
-          kraken_interface,
-        )
-    }
-  }
+  let factory =
+    RateSubscriberFactory(start: fn(id, reply_to) {
+      case id == failing_id {
+        True -> Error(InitTimeout)
+        False ->
+          converter_websocket_fixture.create_rate_subscriber(
+            id,
+            reply_to,
+            kraken_interface,
+          )
+      }
+    })
   use url <- with_application_factory(factory, logger.noop())
   use browser, _ <- websocket_fixture.with_browser(url)
 
@@ -341,7 +346,7 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
       CoinMarketCap,
       123,
     )
-  process.send(reply_to, #(target, Ok(rate)))
+  process.send(reply_to, SubscriptionResult(target, Ok(rate)))
   let _ = receive_log(events, glight.Debug, "Received websocket message")
   let success =
     receive_log(events, glight.Debug, "Successfully fetched subscription rate")
@@ -450,35 +455,39 @@ fn with_failing_provider(
 
 fn with_cmc_provider(
   socket_logger: Logger,
-  request_cmc_conversion: RequestCmcConversion,
+  request_cmc_conversion: fn(CmcConversionParameters) ->
+    Result(CmcResponse(CmcConversion), CmcRequestError),
   run: fn(String, Subject(#(RateSubscriber, Subject(SubscriptionResult)))) -> a,
 ) -> a {
   let reply_targets = process.new_subject()
-  let factory = fn(id, reply_to) {
-    let currencies = [
-      Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),
-      Fiat(usd_id, "US Dollar", "USD", "$"),
-    ]
-    let assert Ok(config) =
-      subscriber_config.new(
-        fn(id) { list.find(currencies, fn(currency) { currency.id == id }) },
-        KrakenInterface(
-          get_kraken_symbol: fn(_) { Error(Nil) },
-          subscribe: fn(_) { panic },
-          unsubscribe: fn(_) { panic },
-          check_for_price: fn(_) { panic },
-        ),
-        request_cmc_conversion,
-        1000,
-        logger.noop(),
-      )
+  let factory =
+    RateSubscriberFactory(start: fn(id, reply_to) {
+      let currencies = [
+        Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),
+        Fiat(usd_id, "US Dollar", "USD", "$"),
+      ]
+      let assert Ok(config) =
+        rate_subscriber_config.new(
+          fn(id) { list.find(currencies, fn(currency) { currency.id == id }) },
+          KrakenInterface(
+            get_kraken_symbol: fn(_) { Error(Nil) },
+            subscribe: fn(_) { panic },
+            unsubscribe: fn(_) { panic },
+            check_for_price: fn(_) { panic },
+          ),
+          request_cmc_conversion,
+          1000,
+          logger.noop(),
+        )
 
-    use started <- result.try(
-      subscriber.start_with_scheduler(id, reply_to, config, fn(_, _) { Nil }),
-    )
-    process.send(reply_targets, #(started.data, reply_to))
-    Ok(started)
-  }
+      use started <- result.try(
+        rate_subscriber.start_with_scheduler(id, reply_to, config, fn(_, _) {
+          Nil
+        }),
+      )
+      process.send(reply_targets, #(started.data, reply_to))
+      Ok(started)
+    })
 
   use url <- with_application_factory(factory, socket_logger)
   run(url, reply_targets)
@@ -521,7 +530,7 @@ fn with_application(
 }
 
 fn with_application_factory(
-  factory: SubscriberFactory,
+  factory: RateSubscriberFactory,
   socket_logger: Logger,
   run: fn(String) -> a,
 ) -> a {

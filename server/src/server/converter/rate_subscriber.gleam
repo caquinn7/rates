@@ -16,7 +16,7 @@ import server/converter/internal/rate_source_strategy.{
   KrakenStrategy, PriceUnavailable, ReciprocalOutOfRange, StrategyConfig,
 }
 import server/converter/rate_error.{type RateError}
-import server/converter/subscriber_config.{type SubscriberConfig}
+import server/converter/rate_subscriber_config.{type RateSubscriberConfig}
 import server/utils/logger.{type Logger}
 import shared/rates/rate_request.{type RateRequest}
 import shared/rates/rate_response.{type RateResponse}
@@ -29,13 +29,12 @@ pub opaque type RateSubscriber {
 }
 
 /// A rate result paired with the handle of the subscriber that produced it.
-pub type SubscriptionResult =
-  #(RateSubscriber, Result(RateResponse, RateError))
-
-/// Schedules an update by invoking its delivery callback after a delay in milliseconds.
-/// The callback enqueues the update on the actor; it never handles it directly.
-pub type Scheduler =
-  fn(Int, fn() -> Nil) -> Nil
+pub type SubscriptionResult {
+  SubscriptionResult(
+    subscriber: RateSubscriber,
+    result: Result(RateResponse, RateError),
+  )
+}
 
 /// Messages handled by the rate subscriber actor.
 type Msg {
@@ -73,7 +72,7 @@ type State {
     /// Active rate request and the source to use for the next refresh.
     active_subscription: Option(ActiveSubscription),
     /// Scheduling override; `None` uses `process.send_after`.
-    scheduler: Option(Scheduler),
+    scheduler: Option(fn(Int, fn() -> Nil) -> Nil),
     /// Token identifying the next valid refresh. Old timers may still fire after
     /// resubscribing; their tokens no longer match and their messages are ignored.
     /// Consumed before fetching so a callback cannot trigger a second fetch.
@@ -92,7 +91,7 @@ type State {
 pub fn start(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
 ) -> actor.StartResult(RateSubscriber) {
   do_start(subscription_id, reply_to, config, None)
 }
@@ -100,12 +99,14 @@ pub fn start(
 /// Starts a linked subscriber actor with custom scheduling, for example a
 /// manually advanced scheduler in tests. Source selection and interval policy
 /// are unchanged.
+/// The scheduler invokes its delivery callback after a delay in milliseconds.
+/// The callback only enqueues the update on the actor.
 @internal
 pub fn start_with_scheduler(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
-  config: SubscriberConfig,
-  scheduler: Scheduler,
+  config: RateSubscriberConfig,
+  scheduler: fn(Int, fn() -> Nil) -> Nil,
 ) -> actor.StartResult(RateSubscriber) {
   do_start(subscription_id, reply_to, config, Some(scheduler))
 }
@@ -113,8 +114,8 @@ pub fn start_with_scheduler(
 fn do_start(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
-  config: SubscriberConfig,
-  scheduler: Option(Scheduler),
+  config: RateSubscriberConfig,
+  scheduler: Option(fn(Int, fn() -> Nil) -> Nil),
 ) -> actor.StartResult(RateSubscriber) {
   actor.new_with_initialiser(100, initialiser(
     _,
@@ -130,7 +131,7 @@ fn initialiser(
   subject: Subject(Msg),
   id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
-  scheduler: Option(Scheduler),
+  scheduler: Option(fn(Int, fn() -> Nil) -> Nil),
 ) -> Result(Initialised(State, Msg, RateSubscriber), String) {
   let self = RateSubscriber(id:, subject:)
   let state =
@@ -165,7 +166,7 @@ pub fn stop(subscriber: RateSubscriber) -> Nil {
 }
 
 fn handle_msg(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   state: State,
   msg: Msg,
 ) -> Next(State, Msg) {
@@ -181,18 +182,18 @@ fn handle_msg(
 }
 
 fn handle_subscribe(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   state: State,
   rate_request: RateRequest,
 ) -> Next(State, Msg) {
   release_kraken_interest(config, state.active_subscription)
   let state = State(..state, active_subscription: None, pending_refresh: None)
-  let kraken = subscriber_config.get_kraken_interface(config)
+  let kraken = rate_subscriber_config.get_kraken_interface(config)
 
   let strategy =
     rate_source_strategy.determine_strategy(
       rate_request,
-      subscriber_config.get_currency_lookup(config),
+      rate_subscriber_config.get_currency_lookup(config),
       kraken.get_kraken_symbol,
     )
 
@@ -211,14 +212,14 @@ fn handle_subscribe(
     }
 
     Error(error) -> {
-      process.send(state.reply_to, #(state.self, Error(error)))
+      process.send(state.reply_to, SubscriptionResult(state.self, Error(error)))
       actor.continue(state)
     }
   }
 }
 
 fn handle_get_latest_rate(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   state: State,
   refresh_token: Reference,
 ) -> Next(State, Msg) {
@@ -241,12 +242,12 @@ fn handle_get_latest_rate(
 }
 
 fn release_kraken_interest(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   subscription: Option(ActiveSubscription),
 ) -> Nil {
   case subscription {
     Some(ActiveSubscription(_, KrakenStrategy(symbol))) -> {
-      let kraken = subscriber_config.get_kraken_interface(config)
+      let kraken = rate_subscriber_config.get_kraken_interface(config)
       kraken.unsubscribe(symbol)
     }
     _ -> Nil
@@ -254,20 +255,20 @@ fn release_kraken_interest(
 }
 
 fn fetch_reply_and_reschedule(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   state: State,
   subscription: ActiveSubscription,
 ) -> Next(State, Msg) {
   let ActiveSubscription(rate_request:, source:) = subscription
-  let kraken = subscriber_config.get_kraken_interface(config)
+  let kraken = rate_subscriber_config.get_kraken_interface(config)
   let strategy_config =
     StrategyConfig(
       check_for_kraken_price: kraken.check_for_price,
-      request_cmc_conversion: subscriber_config.get_cmc_conversion_fetcher(
+      request_cmc_conversion: rate_subscriber_config.get_cmc_conversion_fetcher(
         config,
       ),
       on_kraken_fallback: log_kraken_fallback(
-        subscriber_config.get_logger(config),
+        rate_subscriber_config.get_logger(config),
         state.self.id,
         rate_request,
         _,
@@ -276,7 +277,7 @@ fn fetch_reply_and_reschedule(
   let #(result, next_source) =
     rate_source_strategy.execute_strategy(source, rate_request, strategy_config)
 
-  process.send(state.reply_to, #(state.self, result))
+  process.send(state.reply_to, SubscriptionResult(state.self, result))
 
   case source, next_source {
     KrakenStrategy(symbol), CmcStrategy -> kraken.unsubscribe(symbol)
@@ -284,7 +285,7 @@ fn fetch_reply_and_reschedule(
   }
 
   let base_refresh_interval_ms =
-    subscriber_config.get_base_refresh_interval_ms(config)
+    rate_subscriber_config.get_base_refresh_interval_ms(config)
   let delay_ms = case next_source {
     KrakenStrategy(_) -> base_refresh_interval_ms
     CmcStrategy -> int.max(base_refresh_interval_ms, 30_000)
