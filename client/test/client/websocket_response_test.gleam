@@ -4,7 +4,7 @@ import client/ui/auto_resize_input.{type InputEvent, InputEvent}
 import client/ui/converter.{
   type AmountInput, type Converter, Current, Failed, NotTracked, Waiting,
 }
-import client/websocket/websocket.{OnTextMessage}
+import client/websocket/websocket.{OnTextMessage, OnUnsupportedMessageType}
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -252,9 +252,12 @@ pub fn selecting_the_same_currency_preserves_rate_and_error_test() {
 
 pub fn protocol_errors_are_visible_and_clear_after_a_valid_response_test() {
   let initial_model = model_with_two_converters()
+  let #(unsupported_message_model, _) =
+    client.update(initial_model, client.FromWebSocket(OnUnsupportedMessageType))
   let models_with_errors = [
     receive_response(initial_model, ProtocolError),
     receive_text_message(initial_model, "not JSON"),
+    unsupported_message_model,
   ]
 
   list.each(models_with_errors, fn(failed_model) {

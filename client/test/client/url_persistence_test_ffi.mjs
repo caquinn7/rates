@@ -38,6 +38,9 @@ export function withBrowser(run) {
     configurable: true,
     value: class {
       constructor(url) {
+        if (url.includes("#")) {
+          throw new DOMException("WebSocket URL cannot contain a fragment", "SyntaxError");
+        }
         this.url = url;
         browser.sockets.push(this);
       }
@@ -82,6 +85,10 @@ export function urlWriteCount() {
   return activeBrowser.writes;
 }
 
+export function setPageUrl(url) {
+  activeBrowser.url = new URL(url);
+}
+
 export function socket() {
   const browser = activeBrowser;
   return { send(message) { browser.sent.push(message); } };
@@ -99,8 +106,26 @@ export function sentMessages() {
   return toList(activeBrowser.sent);
 }
 
+export function socketUrls() {
+  return toList(activeBrowser.sockets.map(socket => socket.url));
+}
+
 export function openSocket() {
   activeBrowser.sockets.at(-1).onopen({});
+}
+
+export function closeSocket(code) {
+  activeBrowser.sockets.at(-1).onclose({ code });
+}
+
+export function receiveTextMessage(text) {
+  activeBrowser.sockets.at(-1).onmessage({ data: text });
+}
+
+export function receiveBinaryMessages() {
+  const socket = activeBrowser.sockets.at(-1);
+  socket.onmessage({ data: new Blob(["binary"]) });
+  socket.onmessage({ data: new ArrayBuffer(4) });
 }
 
 export function pendingTimerCount() {
