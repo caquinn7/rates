@@ -106,7 +106,7 @@ pub fn debug_lazy(
     }
 
     // The sink's minimum level is above Debug (or the logger is a noop), so skip the builder.
-    Sink(_, _) | Noop -> Nil
+    Sink(..) | Noop -> Nil
   }
 }
 

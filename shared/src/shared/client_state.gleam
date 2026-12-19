@@ -37,9 +37,7 @@ pub fn encode(state: ClientState) -> String {
 
 /// Encodes converters as `;`-separated entries without a version prefix.
 /// Preserves list order and duplicate pairs. An empty list encodes as `""`.
-pub fn encode_converter_states(
-  converter_states: List(ConverterState),
-) -> String {
+fn encode_converter_states(converter_states: List(ConverterState)) -> String {
   converter_states
   |> list.map(encode_converter_state)
   |> string.join(";")
@@ -102,7 +100,7 @@ pub fn decode(encoded: String) -> Result(ClientState, DecodeError) {
 ///
 /// Returns `VersionMissing` if the prefix is empty or no `:` separator exists,
 /// and `InvalidVersion` for other prefixes.
-pub fn decode_version(encoded: String) -> Result(String, DecodeError) {
+fn decode_version(encoded: String) -> Result(String, DecodeError) {
   use #(prefix, content) <- result.try(
     encoded
     |> string.split_once(":")
@@ -119,7 +117,7 @@ pub fn decode_version(encoded: String) -> Result(String, DecodeError) {
 /// Decodes a `;`-separated converter list without a version prefix.
 /// An empty string produces `Ok([])`. Preserves order and duplicate pairs;
 /// any invalid entry causes the whole list to fail decoding.
-pub fn decode_converter_states(
+fn decode_converter_states(
   encoded: String,
 ) -> Result(List(ConverterState), DecodeError) {
   case string.split(encoded, ";") {

@@ -31,8 +31,6 @@ type State {
     subject: Subject(SubscriptionResult),
     /// Subscriber actors registered on this connection, keyed by subscription ID.
     rate_subscribers: Dict(SubscriptionId, RateSubscriber),
-    /// Logging context for WebSocket events and failures on this connection.
-    logger: Logger,
   )
 }
 
@@ -46,9 +44,9 @@ pub fn handle(
     request,
     on_init: on_init(_, logger),
     handler: fn(state, message, conn) {
-      handle_message(state, message, conn, create_rate_subscriber)
+      handle_message(state, message, conn, create_rate_subscriber, logger)
     },
-    on_close: on_close,
+    on_close: on_close(_, logger),
   )
 }
 
@@ -59,14 +57,13 @@ fn on_init(
   logger: Logger,
 ) -> #(State, Option(Selector(SubscriptionResult))) {
   let subject = process.new_subject()
-
   let selector =
     process.new_selector()
     |> process.select(subject)
 
-  log_socket_init(logger)
+  logger.debug(logger, "Socket initialized")
 
-  #(State(subject, dict.new(), logger), Some(selector))
+  #(State(subject, dict.new()), Some(selector))
 }
 
 /// Handles client subscription requests and forwards rate results from active
@@ -76,23 +73,24 @@ fn handle_message(
   message: WebsocketMessage(SubscriptionResult),
   conn: WebsocketConnection,
   create_rate_subscriber: SubscriberFactory,
+  logger: Logger,
 ) -> mist.Next(State, SubscriptionResult) {
-  log_message_received(state.logger, message)
+  log_message_received(logger, message)
 
   case message {
-    Text(text) -> handle_text(state, text, conn, create_rate_subscriber)
-    Custom(result) -> handle_rate_result(state, result, conn)
+    Text(text) -> handle_text(state, text, conn, create_rate_subscriber, logger)
+    Custom(result) -> handle_rate_result(state, result, conn, logger)
     Binary(_) -> mist.continue(state)
     Closed | Shutdown -> mist.stop()
   }
 }
 
 /// Queues a stop for each remaining rate subscriber when the connection closes.
-fn on_close(state: State) -> Nil {
+fn on_close(state: State, logger: Logger) -> Nil {
   state.rate_subscribers
   |> dict.each(fn(_, subscriber) { rate_subscriber.stop(subscriber) })
 
-  log_socket_closed(state.logger)
+  logger.debug(logger, "Socket closed")
 }
 
 fn handle_text(
@@ -100,8 +98,9 @@ fn handle_text(
   text: String,
   conn: WebsocketConnection,
   create_rate_subscriber: SubscriberFactory,
+  logger: Logger,
 ) -> mist.Next(State, SubscriptionResult) {
-  let State(subject:, rate_subscribers:, logger:) = state
+  let State(subject:, rate_subscribers:) = state
 
   case json.parse(text, websocket_request.decoder()) {
     Ok(Subscribe(subscription_reqs)) -> {
@@ -168,6 +167,7 @@ fn handle_rate_result(
   state: State,
   result: SubscriptionResult,
   conn: WebsocketConnection,
+  logger: Logger,
 ) -> mist.Next(State, SubscriptionResult) {
   let #(subscriber, rate_result) = result
   let subscription_id = rate_subscriber.get_subscription_id(subscriber)
@@ -180,7 +180,6 @@ fn handle_rate_result(
     mist.continue(state),
   )
 
-  let logger = state.logger
   let response = case rate_result {
     Ok(rate_resp) -> {
       log_rate_response_success(logger, subscription_id, rate_resp)
@@ -243,16 +242,6 @@ fn log_message_received(
       "Received websocket message",
     )
   })
-}
-
-fn log_socket_init(logger: Logger) -> Nil {
-  logger
-  |> logger.debug("Socket initialized")
-}
-
-fn log_socket_closed(logger: Logger) -> Nil {
-  logger
-  |> logger.debug("Socket closed")
 }
 
 fn log_rate_response_success(

@@ -19,20 +19,8 @@ pub fn get(req: wisp.Request, cache: CurrencySymbolCache) -> wisp.Response {
     |> list.key_find("symbol")
     |> result.unwrap("")
 
-  use <- bool.lazy_guard(symbol == "", fn() {
-    wisp.response(400)
-    |> wisp.json_body("{\"error\": \"Query parameter 'symbol' is required.\"}")
-  })
-
-  // Erlang's `$` can match before a final newline; require the whole string.
-  let assert Ok(re) = regexp.from_string("\\A[a-zA-Z0-9]+\\z")
-  let symbol_valid = regexp.check(re, symbol)
-  use <- bool.lazy_guard(!symbol_valid, fn() {
-    wisp.response(400)
-    |> wisp.json_body(
-      "{\"error\": \"'symbol' should only include one or more alphanumeric characters.\"}",
-    )
-  })
+  use <- bool.lazy_guard(symbol == "", symbol_required)
+  use <- bool.lazy_guard(!is_symbol_valid(symbol), invalid_symbol)
 
   case currency_symbol_cache.get_by_symbol(cache, symbol) {
     Ok(currencies) ->
@@ -42,4 +30,21 @@ pub fn get(req: wisp.Request, cache: CurrencySymbolCache) -> wisp.Response {
       |> wisp.json_response(200)
     Error(_) -> wisp.internal_server_error()
   }
+}
+
+fn is_symbol_valid(symbol: String) -> Bool {
+  let assert Ok(re) = regexp.from_string("\\A[a-zA-Z0-9]+\\z")
+  regexp.check(re, symbol)
+}
+
+fn symbol_required() -> wisp.Response {
+  wisp.response(400)
+  |> wisp.json_body("{\"error\": \"Query parameter 'symbol' is required.\"}")
+}
+
+fn invalid_symbol() -> wisp.Response {
+  wisp.response(400)
+  |> wisp.json_body(
+    "{\"error\": \"'symbol' should only include one or more alphanumeric characters.\"}",
+  )
 }

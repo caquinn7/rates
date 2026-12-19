@@ -115,8 +115,9 @@ pub fn feed_disabled_serves_converter_and_returns_503_for_market_test() {
   assert market_upgrade_status(url) == 503
   assert http_status(url <> "/") == 200
   assert http_status(url <> "/api/currencies?symbol=BTC") == 200
+  assert http_status(url <> "/ws") == 404
 
-  use browser, frames <- websocket_fixture.with_browser(url <> "/ws")
+  use browser, frames <- websocket_fixture.with_browser(url <> "/ws/converter")
   converter_websocket_fixture.subscribe(browser, [#("btc", bitcoin_id)])
   let assert SubscriptionUpdate(_, _) =
     converter_websocket_fixture.decode_response(receive(frames, 2000))
@@ -138,7 +139,7 @@ pub fn feed_startup_failure_preserves_converter_and_logs_error_test() {
   assert await_error_log(harness.logs, "Could not start market feed")
   assert market_upgrade_status(url) == 503
 
-  use browser, frames <- websocket_fixture.with_browser(url <> "/ws")
+  use browser, frames <- websocket_fixture.with_browser(url <> "/ws/converter")
   converter_websocket_fixture.subscribe(browser, [#("btc", bitcoin_id)])
   let assert SubscriptionUpdate(_, _) =
     converter_websocket_fixture.decode_response(receive(frames, 2000))
@@ -160,7 +161,7 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
     start_and_ready_feed_holding_cleanup(harness, first_attempt, port)
 
   use converter, converter_frames <- websocket_fixture.with_browser(
-    url <> "/ws",
+    url <> "/ws/converter",
   )
   converter_websocket_fixture.subscribe(converter, [#("btc", bitcoin_id)])
   let assert SubscriptionUpdate(_, _) =
@@ -270,7 +271,7 @@ pub fn feed_launcher_crash_recovers_market_without_restarting_mist_test() {
     start_and_ready_feed_holding_cleanup(harness, first_attempt, port)
 
   use converter, converter_frames <- websocket_fixture.with_browser(
-    url <> "/ws",
+    url <> "/ws/converter",
   )
   converter_websocket_fixture.subscribe(converter, [#("btc", bitcoin_id)])
   let assert SubscriptionUpdate(_, _) =
@@ -352,7 +353,9 @@ pub fn repeated_worker_crashes_exhaust_budget_and_keep_converter_live_test() {
   assert market_upgrade_status(url) == 503
   assert process.receive(harness.feed_attempts, 40) == Error(Nil)
 
-  use converter, frames <- websocket_fixture.with_browser(url <> "/ws")
+  use converter, frames <- websocket_fixture.with_browser(
+    url <> "/ws/converter",
+  )
   converter_websocket_fixture.subscribe(converter, [#("btc", bitcoin_id)])
   let assert SubscriptionUpdate(_, _) =
     converter_websocket_fixture.decode_response(receive(frames, 2000))
@@ -374,7 +377,7 @@ pub fn mist_restart_preserves_feed_and_releases_converter_kraken_interest_test()
 
   // Connect converter on BTC/USD (already subscribed by feed) and open market socket.
   use converter, converter_frames <- websocket_fixture.with_browser(
-    base_url(first_port) <> "/ws",
+    base_url(first_port) <> "/ws/converter",
   )
   // Mist restart closes sockets abruptly, which causes Stratus to exit abnormally.
   process.unlink(websocket_fixture.pid(converter))
@@ -607,7 +610,7 @@ fn assert_all_endpoints_healthy(port: Int) -> Nil {
   assert http_status(url <> "/api/currencies?symbol=BTC") == 200
 
   use converter, converter_frames <- websocket_fixture.with_browser(
-    url <> "/ws",
+    url <> "/ws/converter",
   )
   process.unlink(websocket_fixture.pid(converter))
   converter_websocket_fixture.subscribe(converter, [#("btc", bitcoin_id)])

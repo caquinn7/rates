@@ -47,6 +47,8 @@ import shared/websocket_response.{
 
 const converter_id_prefix = "converter"
 
+const converter_websocket_path = "/ws/converter"
+
 const loading_indicator_delay_ms = 300
 
 pub type Model {
@@ -173,7 +175,10 @@ pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
 
   #(
     model,
-    effect.batch([websocket.init("/ws", FromWebSocket), ..loading_effects]),
+    effect.batch([
+      websocket.init(converter_websocket_path, FromWebSocket),
+      ..loading_effects
+    ]),
   )
 }
 
@@ -554,7 +559,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 
     AppScheduledReconnection -> #(
       Model(..model, reconnect_attempts: model.reconnect_attempts + 1),
-      websocket.init("/ws", FromWebSocket),
+      websocket.init(converter_websocket_path, FromWebSocket),
     )
 
     AppScheduledRateChangeIndicatorReset(converter_id, side) -> {

@@ -63,7 +63,7 @@ pub fn encode(currency: Currency) -> Json {
 /// `null`, which decodes to `None`.
 ///
 /// Unknown types, missing fields, or values of the wrong type fail decoding.
-pub fn decoder() {
+pub fn decoder() -> decode.Decoder(Currency) {
   use variant <- decode.field("type", decode.string)
   case variant {
     "crypto" -> {
