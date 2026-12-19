@@ -20,10 +20,6 @@ export function querySelectorAll(query) {
   return Array.from(document.querySelectorAll(query));
 }
 
-export function getDocumentUrl() {
-  return document.URL;
-}
-
 export function addEventListener(type, listener) {
   return document.addEventListener(type, listener);
 }

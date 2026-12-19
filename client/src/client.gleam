@@ -402,20 +402,14 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
               }
             }
 
-            let snapshot_effect = case converter_msg {
+            case converter_msg {
               converter.UserPressedKeyInCurrencySelector(_, Enter)
-              | converter.UserSelectedCurrency(_, _) -> {
+              | converter.UserSelectedCurrency(_, _) ->
                 encode_state_in_url(model)
-                effect.none()
-              }
-
-              _ -> effect.none()
+              _ -> Nil
             }
 
-            #(
-              model,
-              effect.batch([converter_effect, loading_effect, snapshot_effect]),
-            )
+            #(model, effect.batch([converter_effect, loading_effect]))
           }
         }
       })

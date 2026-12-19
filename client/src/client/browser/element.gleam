@@ -19,9 +19,6 @@ pub fn cast(element: Dynamic) -> Result(Element, Nil)
 @external(javascript, "./element_ffi.mjs", "contains")
 pub fn contains(element1: Element, element2: Element) -> Bool
 
-@external(javascript, "./element_ffi.mjs", "nextElementSibling")
-pub fn next_element_sibling(element: Element) -> Result(Element, Nil)
-
 // Text and style
 
 @external(javascript, "./element_ffi.mjs", "innerText")

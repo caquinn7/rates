@@ -296,7 +296,7 @@ fn with_rate_with_custom_glow(
             non_negative_float.multiply_by_positive(parsed_amount, rate_value)
           {
             Error(_) -> panic as "multiplication overflow when converting amount"
-            Ok(x) -> Some(x)
+            Ok(x) -> x
           }
         // converting from right to left
         Right ->
@@ -304,7 +304,7 @@ fn with_rate_with_custom_glow(
             non_negative_float.divide_by_positive(parsed_amount, rate_value)
           {
             Error(_) -> panic as "division overflow when converting amount"
-            Ok(x) -> Some(x)
+            Ok(x) -> x
           }
       }
 
@@ -313,28 +313,17 @@ fn with_rate_with_custom_glow(
       |> map_converter_inputs(
         side.opposite_side(edited_side),
         fn(converter_input) {
-          let amount_input = case converted_amount {
-            None ->
-              AmountInput(
-                ..converter_input.amount_input,
-                raw: "price not tracked",
-                parsed: None,
-                entered_text: None,
-                border_color: None,
-              )
-
-            Some(amount) ->
-              AmountInput(
-                ..converter_input.amount_input,
-                raw: currency_formatting.format_currency_amount(
-                  converter_input.currency_selector.selected_currency,
-                  amount,
-                ),
-                parsed: Some(amount),
-                entered_text: None,
-                border_color: color_from_rate_change(previous_rate, rate),
-              )
-          }
+          let amount_input =
+            AmountInput(
+              ..converter_input.amount_input,
+              raw: currency_formatting.format_currency_amount(
+                converter_input.currency_selector.selected_currency,
+                converted_amount,
+              ),
+              parsed: Some(converted_amount),
+              entered_text: None,
+              border_color: color_from_rate_change(previous_rate, rate),
+            )
 
           ConverterInput(..converter_input, amount_input:)
         },
