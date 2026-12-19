@@ -1023,7 +1023,7 @@ pub fn view(converter: Converter) -> Element(Msg) {
       [
         attribute.class(
           "flex flex-col md:flex-row "
-          <> "items-center justify-left py-4 "
+          <> "items-center py-4 "
           <> "space-y-4 md:space-y-0 md:space-x-4",
         ),
       ],
@@ -1050,8 +1050,7 @@ fn conversion_indicator(converter: Converter) -> Element(Msg) {
         ],
         [],
       )
-    _ ->
-      html.span([attribute.class("text-2xl font-semi-bold")], [html.text("=")])
+    _ -> html.span([attribute.class("text-2xl")], [html.text("=")])
   }
   html.span(
     [
