@@ -245,13 +245,17 @@ pub fn settle_reply(
         update_ticker_status(subscriptions, affected, fn(status) {
           case method, reply, status {
             request.Subscribe, Ok(Nil), _ -> Confirmed
+
             request.Subscribe, Error(RateLimited), _
             | request.Subscribe, Error(_), Subscribing(relisted: True)
             -> Idle
+
             request.Subscribe, Error(_), _ -> Declined
+
             request.Unsubscribe, Ok(Nil), _
             | request.Unsubscribe, Error(AlreadyUnsubscribed), _
             -> Idle
+
             request.Unsubscribe, Error(_), _ -> Confirmed
           }
         })

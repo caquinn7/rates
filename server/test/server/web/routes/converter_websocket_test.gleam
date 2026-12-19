@@ -295,7 +295,7 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
   let events = process.new_subject()
   let socket_logger =
     logger.factory_with_sink(glight.Debug, process.send(events, _))
-    |> logger.with_source("websocket")
+    |> logger.with_source("converter_websocket")
   use url, lookup_started, reply_targets <- with_blocked_cmc_provider(
     socket_logger,
   )
@@ -303,7 +303,7 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
 
   let initialized = receive_log(events, glight.Debug, "Socket initialized")
   let assert Ok(socket_pid) = dict.get(initialized, "pid")
-  assert dict.get(initialized, "source") == Ok("websocket")
+  assert dict.get(initialized, "source") == Ok("converter_websocket")
 
   converter_websocket_fixture.subscribe(browser, [#("bitcoin", bitcoin_id)])
   let request = receive_log(events, glight.Debug, "Received websocket message")
@@ -528,7 +528,7 @@ fn with_application_factory(
   use root, _ <- websocket_fixture.with_http_application(
     converter_websocket.handle(_, factory, socket_logger),
   )
-  run(root <> "/ws")
+  run(root <> "/ws/converter")
 }
 
 fn browser_unsubscribe(browser: Browser, id: String) -> Nil {

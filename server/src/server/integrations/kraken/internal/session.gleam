@@ -270,25 +270,22 @@ pub fn start(
       }),
     )
 
-    let state =
-      State(
-        self:,
-        price_store:,
-        pair_store:,
-        phase: Connecting(worker),
-        generation: 0,
-        subscriptions: subscriptions.new(),
-        owned_interests: dict.new(),
-        retry_delay_ms: retry_base_ms,
-        disconnected_at: None,
-      )
-
     process.trap_exits(True)
     let selector =
       selector
       |> process.select_trapped_exits(fn(exit) { LinkedExit(exit.reason) })
 
-    state
+    State(
+      self:,
+      price_store:,
+      pair_store:,
+      phase: Connecting(worker),
+      generation: 0,
+      subscriptions: subscriptions.new(),
+      owned_interests: dict.new(),
+      retry_delay_ms: retry_base_ms,
+      disconnected_at: None,
+    )
     |> begin_discovery(context, _, worker, socket)
     |> actor.initialised
     |> actor.selecting(selector)
@@ -335,7 +332,9 @@ fn handle_message(context: Context, state: State, message: Message) -> State {
 
         _ ->
           case dict.get(state.owned_interests, pid) {
-            Ok(OwnedInterest(owner_monitor, _)) if monitor == owner_monitor ->
+            Ok(OwnedInterest(monitor: owner_monitor, ..))
+              if monitor == owner_monitor
+            ->
               replace_ticker_interests(state, pid, set.new())
               |> send_ticker_changes(context, _)
 
@@ -414,7 +413,7 @@ fn handle_event(context: Context, state: State, event: Event) -> State {
     DiscoveryDeadlineReached, Discovering(..) ->
       disconnect(context, state, "Kraken instrument snapshot deadline exceeded")
 
-    StabilityIntervalElapsed, Ready(worker, socket, _, ticker_timer) ->
+    StabilityIntervalElapsed, Ready(worker:, socket:, ticker_timer:, ..) ->
       State(
         ..state,
         phase: Ready(worker, socket, None, ticker_timer),
@@ -428,7 +427,7 @@ fn handle_event(context: Context, state: State, event: Event) -> State {
       State(..state, generation:, phase: Connecting(worker))
     }
 
-    TickerSendReady, Ready(worker, socket, stability_timer, _) ->
+    TickerSendReady, Ready(worker:, socket:, stability_timer:, ..) ->
       case subscriptions.send_ready(state.subscriptions) {
         Some(subscriptions) ->
           send_ticker_changes(
@@ -580,6 +579,7 @@ fn finish_discovery(
 
   let restored_symbols =
     subscriptions.pending_subscribe_count(state.subscriptions)
+
   let stability_timer =
     schedule_event(
       context,
@@ -598,12 +598,14 @@ fn finish_discovery(
   |> logger.with("restored_symbols", int.to_string(restored_symbols))
   |> logger.info("Kraken connection ready")
 
-  State(
-    ..state,
-    phase: Ready(worker, socket, Some(stability_timer), None),
-    disconnected_at: None,
+  send_ticker_changes(
+    context,
+    State(
+      ..state,
+      phase: Ready(worker, socket, Some(stability_timer), None),
+      disconnected_at: None,
+    ),
   )
-  |> send_ticker_changes(context, _)
 }
 
 /// Begins recovery after a connection failure, ignoring repeated calls while
@@ -616,7 +618,7 @@ fn disconnect(context: Context, state: State, reason: String) -> State {
   case state.phase {
     Stopping(_) | WaitingToReconnect(_) -> state
 
-    Connecting(worker) | Discovering(worker, _, _) | Ready(worker, _, _, _) -> {
+    Connecting(worker:) | Discovering(worker:, ..) | Ready(worker:, ..) -> {
       cancel_phase_timers(state.phase)
 
       context.logger
@@ -729,7 +731,7 @@ fn replace_ticker_interests(
 
 fn send_ticker_changes(context: Context, state: State) -> State {
   case state.phase {
-    Ready(worker, socket, stability_timer, _) ->
+    Ready(worker:, socket:, stability_timer:, ..) ->
       case subscriptions.next_batch(state.subscriptions) {
         #(
           subscriptions,
@@ -829,10 +831,10 @@ fn settle_ticker_reply(
 
 fn active_worker(phase: Phase) -> Option(Worker) {
   case phase {
-    Connecting(worker)
-    | Discovering(worker, _, _)
-    | Ready(worker, _, _, _)
-    | Stopping(worker) -> Some(worker)
+    Connecting(worker:)
+    | Discovering(worker:, ..)
+    | Ready(worker:, ..)
+    | Stopping(worker:) -> Some(worker)
     WaitingToReconnect(_) -> None
   }
 }
@@ -840,8 +842,8 @@ fn active_worker(phase: Phase) -> Option(Worker) {
 fn cancel_phase_timers(phase: Phase) -> Nil {
   case phase {
     Connecting(_) | Stopping(_) -> Nil
-    Discovering(_, _, discovery_timer) -> discovery_timer()
-    Ready(_, _, stability_timer, ticker_timer) -> {
+    Discovering(discovery_timer:, ..) -> discovery_timer()
+    Ready(stability_timer:, ticker_timer:, ..) -> {
       cancel_timer(stability_timer)
       cancel_timer(ticker_timer)
     }

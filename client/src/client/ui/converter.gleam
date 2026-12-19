@@ -578,7 +578,7 @@ pub fn with_filtered_currencies(
   })
 }
 
-pub fn converter_with_mapped_inputs(
+fn converter_with_mapped_inputs(
   converter: Converter,
   side: Side,
   map_fn: fn(ConverterInput) -> ConverterInput,

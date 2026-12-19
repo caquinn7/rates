@@ -79,7 +79,7 @@ pub fn init(path: String, wrapper: fn(WebSocketEvent) -> a) -> Effect(a) {
   })
 }
 
-pub fn get_websocket_path(path: String) -> Result(String, Nil) {
+fn get_websocket_path(path: String) -> Result(String, Nil) {
   let path_uri =
     path
     |> uri.parse

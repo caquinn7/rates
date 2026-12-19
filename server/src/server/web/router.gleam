@@ -17,20 +17,26 @@ import shared/client_state
 import wisp
 import wisp/wisp_mist
 
+/// Routes `/ws/converter` and `/ws/market` directly to their Mist WebSocket
+/// handlers. All other requests pass through the Wisp HTTP middleware and router.
 pub fn route_request(
   req: request.Request(mist.Connection),
   secret_key_base: String,
   services: Services,
 ) -> response.Response(mist.ResponseData) {
   case request.path_segments(req) {
-    ["ws"] | ["ws", "converter"] ->
+    ["ws", "converter"] ->
       converter_websocket.handle(
         req,
         services.create_rate_subscriber,
-        logger.with_source(services.logger_factory, "websocket"),
+        logger.with_source(services.logger_factory, "converter_websocket"),
       )
-    // todo: add logging to market_websocket
-    ["ws", "market"] -> market_websocket.handle(req, services.market_feed)
+    ["ws", "market"] ->
+      market_websocket.handle(
+        req,
+        services.market_feed,
+        logger.with_source(services.logger_factory, "market_websocket"),
+      )
     _ -> handle_http_request(req, secret_key_base, services)
   }
 }

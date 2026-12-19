@@ -1,4 +1,5 @@
 import exception
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
@@ -13,6 +14,7 @@ import gleam/otp/actor
 import gleam/otp/system
 import gleam/result
 import gleam/string
+import glight
 import server/currencies/currency_repository.{CurrencyRepository}
 import server/currencies/currency_symbol_cache
 import server/integrations/coin_market_cap/client.{
@@ -42,6 +44,66 @@ import server/web/routes/market_websocket
 import server/web/services.{type Services, Services}
 import shared/subscriptions/subscription_id
 import shared/websocket_response.{SubscriptionUpdate}
+
+pub fn market_websocket_logs_lifecycle_and_deliveries_test() {
+  use kraken, _ <- kraken_fixture.with_kraken
+  use feed <- with_market_fixture(kraken.data)
+  let events = process.new_subject()
+  let logger_factory =
+    logger.factory_with_sink(glight.Debug, process.send(events, _))
+  use services <- with_market_services(kraken.data, Some(feed.service))
+  let services = Services(..services, logger_factory:)
+  use url, _ <- websocket_fixture.with_http_application(router.route_request(
+    _,
+    "market-test-secret",
+    services,
+  ))
+
+  let initial_reply = unwrap(process.receive(feed.fetches, 1000))
+  assert market_upgrade_status(url) == 503
+  let assert logger.LogEntry(
+    glight.Warning,
+    "Market WebSocket unavailable",
+    fields,
+  ) = unwrap(process.receive(events, 1000))
+  assert dict.get(fields, "source") == Ok("market_websocket")
+  assert dict.get(fields, "reason") == Ok("Publisher not ready")
+
+  complete_market_fetch(initial_reply, sample_market_listings())
+  await_condition(fn() { publisher.is_ready(feed.publisher) })
+  use browser, frames <- websocket_fixture.with_browser(url <> "/ws/market")
+  process.unlink(websocket_fixture.pid(browser))
+
+  let assert logger.LogEntry(glight.Debug, "Socket initialized", fields) =
+    unwrap(process.receive(events, 1000))
+  let assert Ok(socket_pid) = dict.get(fields, "pid")
+  assert dict.get(fields, "source") == Ok("market_websocket")
+
+  assert market_frame(unwrap(process.receive(frames, 1000)))
+    == #("snapshot", 1, 1)
+  let assert logger.LogEntry(glight.Debug, "Received websocket message", fields) =
+    unwrap(process.receive(events, 1000))
+  assert dict.get(fields, "received") == Ok("Custom(Deliver)")
+  assert dict.get(fields, "revision") == Ok("1")
+  assert dict.get(fields, "pid") == Ok(socket_pid)
+
+  publisher.publish(feed.publisher, market_feed_fixture.snapshot_entries())
+  assert market_frame(unwrap(process.receive(frames, 1000))) == #("delta", 1, 2)
+  let assert logger.LogEntry(glight.Debug, "Received websocket message", fields) =
+    unwrap(process.receive(events, 1000))
+  assert dict.get(fields, "received") == Ok("Custom(Deliver)")
+  assert dict.get(fields, "revision") == Ok("2")
+  assert dict.get(fields, "pid") == Ok(socket_pid)
+
+  websocket_fixture.send(browser, "subscribe")
+  let assert logger.LogEntry(glight.Debug, "Received websocket message", fields) =
+    unwrap(process.receive(events, 1000))
+  assert dict.get(fields, "received") == Ok("Text(\"subscribe\")")
+  assert dict.get(fields, "pid") == Ok(socket_pid)
+  let assert logger.LogEntry(glight.Debug, "Socket closed", fields) =
+    unwrap(process.receive(events, 1000))
+  assert dict.get(fields, "pid") == Ok(socket_pid)
+}
 
 pub fn market_sockets_receive_shared_frames_without_additional_provider_work_test() {
   // Provider load must stay fixed as clients connect and disconnect. Exercise
@@ -297,7 +359,7 @@ pub fn market_upgrade_against_exited_publisher_closes_with_websocket_frame_test(
   websocket_fixture.stop_process(started.pid)
 
   use _, port <- websocket_fixture.with_http_application(fn(request) {
-    market_websocket.upgrade(request, started.data, fn(_) { Nil })
+    market_websocket.upgrade(request, started.data, logger.noop(), fn(_) { Nil })
   })
 
   repeat(20, fn() {
@@ -331,13 +393,14 @@ pub fn market_upgrade_across_publisher_disappearance_closes_cleanly_and_reconnec
         market_websocket.handle_with_init_hook(
           req,
           services.market_feed,
+          logger.noop(),
           pause_after_monitor_installation,
         )
       _ -> router.route_request(req, "market-test-secret", services)
     }
   })
   use converter, converter_frames <- websocket_fixture.with_browser(
-    url <> "/ws",
+    url <> "/ws/converter",
   )
 
   converter_websocket_fixture.subscribe(converter, [#("before", bitcoin_id)])
@@ -419,7 +482,9 @@ fn assert_market_failure_preserves_converter(
   use kraken, requests <- kraken_fixture.with_kraken
   use feed <- with_market_fixture(kraken.data)
   use url, _ <- with_market_application(kraken.data, Some(feed.service))
-  use browser, converter_frames <- websocket_fixture.with_browser(url <> "/ws")
+  use browser, converter_frames <- websocket_fixture.with_browser(
+    url <> "/ws/converter",
+  )
 
   converter_websocket_fixture.subscribe(browser, [#("before", bitcoin_id)])
   let assert SubscriptionUpdate(_, _) =
