@@ -3,7 +3,6 @@ import client/websocket/websocket.{
   OnUnsupportedMessageType,
 }
 import gleam/dynamic
-import gleam/function
 import gleam/list
 import lustre/effect
 
@@ -69,7 +68,7 @@ pub fn init_dispatches_raw_close_codes_test() {
 
 fn init_socket(path: String) -> Nil {
   effect.perform(
-    websocket.init(path, function.identity),
+    websocket.init(path),
     record_message,
     fn(_, _) { Nil },
     fn(_) { Nil },

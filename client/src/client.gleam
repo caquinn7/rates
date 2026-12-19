@@ -171,15 +171,15 @@ pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
       let #(model, loading_effect) = schedule_loading_indicator(model, target)
       #(model, [loading_effect, ..effects])
     })
+
   encode_state_in_url(model)
 
-  #(
-    model,
-    effect.batch([
-      websocket.init(converter_websocket_path, FromWebSocket),
-      ..loading_effects
-    ]),
-  )
+  let init_websocket_effect =
+    converter_websocket_path
+    |> websocket.init
+    |> effect.map(FromWebSocket)
+
+  #(model, effect.batch([init_websocket_effect, ..loading_effects]))
 }
 
 pub type Msg {
@@ -564,7 +564,9 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 
     AppScheduledReconnection -> #(
       Model(..model, reconnect_attempts: model.reconnect_attempts + 1),
-      websocket.init(converter_websocket_path, FromWebSocket),
+      converter_websocket_path
+        |> websocket.init
+        |> effect.map(FromWebSocket),
     )
 
     AppScheduledRateChangeIndicatorReset(converter_id, side) -> {

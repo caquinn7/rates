@@ -1,5 +1,7 @@
 import lustre/effect.{type Effect}
 
+/// A handle to the browser's native WebSocket connection.
+/// Received in `OnOpen` and used with `send` while the connection is open.
 pub type WebSocket
 
 pub type WebSocketEvent {
@@ -10,28 +12,27 @@ pub type WebSocketEvent {
   OnClose(code: Int)
 }
 
-/// Initialize a websocket and wrap its asynchronous events in Lustre messages.
+/// Initialize a websocket and dispatch its asynchronous events.
+/// Use `effect.map` to wrap events in the application's Lustre messages.
 /// Paths are resolved relative to `document.URL`. The browser converts HTTP
 /// and HTTPS URLs to WS and WSS respectively.
-pub fn init(path: String, wrapper: fn(WebSocketEvent) -> a) -> Effect(a) {
+pub fn init(path: String) -> Effect(WebSocketEvent) {
   effect.from(fn(dispatch) {
     case resolve_url(path) {
       Ok(url) ->
         do_init(
           url,
-          fn(ws) { dispatch(wrapper(OnOpen(ws))) },
+          fn(ws) { dispatch(OnOpen(ws)) },
           fn(message) {
-            dispatch(
-              wrapper(case message {
-                Ok(text) -> OnTextMessage(text)
-                Error(Nil) -> OnUnsupportedMessageType
-              }),
-            )
+            dispatch(case message {
+              Ok(text) -> OnTextMessage(text)
+              Error(Nil) -> OnUnsupportedMessageType
+            })
           },
-          fn(code) { dispatch(wrapper(OnClose(code))) },
+          fn(code) { dispatch(OnClose(code)) },
         )
 
-      _ -> dispatch(wrapper(InvalidUrl))
+      Error(Nil) -> dispatch(InvalidUrl)
     }
   })
 }
