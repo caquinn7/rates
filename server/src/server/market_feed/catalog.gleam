@@ -68,10 +68,7 @@ pub type StartError {
 /// Schedules a callback after the given milliseconds and returns a cancellation
 /// function. The callback only enqueues an actor message.
 type Scheduler =
-  fn(Int, fn() -> Nil) -> CancelTimer
-
-type CancelTimer =
-  fn() -> Nil
+  fn(Int, fn() -> Nil) -> fn() -> Nil
 
 type ListingsResponse =
   Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError)
@@ -114,7 +111,7 @@ type Message {
 type ListingsFetchState {
   /// Waits for the first queued fetch or the next scheduled refresh. A
   /// scheduled refresh carries its timer's cancellation callback.
-  Waiting(cancel: Option(CancelTimer))
+  Waiting(cancel: Option(fn() -> Nil))
 
   /// Tracks the active worker by PID and monitor. The actor keeps the response
   /// when it arrives and completes the attempt once the worker exits.
@@ -132,7 +129,7 @@ type State {
     subject: Subject(Message),
     listings: List(Listing),
     listings_fetch: ListingsFetchState,
-    cancel_kraken_refresh: CancelTimer,
+    cancel_kraken_refresh: fn() -> Nil,
   )
 }
 
@@ -523,7 +520,7 @@ fn schedule(
   delay: Int,
   message: Message,
   scheduler: Option(Scheduler),
-) -> CancelTimer {
+) -> fn() -> Nil {
   case scheduler {
     Some(schedule) -> schedule(delay, fn() { process.send(subject, message) })
     None -> {

@@ -44,11 +44,13 @@ const default_cmc_refresh_ms = 300_000
 
 const cmc_refresh_override_ms = 60_000
 
-type ListingsReply =
-  Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError)
-
 type ListingsFetch {
-  ListingsFetch(worker: Pid, reply: Subject(ListingsReply))
+  ListingsFetch(
+    worker: Pid,
+    reply: Subject(
+      Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError),
+    ),
+  )
 }
 
 type Fixture {
@@ -631,6 +633,8 @@ fn positive(price) {
   positive_float.from_float_unsafe(price)
 }
 
-fn success(listings) -> ListingsReply {
+fn success(
+  listings,
+) -> Result(CmcResponse(List(CmcCryptoCurrencyListing)), CmcRequestError) {
   Ok(CmcApiSuccess(CmcStatus(0, None), listings))
 }
