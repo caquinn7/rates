@@ -16,6 +16,7 @@ import server/application/lifecycle
 import server/converter/internal/kraken_interface
 import server/converter/subscriber
 import server/converter/subscriber_config
+import server/converter/subscriber_factory.{SubscriberFactory}
 import server/currencies/currency_service
 import server/currencies/currency_symbol_cache
 import server/integrations/coin_market_cap/client.{
@@ -712,14 +713,14 @@ fn with_app(
           1000,
           logger.with_source(test_logger_factory, "subscriber"),
         ))
-        fn(id, reply_to) {
+        SubscriberFactory(start: fn(id, reply_to) {
           subscriber.start_with_scheduler(
             id,
             reply_to,
             sub_config,
             fn(_, refresh) { process.send(subscriber_refreshes, refresh) },
           )
-        }
+        })
       },
       optional_feed_child: fn(names, kraken) {
         process.send(feed_names, names)

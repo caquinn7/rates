@@ -206,7 +206,7 @@ fn start_runtime_supervisor(
     )),
   )
 
-  use create_rate_subscriber <- result.try(
+  use subscriber_factory <- result.try(
     options.create_subscriber_factory(currency_repository, kraken)
     |> result.map_error(actor.InitFailed),
   )
@@ -217,7 +217,7 @@ fn start_runtime_supervisor(
         Services(
           currency_repository:,
           currency_symbol_cache:,
-          create_rate_subscriber:,
+          subscriber_factory:,
           market_feed: option.map(feed_names, market_feed.lookup_feed),
           logger_factory: options.logger_factory,
         )

@@ -13,7 +13,9 @@ import server/converter/subscriber.{
   type RateSubscriber, type SubscriptionResult, SubscriptionResult,
 }
 import server/converter/subscriber_config.{type SubscriberConfig}
-import server/converter/subscriber_factory.{type SubscriberFactory}
+import server/converter/subscriber_factory.{
+  type SubscriberFactory, SubscriberFactory,
+}
 import server/integrations/coin_market_cap/client.{
   CmcApiError, CmcApiSuccess, CmcStatus, HttpError,
 }
@@ -48,14 +50,14 @@ fn scheduled_subscriber_factory(
   config: SubscriberConfig,
   updates: Subject(ScheduledUpdate),
 ) -> SubscriberFactory {
-  fn(id, reply_to) {
+  SubscriberFactory(start: fn(id, reply_to) {
     subscriber.start_with_scheduler(
       id,
       reply_to,
       config,
       record_schedule(updates),
     )
-  }
+  })
 }
 
 pub fn subscribe_subscribes_to_kraken_and_returns_rate_response_test() {
@@ -90,7 +92,7 @@ pub fn subscribe_subscribes_to_kraken_and_returns_rate_response_test() {
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory(sub_id, subject)
+    subscriber_factory.start(sub_id, subject)
 
   // act
   subscriber.subscribe(target, RateRequest(1, 2781))
@@ -142,10 +144,10 @@ pub fn shared_factory_creates_independent_subscribers_test() {
   let first_replies = process.new_subject()
   let second_replies = process.new_subject()
   let assert Ok(actor.Started(data: first, ..)) =
-    create_subscriber(first_id, first_replies)
+    create_subscriber.start(first_id, first_replies)
   use <- exception.defer(fn() { subscriber.stop(first) })
   let assert Ok(actor.Started(data: second, ..)) =
-    create_subscriber(second_id, second_replies)
+    create_subscriber.start(second_id, second_replies)
   use <- exception.defer(fn() { subscriber.stop(second) })
 
   let assert_rate = fn(
@@ -235,7 +237,7 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory(sub_id, subject)
+    subscriber_factory.start(sub_id, subject)
 
   // act
   subscriber.subscribe(target, RateRequest(1, 2781))
@@ -303,7 +305,7 @@ pub fn subscribe_falls_back_to_cmc_when_price_not_found_test() {
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory(sub_id, subject)
+    subscriber_factory.start(sub_id, subject)
 
   // act
   subscriber.subscribe(target, RateRequest(1, 2781))
@@ -665,7 +667,7 @@ pub fn subscribe_returns_error_when_currency_id_not_found_test() {
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory(sub_id, subject)
+    subscriber_factory.start(sub_id, subject)
 
   let rate_req = RateRequest(1, 2)
 
@@ -716,7 +718,7 @@ pub fn subscribe_returns_error_when_both_sources_fail_test() {
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory(sub_id, subject)
+    subscriber_factory.start(sub_id, subject)
   use <- exception.defer(fn() { subscriber.stop(target) })
 
   // act
@@ -782,7 +784,7 @@ pub fn subscribe_schedules_get_latest_rate_test() {
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory(sub_id, subject)
+    subscriber_factory.start(sub_id, subject)
   use <- exception.defer(fn() { subscriber.stop(target) })
 
   // act
@@ -850,7 +852,7 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory(sub_id, subject)
+    subscriber_factory.start(sub_id, subject)
   use <- exception.defer(fn() { subscriber.stop(target) })
 
   // act
@@ -1039,7 +1041,7 @@ pub fn scheduled_update_downgrades_from_kraken_to_cmc_test() {
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory(sub_id, subject)
+    subscriber_factory.start(sub_id, subject)
   use <- exception.defer(fn() { subscriber.stop(target) })
 
   // act
@@ -1097,7 +1099,7 @@ pub fn stop_unsubscribes_from_kraken_test() {
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory(sub_id, subject)
+    subscriber_factory.start(sub_id, subject)
 
   subscriber.subscribe(target, RateRequest(1, 2781))
 

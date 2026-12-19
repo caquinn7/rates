@@ -11,7 +11,7 @@ pub type Services {
   Services(
     currency_repository: CurrencyRepository,
     currency_symbol_cache: CurrencySymbolCache,
-    create_rate_subscriber: SubscriberFactory,
+    subscriber_factory: SubscriberFactory,
     market_feed: Option(MarketFeed),
     logger_factory: LoggerFactory,
   )

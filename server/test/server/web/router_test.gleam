@@ -9,6 +9,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{None}
 import mist
+import server/converter/subscriber_factory.{SubscriberFactory}
 import server/currencies/currency_repository.{CurrencyRepository}
 import server/currencies/currency_symbol_cache
 import server/utils/logger
@@ -112,9 +113,9 @@ fn with_router(run: fn(String, Subject(CacheCall)) -> a) -> a {
         get_all: fn() { panic as "Unexpected repository catalog lookup" },
       ),
       currency_symbol_cache: cache,
-      create_rate_subscriber: fn(_, _) {
+      subscriber_factory: SubscriberFactory(start: fn(_, _) {
         panic as "Unexpected rate subscription"
-      },
+      }),
       market_feed: None,
       logger_factory: logger.factory(),
     )

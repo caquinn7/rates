@@ -28,7 +28,7 @@ pub fn route_request(
     ["ws", "converter"] ->
       converter_websocket.handle(
         req,
-        services.create_rate_subscriber,
+        services.subscriber_factory,
         logger.with_source(services.logger_factory, "converter_websocket"),
       )
     ["ws", "market"] ->

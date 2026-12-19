@@ -39,14 +39,14 @@ type State {
 /// Upgrades a request to the converter WebSocket for rate subscriptions.
 pub fn handle(
   request: Request(mist.Connection),
-  create_rate_subscriber: SubscriberFactory,
+  subscriber_factory: SubscriberFactory,
   logger: Logger,
 ) -> Response(mist.ResponseData) {
   mist.websocket(
     request,
     on_init: on_init(_, logger),
     handler: fn(state, message, conn) {
-      handle_message(state, message, conn, create_rate_subscriber, logger)
+      handle_message(state, message, conn, subscriber_factory, logger)
     },
     on_close: on_close(_, logger),
   )
@@ -74,13 +74,13 @@ fn handle_message(
   state: State,
   message: WebsocketMessage(SubscriptionResult),
   conn: WebsocketConnection,
-  create_rate_subscriber: SubscriberFactory,
+  subscriber_factory: SubscriberFactory,
   logger: Logger,
 ) -> mist.Next(State, SubscriptionResult) {
   log_message_received(logger, message)
 
   case message {
-    Text(text) -> handle_text(state, text, conn, create_rate_subscriber, logger)
+    Text(text) -> handle_text(state, text, conn, subscriber_factory, logger)
     Custom(result) -> handle_rate_result(state, result, conn, logger)
     Binary(_) -> mist.continue(state)
     Closed | Shutdown -> mist.stop()
@@ -99,7 +99,7 @@ fn handle_text(
   state: State,
   text: String,
   conn: WebsocketConnection,
-  create_rate_subscriber: SubscriberFactory,
+  subscriber_factory: SubscriberFactory,
   logger: Logger,
 ) -> mist.Next(State, SubscriptionResult) {
   let State(subject:, rate_subscribers:) = state
@@ -117,7 +117,7 @@ fn handle_text(
               Ok(subscribers)
             }
             Error(_) ->
-              create_rate_subscriber(id, subject)
+              subscriber_factory.start(id, subject)
               |> result.map(fn(started) {
                 let subscriber = started.data
                 rate_subscriber.subscribe(subscriber, request.rate_request)

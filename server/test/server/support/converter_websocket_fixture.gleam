@@ -11,7 +11,9 @@ import server/converter/internal/kraken_interface.{
 }
 import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult}
 import server/converter/subscriber_config
-import server/converter/subscriber_factory.{type SubscriberFactory}
+import server/converter/subscriber_factory.{
+  type SubscriberFactory, SubscriberFactory,
+}
 import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
@@ -38,7 +40,9 @@ pub fn kraken_subscriber_factory(
   subscribers: Subject(Pid),
 ) -> SubscriberFactory {
   let kraken_interface = kraken_fixture_interface(kraken, subscribers)
-  fn(id, reply_to) { create_rate_subscriber(id, reply_to, kraken_interface) }
+  SubscriberFactory(start: fn(id, reply_to) {
+    create_rate_subscriber(id, reply_to, kraken_interface)
+  })
 }
 
 fn kraken_fixture_interface(
