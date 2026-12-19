@@ -13,11 +13,10 @@ export function resolveUrl(path) {
 
 export function initSocket(url, onOpen, onMessage, onClose) {
   let ws;
-  if (typeof WebSocket === "function") {
+  try {
     ws = new WebSocket(url);
-  } else {
-    // we're NOT in the browser, prolly running tests
-    ws = {};
+  } catch {
+    return new Error();
   }
 
   // Event
@@ -30,6 +29,8 @@ export function initSocket(url, onOpen, onMessage, onClose) {
   );
   // CloseEvent
   ws.onclose = event => onClose(event.code);
+
+  return new Ok();
 }
 
 export function sendOverSocket(ws, msg) {

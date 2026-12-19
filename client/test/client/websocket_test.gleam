@@ -38,6 +38,16 @@ pub fn init_dispatches_invalid_url_for_unparseable_or_unsupported_urls_test() {
   })
 }
 
+pub fn init_dispatches_invalid_url_when_the_socket_constructor_throws_test() {
+  list.each(["/ws#fragment", "/ws#"], fn(path) {
+    use <- with_browser
+    init_socket(path)
+
+    assert socket_urls() == []
+    assert take_messages() == [InvalidUrl]
+  })
+}
+
 pub fn init_dispatches_text_and_rejects_binary_messages_test() {
   use <- with_browser
   init_socket("/ws/converter")

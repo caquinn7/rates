@@ -38,6 +38,9 @@ export function withBrowser(run) {
     configurable: true,
     value: class {
       constructor(url) {
+        if (url.includes("#")) {
+          throw new DOMException("WebSocket URL cannot contain a fragment", "SyntaxError");
+        }
         this.url = url;
         browser.sockets.push(this);
       }

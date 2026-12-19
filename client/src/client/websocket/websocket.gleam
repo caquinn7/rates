@@ -1,3 +1,4 @@
+import gleam/result
 import lustre/effect.{type Effect}
 
 /// A handle to the browser's native WebSocket connection.
@@ -17,24 +18,23 @@ pub type WebSocketEvent {
 /// Paths are resolved relative to `document.URL`. The browser converts HTTP
 /// and HTTPS URLs to WS and WSS respectively.
 pub fn init(path: String) -> Effect(WebSocketEvent) {
-  effect.from(fn(dispatch) {
-    case resolve_url(path) {
-      Ok(url) ->
-        do_init(
-          url,
-          fn(ws) { dispatch(OnOpen(ws)) },
-          fn(message) {
-            dispatch(case message {
-              Ok(text) -> OnTextMessage(text)
-              Error(Nil) -> OnUnsupportedMessageType
-            })
-          },
-          fn(code) { dispatch(OnClose(code)) },
-        )
-
-      Error(Nil) -> dispatch(InvalidUrl)
-    }
-  })
+  use dispatch <- effect.from
+  path
+  |> resolve_url
+  |> result.try(
+    do_init(
+      _,
+      fn(ws) { dispatch(OnOpen(ws)) },
+      fn(message) {
+        dispatch(case message {
+          Ok(text) -> OnTextMessage(text)
+          Error(Nil) -> OnUnsupportedMessageType
+        })
+      },
+      fn(code) { dispatch(OnClose(code)) },
+    ),
+  )
+  |> result.lazy_unwrap(or: fn() { dispatch(InvalidUrl) })
 }
 
 /// Send a text message over the web socket. This is asynchronous. There is no
@@ -53,7 +53,7 @@ fn do_init(
   on_open: fn(WebSocket) -> Nil,
   on_message: fn(Result(String, Nil)) -> Nil,
   on_close: fn(Int) -> Nil,
-) -> Nil
+) -> Result(Nil, Nil)
 
 @external(javascript, "./websocket_ffi.mjs", "sendOverSocket")
 fn do_send(ws: WebSocket, msg: String) -> Nil
