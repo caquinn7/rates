@@ -1,6 +1,6 @@
 import gleam/list
 import server/converter/internal/kraken_interface.{KrakenInterface}
-import server/converter/subscriber_config
+import server/converter/rate_subscriber_config
 import server/utils/logger
 
 pub fn new_rejects_invalid_base_refresh_intervals_test() {
@@ -19,11 +19,11 @@ pub fn new_rejects_invalid_base_refresh_intervals_test() {
 
 pub fn new_accepts_minimum_base_refresh_interval_test() {
   let assert Ok(config) = new_config(1000)
-  assert subscriber_config.get_base_refresh_interval_ms(config) == 1000
+  assert rate_subscriber_config.get_base_refresh_interval_ms(config) == 1000
 }
 
 fn new_config(base_refresh_interval_ms: Int) {
-  subscriber_config.new(
+  rate_subscriber_config.new(
     fn(_) { panic },
     KrakenInterface(
       get_kraken_symbol: fn(_) { panic },

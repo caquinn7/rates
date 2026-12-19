@@ -16,7 +16,7 @@ import server/converter/internal/rate_source_strategy.{
   KrakenStrategy, PriceUnavailable, ReciprocalOutOfRange, StrategyConfig,
 }
 import server/converter/rate_error.{type RateError}
-import server/converter/subscriber_config.{type SubscriberConfig}
+import server/converter/rate_subscriber_config.{type RateSubscriberConfig}
 import server/utils/logger.{type Logger}
 import shared/rates/rate_request.{type RateRequest}
 import shared/rates/rate_response.{type RateResponse}
@@ -91,7 +91,7 @@ type State {
 pub fn start(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
 ) -> actor.StartResult(RateSubscriber) {
   do_start(subscription_id, reply_to, config, None)
 }
@@ -105,7 +105,7 @@ pub fn start(
 pub fn start_with_scheduler(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   scheduler: fn(Int, fn() -> Nil) -> Nil,
 ) -> actor.StartResult(RateSubscriber) {
   do_start(subscription_id, reply_to, config, Some(scheduler))
@@ -114,7 +114,7 @@ pub fn start_with_scheduler(
 fn do_start(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   scheduler: Option(fn(Int, fn() -> Nil) -> Nil),
 ) -> actor.StartResult(RateSubscriber) {
   actor.new_with_initialiser(100, initialiser(
@@ -166,7 +166,7 @@ pub fn stop(subscriber: RateSubscriber) -> Nil {
 }
 
 fn handle_msg(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   state: State,
   msg: Msg,
 ) -> Next(State, Msg) {
@@ -182,18 +182,18 @@ fn handle_msg(
 }
 
 fn handle_subscribe(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   state: State,
   rate_request: RateRequest,
 ) -> Next(State, Msg) {
   release_kraken_interest(config, state.active_subscription)
   let state = State(..state, active_subscription: None, pending_refresh: None)
-  let kraken = subscriber_config.get_kraken_interface(config)
+  let kraken = rate_subscriber_config.get_kraken_interface(config)
 
   let strategy =
     rate_source_strategy.determine_strategy(
       rate_request,
-      subscriber_config.get_currency_lookup(config),
+      rate_subscriber_config.get_currency_lookup(config),
       kraken.get_kraken_symbol,
     )
 
@@ -219,7 +219,7 @@ fn handle_subscribe(
 }
 
 fn handle_get_latest_rate(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   state: State,
   refresh_token: Reference,
 ) -> Next(State, Msg) {
@@ -242,12 +242,12 @@ fn handle_get_latest_rate(
 }
 
 fn release_kraken_interest(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   subscription: Option(ActiveSubscription),
 ) -> Nil {
   case subscription {
     Some(ActiveSubscription(_, KrakenStrategy(symbol))) -> {
-      let kraken = subscriber_config.get_kraken_interface(config)
+      let kraken = rate_subscriber_config.get_kraken_interface(config)
       kraken.unsubscribe(symbol)
     }
     _ -> Nil
@@ -255,20 +255,20 @@ fn release_kraken_interest(
 }
 
 fn fetch_reply_and_reschedule(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   state: State,
   subscription: ActiveSubscription,
 ) -> Next(State, Msg) {
   let ActiveSubscription(rate_request:, source:) = subscription
-  let kraken = subscriber_config.get_kraken_interface(config)
+  let kraken = rate_subscriber_config.get_kraken_interface(config)
   let strategy_config =
     StrategyConfig(
       check_for_kraken_price: kraken.check_for_price,
-      request_cmc_conversion: subscriber_config.get_cmc_conversion_fetcher(
+      request_cmc_conversion: rate_subscriber_config.get_cmc_conversion_fetcher(
         config,
       ),
       on_kraken_fallback: log_kraken_fallback(
-        subscriber_config.get_logger(config),
+        rate_subscriber_config.get_logger(config),
         state.self.id,
         rate_request,
         _,
@@ -285,7 +285,7 @@ fn fetch_reply_and_reschedule(
   }
 
   let base_refresh_interval_ms =
-    subscriber_config.get_base_refresh_interval_ms(config)
+    rate_subscriber_config.get_base_refresh_interval_ms(config)
   let delay_ms = case next_source {
     KrakenStrategy(_) -> base_refresh_interval_ms
     CmcStrategy -> int.max(base_refresh_interval_ms, 30_000)

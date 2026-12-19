@@ -14,9 +14,9 @@ import glight
 import server/application
 import server/application/lifecycle
 import server/converter/internal/kraken_interface
-import server/converter/subscriber
-import server/converter/subscriber_config
-import server/converter/subscriber_factory.{SubscriberFactory}
+import server/converter/rate_subscriber
+import server/converter/rate_subscriber_config
+import server/converter/rate_subscriber_factory.{RateSubscriberFactory}
 import server/currencies/currency_service
 import server/currencies/currency_symbol_cache
 import server/integrations/coin_market_cap/client.{
@@ -704,17 +704,17 @@ fn with_app(
           started
         })
       },
-      create_subscriber_factory: fn(repo, kraken) {
+      create_rate_subscriber_factory: fn(repo, kraken) {
         let interface = kraken_interface.new(kraken)
-        use sub_config <- result.map(subscriber_config.new(
+        use sub_config <- result.map(rate_subscriber_config.new(
           repo.get_by_id,
           interface,
           fn(_) { panic as "Kraken fixture must supply the price" },
           1000,
           logger.with_source(test_logger_factory, "subscriber"),
         ))
-        SubscriberFactory(start: fn(id, reply_to) {
-          subscriber.start_with_scheduler(
+        RateSubscriberFactory(start: fn(id, reply_to) {
+          rate_subscriber.start_with_scheduler(
             id,
             reply_to,
             sub_config,

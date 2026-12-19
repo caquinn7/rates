@@ -12,12 +12,12 @@ import gleam/result
 import gleam/string
 import glight
 import server/converter/internal/kraken_interface.{KrakenInterface}
-import server/converter/subscriber.{
+import server/converter/rate_subscriber.{
   type RateSubscriber, type SubscriptionResult, SubscriptionResult,
 }
-import server/converter/subscriber_config
-import server/converter/subscriber_factory.{
-  type SubscriberFactory, SubscriberFactory,
+import server/converter/rate_subscriber_config
+import server/converter/rate_subscriber_factory.{
+  type RateSubscriberFactory, RateSubscriberFactory,
 }
 import server/integrations/coin_market_cap/client.{
   type CmcConversionParameters, type CmcRequestError, type CmcResponse,
@@ -240,7 +240,7 @@ pub fn subscriber_start_failure_closes_socket_and_stops_partial_batch_test() {
   // Fail the second subscriber's startup after the first has started.
   let failing_id = subscription_id.from_string_unsafe("unavailable")
   let factory =
-    SubscriberFactory(start: fn(id, reply_to) {
+    RateSubscriberFactory(start: fn(id, reply_to) {
       case id == failing_id {
         True -> Error(InitTimeout)
         False ->
@@ -461,13 +461,13 @@ fn with_cmc_provider(
 ) -> a {
   let reply_targets = process.new_subject()
   let factory =
-    SubscriberFactory(start: fn(id, reply_to) {
+    RateSubscriberFactory(start: fn(id, reply_to) {
       let currencies = [
         Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),
         Fiat(usd_id, "US Dollar", "USD", "$"),
       ]
       let assert Ok(config) =
-        subscriber_config.new(
+        rate_subscriber_config.new(
           fn(id) { list.find(currencies, fn(currency) { currency.id == id }) },
           KrakenInterface(
             get_kraken_symbol: fn(_) { Error(Nil) },
@@ -481,7 +481,9 @@ fn with_cmc_provider(
         )
 
       use started <- result.try(
-        subscriber.start_with_scheduler(id, reply_to, config, fn(_, _) { Nil }),
+        rate_subscriber.start_with_scheduler(id, reply_to, config, fn(_, _) {
+          Nil
+        }),
       )
       process.send(reply_targets, #(started.data, reply_to))
       Ok(started)
@@ -528,7 +530,7 @@ fn with_application(
 }
 
 fn with_application_factory(
-  factory: SubscriberFactory,
+  factory: RateSubscriberFactory,
   socket_logger: Logger,
   run: fn(String) -> a,
 ) -> a {

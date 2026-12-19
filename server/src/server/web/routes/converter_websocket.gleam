@@ -14,10 +14,10 @@ import mist.{
   Shutdown, Text,
 }
 import server/converter/rate_error.{type RateError, CmcError, CurrencyNotFound}
-import server/converter/subscriber.{
+import server/converter/rate_subscriber.{
   type RateSubscriber, type SubscriptionResult, SubscriptionResult,
-} as rate_subscriber
-import server/converter/subscriber_factory.{type SubscriberFactory}
+}
+import server/converter/rate_subscriber_factory.{type RateSubscriberFactory}
 import server/utils/logger.{type Logger}
 import shared/numbers/positive_float
 import shared/rates/rate_response.{type RateResponse, RateResponse}
@@ -39,14 +39,14 @@ type State {
 /// Upgrades a request to the converter WebSocket for rate subscriptions.
 pub fn handle(
   request: Request(mist.Connection),
-  subscriber_factory: SubscriberFactory,
+  rate_subscriber_factory: RateSubscriberFactory,
   logger: Logger,
 ) -> Response(mist.ResponseData) {
   mist.websocket(
     request,
     on_init: on_init(_, logger),
     handler: fn(state, message, conn) {
-      handle_message(state, message, conn, subscriber_factory, logger)
+      handle_message(state, message, conn, rate_subscriber_factory, logger)
     },
     on_close: on_close(_, logger),
   )
@@ -74,13 +74,14 @@ fn handle_message(
   state: State,
   message: WebsocketMessage(SubscriptionResult),
   conn: WebsocketConnection,
-  subscriber_factory: SubscriberFactory,
+  rate_subscriber_factory: RateSubscriberFactory,
   logger: Logger,
 ) -> mist.Next(State, SubscriptionResult) {
   log_message_received(logger, message)
 
   case message {
-    Text(text) -> handle_text(state, text, conn, subscriber_factory, logger)
+    Text(text) ->
+      handle_text(state, text, conn, rate_subscriber_factory, logger)
     Custom(result) -> handle_rate_result(state, result, conn, logger)
     Binary(_) -> mist.continue(state)
     Closed | Shutdown -> mist.stop()
@@ -99,7 +100,7 @@ fn handle_text(
   state: State,
   text: String,
   conn: WebsocketConnection,
-  subscriber_factory: SubscriberFactory,
+  rate_subscriber_factory: RateSubscriberFactory,
   logger: Logger,
 ) -> mist.Next(State, SubscriptionResult) {
   let State(subject:, rate_subscribers:) = state
@@ -117,7 +118,7 @@ fn handle_text(
               Ok(subscribers)
             }
             Error(_) ->
-              subscriber_factory.start(id, subject)
+              rate_subscriber_factory.start(id, subject)
               |> result.map(fn(started) {
                 let subscriber = started.data
                 rate_subscriber.subscribe(subscriber, request.rate_request)

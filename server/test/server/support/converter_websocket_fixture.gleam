@@ -9,10 +9,12 @@ import gleam/set
 import server/converter/internal/kraken_interface.{
   type KrakenInterface, KrakenInterface,
 }
-import server/converter/subscriber.{type RateSubscriber, type SubscriptionResult}
-import server/converter/subscriber_config
-import server/converter/subscriber_factory.{
-  type SubscriberFactory, SubscriberFactory,
+import server/converter/rate_subscriber.{
+  type RateSubscriber, type SubscriptionResult,
+}
+import server/converter/rate_subscriber_config
+import server/converter/rate_subscriber_factory.{
+  type RateSubscriberFactory, RateSubscriberFactory,
 }
 import server/integrations/kraken/internal/session as kraken_session
 import server/integrations/kraken/pair_store
@@ -38,9 +40,9 @@ pub const usd_id = 2781
 pub fn kraken_subscriber_factory(
   kraken: kraken_session.SessionHandle,
   subscribers: Subject(Pid),
-) -> SubscriberFactory {
+) -> RateSubscriberFactory {
   let kraken_interface = kraken_fixture_interface(kraken, subscribers)
-  SubscriberFactory(start: fn(id, reply_to) {
+  RateSubscriberFactory(start: fn(id, reply_to) {
     create_rate_subscriber(id, reply_to, kraken_interface)
   })
 }
@@ -91,19 +93,19 @@ pub fn create_rate_subscriber(
   kraken_interface: KrakenInterface,
 ) -> actor.StartResult(RateSubscriber) {
   let config = fixture_subscriber_config(kraken_interface)
-  subscriber.start(id, reply_to, config)
+  rate_subscriber.start(id, reply_to, config)
 }
 
 fn fixture_subscriber_config(
   kraken_interface: KrakenInterface,
-) -> subscriber_config.SubscriberConfig {
+) -> rate_subscriber_config.RateSubscriberConfig {
   let currencies = [
     Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),
     Crypto(ethereum_id, "Ethereum", "ETH", Some(2)),
     Fiat(usd_id, "United States Dollar", "USD", "$"),
   ]
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       fn(id) { list.find(currencies, fn(currency) { currency.id == id }) },
       kraken_interface,
       fn(_) { panic as "Kraken fixture must supply the price" },

@@ -37,7 +37,7 @@ import gleam/result
 import gleam/string
 import server/application/lifecycle.{type Application}
 import server/application/service_registry.{type Registry, SharedServices}
-import server/converter/subscriber_factory.{type SubscriberFactory}
+import server/converter/rate_subscriber_factory.{type RateSubscriberFactory}
 import server/currencies/currency_repository.{type CurrencyRepository}
 import server/currencies/currency_service
 import server/env_config.{type EnvConfig}
@@ -72,8 +72,8 @@ pub type Options {
     currency_child: fn(currency_service.RegistryHooks) ->
       ChildSpecification(Supervisor),
     start_kraken: fn() -> actor.StartResult(KrakenClient),
-    create_subscriber_factory: fn(CurrencyRepository, KrakenClient) ->
-      Result(SubscriberFactory, String),
+    create_rate_subscriber_factory: fn(CurrencyRepository, KrakenClient) ->
+      Result(RateSubscriberFactory, String),
     optional_feed_child: fn(market_feed.Names, KrakenClient) ->
       ChildSpecification(Supervisor),
   )
@@ -122,8 +122,8 @@ fn start(
           price_store.new,
         )
       },
-      create_subscriber_factory: fn(currency_repository, kraken) {
-        subscriber_factory.from_dependencies(
+      create_rate_subscriber_factory: fn(currency_repository, kraken) {
+        rate_subscriber_factory.from_dependencies(
           currency_repository.get_by_id,
           kraken,
           config.cmc_api_key,
@@ -206,8 +206,8 @@ fn start_runtime_supervisor(
     )),
   )
 
-  use subscriber_factory <- result.try(
-    options.create_subscriber_factory(currency_repository, kraken)
+  use rate_subscriber_factory <- result.try(
+    options.create_rate_subscriber_factory(currency_repository, kraken)
     |> result.map_error(actor.InitFailed),
   )
 
@@ -217,7 +217,7 @@ fn start_runtime_supervisor(
         Services(
           currency_repository:,
           currency_symbol_cache:,
-          subscriber_factory:,
+          rate_subscriber_factory:,
           market_feed: option.map(feed_names, market_feed.lookup_feed),
           logger_factory: options.logger_factory,
         )

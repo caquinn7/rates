@@ -9,12 +9,12 @@ import gleam/otp/actor
 import glight
 import server/converter/internal/kraken_interface.{KrakenInterface}
 import server/converter/rate_error.{CmcError, CurrencyNotFound}
-import server/converter/subscriber.{
+import server/converter/rate_subscriber.{
   type RateSubscriber, type SubscriptionResult, SubscriptionResult,
 }
-import server/converter/subscriber_config.{type SubscriberConfig}
-import server/converter/subscriber_factory.{
-  type SubscriberFactory, SubscriberFactory,
+import server/converter/rate_subscriber_config.{type RateSubscriberConfig}
+import server/converter/rate_subscriber_factory.{
+  type RateSubscriberFactory, RateSubscriberFactory,
 }
 import server/integrations/coin_market_cap/client.{
   CmcApiError, CmcApiSuccess, CmcStatus, HttpError,
@@ -49,11 +49,11 @@ fn await_scheduled_update(updates, expected_delay) {
 }
 
 fn scheduled_subscriber_factory(
-  config: SubscriberConfig,
+  config: RateSubscriberConfig,
   updates: Subject(ScheduledUpdate),
-) -> SubscriberFactory {
-  SubscriberFactory(start: fn(id, reply_to) {
-    subscriber.start_with_scheduler(
+) -> RateSubscriberFactory {
+  RateSubscriberFactory(start: fn(id, reply_to) {
+    rate_subscriber.start_with_scheduler(
       id,
       reply_to,
       config,
@@ -82,23 +82,23 @@ pub fn subscribe_subscribes_to_kraken_and_returns_rate_response_test() {
     )
 
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       get_currency,
       kraken_interface,
       fn(_) { panic },
       1000,
       logger.noop(),
     )
-  let subscriber_factory = subscriber_factory.from_config(config)
+  let rate_subscriber_factory = rate_subscriber_factory.from_config(config)
 
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory.start(sub_id, subject)
+    rate_subscriber_factory.start(sub_id, subject)
 
   // act
-  subscriber.subscribe(target, RateRequest(1, 2781))
-  subscriber.stop(target)
+  rate_subscriber.subscribe(target, RateRequest(1, 2781))
+  rate_subscriber.stop(target)
 
   // assert
   let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
@@ -122,7 +122,7 @@ pub fn shared_factory_creates_independent_subscribers_test() {
   let ethereum_price = positive_float.from_float_unsafe(4000.0)
   let actors = process.new_subject()
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       fn(id) { list.find(currencies, fn(currency) { currency.id == id }) },
       KrakenInterface(
         get_kraken_symbol: kraken_symbol.new(_, fn(_) { True }),
@@ -140,17 +140,17 @@ pub fn shared_factory_creates_independent_subscribers_test() {
       60_000,
       logger.noop(),
     )
-  let create_subscriber = subscriber_factory.from_config(config)
+  let create_subscriber = rate_subscriber_factory.from_config(config)
   let first_id = subscription_id.from_string_unsafe("first")
   let second_id = subscription_id.from_string_unsafe("second")
   let first_replies = process.new_subject()
   let second_replies = process.new_subject()
   let assert Ok(actor.Started(data: first, ..)) =
     create_subscriber.start(first_id, first_replies)
-  use <- exception.defer(fn() { subscriber.stop(first) })
+  use <- exception.defer(fn() { rate_subscriber.stop(first) })
   let assert Ok(actor.Started(data: second, ..)) =
     create_subscriber.start(second_id, second_replies)
-  use <- exception.defer(fn() { subscriber.stop(second) })
+  use <- exception.defer(fn() { rate_subscriber.stop(second) })
 
   let assert_rate = fn(
     replies: Subject(SubscriptionResult),
@@ -168,23 +168,23 @@ pub fn shared_factory_creates_independent_subscribers_test() {
     assert rate.timestamp == 100
   }
 
-  subscriber.subscribe(first, RateRequest(1, 2781))
+  rate_subscriber.subscribe(first, RateRequest(1, 2781))
   assert_rate(first_replies, first, 1, bitcoin_price)
   let assert Ok(first_pid) = process.receive(actors, 1000)
 
-  subscriber.subscribe(second, RateRequest(1027, 2781))
+  rate_subscriber.subscribe(second, RateRequest(1027, 2781))
   assert_rate(second_replies, second, 1027, ethereum_price)
   let assert Ok(second_pid) = process.receive(actors, 1000)
   assert first_pid != second_pid
 
   let monitor = process.monitor(first_pid)
-  subscriber.stop(first)
+  rate_subscriber.stop(first)
   let assert Ok(_) =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
     |> process.selector_receive(1000)
 
-  subscriber.subscribe(second, RateRequest(1, 2781))
+  rate_subscriber.subscribe(second, RateRequest(1, 2781))
   assert_rate(second_replies, second, 1, bitcoin_price)
   assert process.receive(actors, 1000) == Ok(second_pid)
   assert process.receive(first_replies, 0) == Error(Nil)
@@ -211,7 +211,7 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
 
   let expected_price = positive_float.from_float_unsafe(100_000.0)
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       get_currency,
       kraken_interface,
       fn(_) {
@@ -234,16 +234,16 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
       logger.factory_with_sink(glight.Debug, process.send(logs, _))
         |> logger.with_source("subscriber"),
     )
-  let subscriber_factory = subscriber_factory.from_config(config)
+  let rate_subscriber_factory = rate_subscriber_factory.from_config(config)
 
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory.start(sub_id, subject)
+    rate_subscriber_factory.start(sub_id, subject)
 
   // act
-  subscriber.subscribe(target, RateRequest(1, 2781))
-  subscriber.stop(target)
+  rate_subscriber.subscribe(target, RateRequest(1, 2781))
+  rate_subscriber.stop(target)
 
   // assert
   let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
@@ -279,7 +279,7 @@ pub fn subscribe_falls_back_to_cmc_when_price_not_found_test() {
 
   let expected_price = positive_float.from_float_unsafe(100_000.0)
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       get_currency,
       kraken_interface,
       fn(_) {
@@ -302,16 +302,16 @@ pub fn subscribe_falls_back_to_cmc_when_price_not_found_test() {
       logger.factory_with_sink(glight.Warning, process.send(logs, _))
         |> logger.with_source("subscriber"),
     )
-  let subscriber_factory = subscriber_factory.from_config(config)
+  let rate_subscriber_factory = rate_subscriber_factory.from_config(config)
 
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory.start(sub_id, subject)
+    rate_subscriber_factory.start(sub_id, subject)
 
   // act
-  subscriber.subscribe(target, RateRequest(1, 2781))
-  subscriber.stop(target)
+  rate_subscriber.subscribe(target, RateRequest(1, 2781))
+  rate_subscriber.stop(target)
 
   // assert
   let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
@@ -361,7 +361,7 @@ fn assert_failed_fallback_releases_interest(start_with_kraken_price: Bool) {
   ]
   let assert Ok(id) = subscription_id.new("failed-fallback")
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       fn(id) { list.find(currencies, fn(currency) { currency.id == id }) },
       KrakenInterface(
         get_kraken_symbol: kraken_symbol.new(_, fn(_) { True }),
@@ -386,15 +386,15 @@ fn assert_failed_fallback_releases_interest(start_with_kraken_price: Bool) {
       logger.noop(),
     )
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber.start_with_scheduler(
+    rate_subscriber.start_with_scheduler(
       id,
       replies,
       config,
       record_schedule(updates),
     )
-  use <- exception.defer(fn() { subscriber.stop(target) })
+  use <- exception.defer(fn() { rate_subscriber.stop(target) })
   let request = RateRequest(1, 2781)
-  subscriber.subscribe(target, request)
+  rate_subscriber.subscribe(target, request)
   let assert Ok(#(True, symbol, pid)) = process.receive(interest, 1000)
   let monitor = process.monitor(pid)
 
@@ -418,7 +418,7 @@ fn assert_failed_fallback_releases_interest(start_with_kraken_price: Bool) {
   assert process.receive(interest, 1000) == Ok(#(False, symbol, pid))
   let _ = await_scheduled_update(updates, 30_000)
 
-  subscriber.stop(target)
+  rate_subscriber.stop(target)
   let assert Ok(_) =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
@@ -444,7 +444,7 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
   ]
   let assert Ok(id) = subscription_id.new("reciprocal-overflow")
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       fn(id) { list.find(currencies, fn(currency) { currency.id == id }) },
       KrakenInterface(
         get_kraken_symbol: kraken_symbol.new(_, fn(pair) { pair == "BTC/USD" }),
@@ -480,13 +480,13 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
         |> logger.with_source("subscriber"),
     )
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber.start_with_scheduler(
+    rate_subscriber.start_with_scheduler(
       id,
       replies,
       config,
       record_schedule(updates),
     )
-  use <- exception.defer(fn() { subscriber.stop(target) })
+  use <- exception.defer(fn() { rate_subscriber.stop(target) })
 
   let assert_overflow_warning = fn() {
     let assert Ok(LogEntry(level, message, fields)) =
@@ -501,7 +501,7 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
 
   // The first CMC request times out. The subscriber must still release
   // its Kraken interest and schedule another refresh.
-  subscriber.subscribe(target, request)
+  rate_subscriber.subscribe(target, request)
   let assert Ok(#(True, symbol, pid)) = process.receive(interest, 1000)
   let monitor = process.monitor(pid)
   assert kraken_symbol.to_string(symbol) == "BTC/USD"
@@ -532,7 +532,7 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
   let _ = await_scheduled_update(updates, 30_000)
 
   // Wait for the subscriber to stop before checking for duplicate events.
-  subscriber.stop(target)
+  rate_subscriber.stop(target)
   let assert Ok(_) =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
@@ -580,7 +580,7 @@ fn assert_cmc_fallback_and_recovery(
     )
   let assert Ok(id) = subscription_id.new("recovering")
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       fn(id) { list.find(currencies, fn(currency) { currency.id == id }) },
       interface,
       fn(_) {
@@ -599,14 +599,14 @@ fn assert_cmc_fallback_and_recovery(
       logger.noop(),
     )
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber.start_with_scheduler(
+    rate_subscriber.start_with_scheduler(
       id,
       subject,
       config,
       record_schedule(updates),
     )
-  use <- exception.defer(fn() { subscriber.stop(target) })
-  subscriber.subscribe(target, RateRequest(1, 2781))
+  use <- exception.defer(fn() { rate_subscriber.stop(target) })
+  rate_subscriber.subscribe(target, RateRequest(1, 2781))
   let assert Ok(#("subscribe", pid)) = process.receive(interest, 1000)
   let monitor = process.monitor(pid)
   let assert Ok(SubscriptionResult(_, Ok(initial))) =
@@ -632,7 +632,7 @@ fn assert_cmc_fallback_and_recovery(
     process.receive(subject, 1000)
   assert next.source == Kraken
   assert process.receive(interest, 0) == Error(Nil)
-  subscriber.stop(target)
+  rate_subscriber.stop(target)
   assert process.receive(interest, 1000) == Ok(#("unsubscribe", pid))
   let assert Ok(_) =
     process.new_selector()
@@ -657,25 +657,25 @@ pub fn subscribe_returns_error_when_currency_id_not_found_test() {
     )
 
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       get_currency,
       kraken_interface,
       fn(_) { panic },
       1000,
       logger.noop(),
     )
-  let subscriber_factory = subscriber_factory.from_config(config)
+  let rate_subscriber_factory = rate_subscriber_factory.from_config(config)
 
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory.start(sub_id, subject)
+    rate_subscriber_factory.start(sub_id, subject)
 
   let rate_req = RateRequest(1, 2)
 
   // act
-  subscriber.subscribe(target, rate_req)
-  subscriber.stop(target)
+  rate_subscriber.subscribe(target, rate_req)
+  rate_subscriber.stop(target)
 
   // assert
   let assert Ok(SubscriptionResult(received_subscriber, Error(rate_err))) =
@@ -705,7 +705,7 @@ pub fn subscribe_returns_error_when_both_sources_fail_test() {
     )
 
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       get_currency,
       kraken_interface,
       fn(_) {
@@ -715,16 +715,16 @@ pub fn subscribe_returns_error_when_both_sources_fail_test() {
       1000,
       logger.noop(),
     )
-  let subscriber_factory = scheduled_subscriber_factory(config, updates)
+  let rate_subscriber_factory = scheduled_subscriber_factory(config, updates)
 
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory.start(sub_id, subject)
-  use <- exception.defer(fn() { subscriber.stop(target) })
+    rate_subscriber_factory.start(sub_id, subject)
+  use <- exception.defer(fn() { rate_subscriber.stop(target) })
 
   // act
-  subscriber.subscribe(target, RateRequest(1, 2781))
+  rate_subscriber.subscribe(target, RateRequest(1, 2781))
 
   // assert
   let assert Ok(SubscriptionResult(received_subscriber, Error(rate_err))) =
@@ -743,7 +743,7 @@ pub fn subscribe_returns_error_when_both_sources_fail_test() {
   assert process.receive(provider_calls, 1000) == Ok(pid)
   let _ = await_scheduled_update(updates, 30_000)
 
-  subscriber.stop(target)
+  rate_subscriber.stop(target)
   let assert Ok(_) =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
@@ -773,7 +773,7 @@ pub fn subscribe_schedules_get_latest_rate_test() {
     )
 
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       get_currency,
       kraken_interface,
       fn(_) { panic },
@@ -781,16 +781,16 @@ pub fn subscribe_schedules_get_latest_rate_test() {
       logger.noop(),
     )
   let updates = process.new_subject()
-  let subscriber_factory = scheduled_subscriber_factory(config, updates)
+  let rate_subscriber_factory = scheduled_subscriber_factory(config, updates)
 
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory.start(sub_id, subject)
-  use <- exception.defer(fn() { subscriber.stop(target) })
+    rate_subscriber_factory.start(sub_id, subject)
+  use <- exception.defer(fn() { rate_subscriber.stop(target) })
 
   // act
-  subscriber.subscribe(target, RateRequest(1, 2781))
+  rate_subscriber.subscribe(target, RateRequest(1, 2781))
 
   // assert
   let assert Ok(_) = process.receive(subject, 1000)
@@ -807,7 +807,7 @@ pub fn subscribe_schedules_get_latest_rate_test() {
   assert rate_response.source == Kraken
   assert rate_response.timestamp == 100
 
-  subscriber.stop(target)
+  rate_subscriber.stop(target)
 }
 
 pub fn scheduled_update_returns_result_for_most_recent_request_test() {
@@ -841,7 +841,7 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
     )
 
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       get_currency,
       kraken_interface,
       fn(_) { panic },
@@ -849,17 +849,17 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
       logger.noop(),
     )
   let updates = process.new_subject()
-  let subscriber_factory = scheduled_subscriber_factory(config, updates)
+  let rate_subscriber_factory = scheduled_subscriber_factory(config, updates)
 
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory.start(sub_id, subject)
-  use <- exception.defer(fn() { subscriber.stop(target) })
+    rate_subscriber_factory.start(sub_id, subject)
+  use <- exception.defer(fn() { rate_subscriber.stop(target) })
 
   // act
-  subscriber.subscribe(target, RateRequest(1, 2781))
-  subscriber.subscribe(target, RateRequest(1027, 2781))
+  rate_subscriber.subscribe(target, RateRequest(1, 2781))
+  rate_subscriber.subscribe(target, RateRequest(1027, 2781))
 
   // assert 
   let assert Ok(SubscriptionResult(received_subscriber, Ok(rate_response))) =
@@ -891,7 +891,7 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
   assert process.receive(updates, 0) == Error(Nil)
   assert process.receive(released_symbols, 0) == Error(Nil)
 
-  subscriber.stop(target)
+  rate_subscriber.stop(target)
   assert process.receive(released_symbols, 1000) == Ok("ETH/USD")
 }
 
@@ -905,7 +905,7 @@ pub fn repeated_cmc_subscription_ignores_stale_refresh_test() {
 
 fn assert_repeated_subscription_ignores_stale_refresh(source) {
   let fixture = new_refresh_test(source)
-  use <- exception.defer(fn() { subscriber.stop(fixture.target) })
+  use <- exception.defer(fn() { rate_subscriber.stop(fixture.target) })
   let request = RateRequest(1, 2781)
   let old_refresh = subscribe_and_capture_refresh(fixture, request)
   let current_refresh = subscribe_and_capture_refresh(fixture, request)
@@ -920,7 +920,7 @@ fn assert_repeated_subscription_ignores_stale_refresh(source) {
 
 pub fn returning_to_previous_pair_ignores_stale_refreshes_test() {
   let fixture = new_refresh_test(Kraken)
-  use <- exception.defer(fn() { subscriber.stop(fixture.target) })
+  use <- exception.defer(fn() { rate_subscriber.stop(fixture.target) })
   let request = RateRequest(1, 2781)
   let first_refresh = subscribe_and_capture_refresh(fixture, request)
   let other_refresh =
@@ -946,7 +946,7 @@ pub fn cmc_refresh_callback_can_only_be_consumed_once_test() {
 
 fn assert_refresh_callback_can_only_be_consumed_once(source: Source) {
   let fixture = new_refresh_test(source)
-  use <- exception.defer(fn() { subscriber.stop(fixture.target) })
+  use <- exception.defer(fn() { rate_subscriber.stop(fixture.target) })
   let request = RateRequest(1, 2781)
   let refresh = subscribe_and_capture_refresh(fixture, request)
 
@@ -974,11 +974,11 @@ pub fn invalid_request_invalidates_pending_cmc_refresh_test() {
 
 fn assert_invalid_request_invalidates_pending_refresh(source) {
   let fixture = new_refresh_test(source)
-  use <- exception.defer(fn() { subscriber.stop(fixture.target) })
+  use <- exception.defer(fn() { rate_subscriber.stop(fixture.target) })
   let old_refresh = subscribe_and_capture_refresh(fixture, RateRequest(1, 2781))
   let invalid_request = RateRequest(1, 999)
 
-  subscriber.subscribe(fixture.target, invalid_request)
+  rate_subscriber.subscribe(fixture.target, invalid_request)
   old_refresh()
   stop_refresh_test(fixture)
 
@@ -1015,7 +1015,7 @@ pub fn scheduled_update_downgrades_from_kraken_to_cmc_test() {
     )
 
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       get_currency,
       kraken_interface,
       fn(_) {
@@ -1038,16 +1038,16 @@ pub fn scheduled_update_downgrades_from_kraken_to_cmc_test() {
       logger.noop(),
     )
   let updates = process.new_subject()
-  let subscriber_factory = scheduled_subscriber_factory(config, updates)
+  let rate_subscriber_factory = scheduled_subscriber_factory(config, updates)
 
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory.start(sub_id, subject)
-  use <- exception.defer(fn() { subscriber.stop(target) })
+    rate_subscriber_factory.start(sub_id, subject)
+  use <- exception.defer(fn() { rate_subscriber.stop(target) })
 
   // act
-  subscriber.subscribe(target, RateRequest(1, 2781))
+  rate_subscriber.subscribe(target, RateRequest(1, 2781))
 
   // assert
   let assert Ok(SubscriptionResult(_, Ok(rate_response))) =
@@ -1089,26 +1089,26 @@ pub fn stop_unsubscribes_from_kraken_test() {
     )
 
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       get_currency,
       kraken_interface,
       fn(_) { panic },
       1000,
       logger.noop(),
     )
-  let subscriber_factory = subscriber_factory.from_config(config)
+  let rate_subscriber_factory = rate_subscriber_factory.from_config(config)
 
   let assert Ok(sub_id) = subscription_id.new("1")
   let subject = process.new_subject()
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber_factory.start(sub_id, subject)
+    rate_subscriber_factory.start(sub_id, subject)
 
-  subscriber.subscribe(target, RateRequest(1, 2781))
+  rate_subscriber.subscribe(target, RateRequest(1, 2781))
 
   let assert Ok(SubscriptionResult(_, Ok(_))) = process.receive(subject, 1000)
 
   // act 
-  subscriber.stop(target)
+  rate_subscriber.stop(target)
 
   //assert
   let assert Ok(True) = process.receive(unsub_subject, 1000)
@@ -1138,7 +1138,7 @@ fn new_refresh_test(source: Source) -> RefreshTest {
   ]
   let assert Ok(id) = subscription_id.new("refresh-test")
   let assert Ok(config) =
-    subscriber_config.new(
+    rate_subscriber_config.new(
       fn(id) {
         process.send(actor_pids, process.self())
         list.find(currencies, fn(currency) { currency.id == id })
@@ -1169,7 +1169,7 @@ fn new_refresh_test(source: Source) -> RefreshTest {
       logger.noop(),
     )
   let assert Ok(actor.Started(data: target, ..)) =
-    subscriber.start_with_scheduler(
+    rate_subscriber.start_with_scheduler(
       id,
       replies,
       config,
@@ -1179,7 +1179,7 @@ fn new_refresh_test(source: Source) -> RefreshTest {
 }
 
 fn subscribe_and_capture_refresh(fixture: RefreshTest, request: RateRequest) {
-  subscriber.subscribe(fixture.target, request)
+  rate_subscriber.subscribe(fixture.target, request)
   await_refresh(fixture, request)
 }
 
@@ -1202,7 +1202,7 @@ fn stop_refresh_test(fixture: RefreshTest) -> Nil {
   let monitor = process.monitor(pid)
   // Deliveries and Stop come from this test process, so observing termination
   // ensures all queued deliveries were handled before checking for extras.
-  subscriber.stop(fixture.target)
+  rate_subscriber.stop(fixture.target)
   let assert Ok(_) =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
