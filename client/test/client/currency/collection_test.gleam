@@ -1,4 +1,5 @@
 import client/currency/collection.{CryptoCurrency, FiatCurrency}
+import gleam/function
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/order.{Eq, Gt, Lt}
@@ -8,7 +9,7 @@ pub fn from_list_groups_currencies_by_type_test() {
   let result =
     [Crypto(1, "", "", None), Fiat(3, "", "", ""), Crypto(2, "", "", None)]
     |> collection.from_list
-    |> collection.to_list
+    |> collection.index_map(function.identity, fn(currency, _) { currency })
 
   assert 2 == list.length(result)
 
@@ -25,7 +26,7 @@ pub fn from_list_when_only_cryptos_test() {
   let result =
     currencies
     |> collection.from_list
-    |> collection.to_list
+    |> collection.index_map(function.identity, fn(currency, _) { currency })
 
   assert [
       #(CryptoCurrency, list.sort(currencies, collection.compare_currencies)),
@@ -40,7 +41,7 @@ pub fn from_list_when_only_fiats_test() {
   let result =
     currencies
     |> collection.from_list
-    |> collection.to_list
+    |> collection.index_map(function.identity, fn(currency, _) { currency })
 
   assert [
       #(CryptoCurrency, []),
@@ -53,12 +54,12 @@ pub fn from_list_when_list_is_empty_test() {
   let result =
     []
     |> collection.from_list
-    |> collection.to_list
+    |> collection.index_map(function.identity, fn(currency, _) { currency })
 
   assert [#(CryptoCurrency, []), #(FiatCurrency, [])] == result
 }
 
-pub fn index_of_when_currency_id_found_test() {
+pub fn find_by_id_when_currency_id_found_test() {
   let currencies = [
     Crypto(1, "", "", Some(1)),
     Fiat(4, "b", "", ""),
@@ -69,18 +70,18 @@ pub fn index_of_when_currency_id_found_test() {
   let result =
     currencies
     |> collection.from_list
-    |> collection.index_of(4)
+    |> collection.find_by_id(4)
 
-  assert Ok(3) == result
+  assert Ok(Fiat(4, "b", "", "")) == result
 }
 
-pub fn index_of_when_currency_id_not_found_test() {
+pub fn find_by_id_when_currency_id_not_found_test() {
   let currencies = [Crypto(1, "", "", Some(1)), Fiat(2, "b", "", "")]
 
   let result =
     currencies
     |> collection.from_list
-    |> collection.index_of(3)
+    |> collection.find_by_id(3)
 
   assert Error(Nil) == result
 }

@@ -15,7 +15,6 @@ import client/websocket/websocket.{
   OnTextMessage, OnUnsupportedMessageType,
 }
 import gleam/dict
-import gleam/dynamic
 import gleam/float
 import gleam/function
 import gleam/int
@@ -71,7 +70,6 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
         page_data.currencies,
         #(converter_state.from, converter_state.to),
         float.to_string(converter_state.amount),
-        None,
       )
       |> result.map(converter.waiting_for_rate)
       |> result.map_error(fn(err) {
@@ -402,20 +400,14 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
               }
             }
 
-            let snapshot_effect = case converter_msg {
+            case converter_msg {
               converter.UserPressedKeyInCurrencySelector(_, Enter)
-              | converter.UserSelectedCurrency(_, _) -> {
+              | converter.UserSelectedCurrency(_, _) ->
                 encode_state_in_url(model)
-                effect.none()
-              }
-
-              _ -> effect.none()
+              _ -> Nil
             }
 
-            #(
-              model,
-              effect.batch([converter_effect, loading_effect, snapshot_effect]),
-            )
+            #(model, effect.batch([converter_effect, loading_effect]))
           }
         }
       })
@@ -430,7 +422,6 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
           model.currencies,
           #(from, to),
           float.to_string(amount),
-          None,
         )
       let new_converter = converter.waiting_for_rate(new_converter)
 
@@ -692,7 +683,7 @@ fn encode_state_in_url(model: Model) {
       let updated_url =
         window.get_url_with_updated_query_param("state", encoded_state)
 
-      history.replace_state(dynamic.nil(), Some(updated_url))
+      history.replace_url(updated_url)
     }
   }
 }

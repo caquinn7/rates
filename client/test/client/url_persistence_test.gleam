@@ -26,6 +26,17 @@ const usd_id = 2781
 
 const converter_id = "converter-1"
 
+pub fn url_snapshot_preserves_history_state_test() {
+  use <- with_browser
+  let model = model_with_left_amount()
+  let previous_writes = url_write_count()
+  assert history_state() == "{\"page\":\"rates\"}"
+
+  let _ = snapshot(model)
+  assert url_write_count() == previous_writes + 1
+  assert history_state() == "{\"page\":\"rates\"}"
+}
+
 pub fn small_amount_survives_url_and_page_data_restoration_test() {
   use <- with_browser
   let initial = model_with_left_amount()
@@ -234,8 +245,8 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
       initial.currencies,
       #(ethereum_id, usd_id),
       "25",
-      Some(rate(4.0)),
     )
+  let second = converter.with_rate(second, Some(rate(4.0)))
   let second = converter.with_amount(second, Right, "100")
   let initial =
     Model(..initial, converters: list.append(initial.converters, [second]))
@@ -373,6 +384,9 @@ fn encoded_state() -> String
 /// `with_browser` scope.
 @external(javascript, "./url_persistence_test_ffi.mjs", "urlWriteCount")
 fn url_write_count() -> Int
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "historyState")
+fn history_state() -> String
 
 /// Returns a WebSocket test stub with a no-op `send` method.
 @external(javascript, "./url_persistence_test_ffi.mjs", "socket")

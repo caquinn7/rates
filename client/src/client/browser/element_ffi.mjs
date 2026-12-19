@@ -11,11 +11,6 @@ export function contains(elem1, elem2) {
   return elem1.contains(elem2);
 }
 
-export function nextElementSibling(elem) {
-  let sibling = elem.nextElementSibling;
-  return sibling ? new Ok(sibling) : new Error();
-}
-
 export function innerText(element) {
   return element.innerText;
 }

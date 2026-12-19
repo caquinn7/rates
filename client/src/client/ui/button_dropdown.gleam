@@ -46,7 +46,7 @@ pub type NavKey {
   ArrowUp
   ArrowDown
   Enter
-  Other(String)
+  Other
 }
 
 pub fn calculate_next_focused_index(
@@ -192,7 +192,7 @@ fn option_group(
   let #(title, options) = group
 
   let group_title_div =
-    html.div([attribute.class("px-2 py-1 font-semi-bold text-lg")], [
+    html.div([attribute.class("px-2 py-1 text-lg")], [
       html.text(title),
     ])
 
@@ -218,7 +218,6 @@ fn option(
 ) -> Element(msg) {
   html.div(
     [
-      attribute.attribute("data-value", option.value),
       attribute.class("dd-option px-6 py-1 cursor-pointer"),
       attribute.class("hover:bg-base-content hover:text-secondary-content"),
       case option.is_focused {

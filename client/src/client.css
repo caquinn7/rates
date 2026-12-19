@@ -11,13 +11,6 @@
   font-style: normal;
 }
 
-@font-face {
-  font-family: 'Roboto Mono';
-  src: url('/static/fonts/roboto-mono/RobotoMono-Italic-VariableFont_wght.ttf') format('truetype');
-  font-weight: 400;
-  font-style: italic;
-}
-
 @keyframes glow {
   0%, 100% {
     color: inherit;

@@ -1,12 +1,14 @@
-import gleam/dict
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
-import gleam/order.{type Order}
+import gleam/order.{type Order, Eq, Gt, Lt}
 import gleam/pair
 import gleam/string
 import shared/currency.{type Currency, Crypto, Fiat}
 
+/// A collection of currencies grouped by type, with cryptocurrencies first
+/// and fiat currencies second. Both groups are present even when empty.
+/// Currencies within each group are sorted using `compare_currencies`.
 pub opaque type CurrencyCollection {
   CurrencyCollection(List(#(CurrencyType, List(Currency))))
 }
@@ -42,31 +44,6 @@ pub fn from_list(currencies: List(Currency)) -> CurrencyCollection {
     })
 
   CurrencyCollection([#(CryptoCurrency, cryptos), #(FiatCurrency, fiats)])
-}
-
-pub fn to_list(
-  collection: CurrencyCollection,
-) -> List(#(CurrencyType, List(Currency))) {
-  let CurrencyCollection(currencies) = collection
-  currencies
-}
-
-/// Finds the flat index of a currency by id within a `CurrencyCollection`.
-///
-/// Returns:
-/// - `Ok(index)` if the currency is found
-/// - `Error(Nil)` if it is not present
-///
-/// The index is relative to the flattened view of the collection.
-pub fn index_of(
-  collection: CurrencyCollection,
-  currency_id: Int,
-) -> Result(Int, Nil) {
-  collection
-  |> flatten
-  |> list.index_map(fn(currency, idx) { #(currency.id, idx) })
-  |> dict.from_list
-  |> dict.get(currency_id)
 }
 
 /// Returns the currency at the given flat index within a `CurrencyCollection`.
@@ -134,6 +111,8 @@ pub fn index_map(
   |> pair.first
 }
 
+/// Finds the first currency with the given ID in collection order.
+/// Returns `Ok(currency)` if found, or `Error(Nil)` if no currency matches.
 pub fn find_by_id(
   collection: CurrencyCollection,
   id: Int,
@@ -151,23 +130,23 @@ pub fn find_by_id(
 /// - Fiats are sorted with `"USD"` first, then by name
 pub fn compare_currencies(c1: Currency, c2: Currency) -> Order {
   case c1, c2 {
-    Crypto(..), Fiat(..) -> order.Lt
+    Crypto(..), Fiat(..) -> Lt
 
-    Fiat(..), Crypto(..) -> order.Gt
+    Fiat(..), Crypto(..) -> Gt
 
     Crypto(..), Crypto(..) ->
       case c1.rank, c2.rank {
-        Some(_), None -> order.Lt
-        None, Some(_) -> order.Gt
+        Some(_), None -> Lt
+        None, Some(_) -> Gt
         Some(r1), Some(r2) if r1 != r2 -> int.compare(r1, r2)
         _, _ -> string.compare(c1.name, c2.name)
       }
 
     Fiat(..), Fiat(..) ->
       case c1.symbol, c2.symbol {
-        "USD", "USD" -> order.Eq
-        "USD", _ -> order.Lt
-        _, "USD" -> order.Gt
+        "USD", "USD" -> Eq
+        "USD", _ -> Lt
+        _, "USD" -> Gt
         _, _ -> string.compare(c1.name, c2.name)
       }
   }
