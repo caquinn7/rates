@@ -1,7 +1,7 @@
 import gleam/option.{Some}
 import gleam/result
-import server/converter/internal/cmc_rate_handler
 import server/converter/rate_error.{type RateError, CmcError, CurrencyNotFound}
+import server/converter/rate_subscriber/cmc_rate_handler
 import server/integrations/coin_market_cap/client.{
   type CmcConversionParameters, type CmcRequestError, type CmcResponse,
 }

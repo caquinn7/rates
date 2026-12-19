@@ -4,7 +4,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
-import server/converter/internal/cmc_rate_handler.{
+import server/converter/rate_subscriber/cmc_rate_handler.{
   CurrencyNotFound, RequestFailed, UnexpectedResponse, ValidationError,
 }
 import server/integrations/coin_market_cap/client.{

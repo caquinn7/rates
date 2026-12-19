@@ -37,7 +37,7 @@ import gleam/result
 import gleam/string
 import server/application/lifecycle.{type Application}
 import server/application/service_registry.{type Registry, SharedServices}
-import server/converter/rate_subscriber_factory.{type RateSubscriberFactory}
+import server/converter/rate_subscriber/factory.{type RateSubscriberFactory} as rate_subscriber_factory
 import server/currencies/currency_repository.{type CurrencyRepository}
 import server/currencies/currency_service
 import server/env_config.{type EnvConfig}

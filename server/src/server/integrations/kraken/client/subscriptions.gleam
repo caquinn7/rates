@@ -9,8 +9,8 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/set.{type Set}
 import gleam/string
-import server/integrations/kraken/internal/request.{type Method}
-import server/integrations/kraken/internal/response.{
+import server/integrations/kraken/client/request.{type Method}
+import server/integrations/kraken/client/response.{
   type InstrumentPair, type Rejection, AlreadyUnsubscribed, OtherRejection,
   RateLimited,
 }

@@ -1,11 +1,11 @@
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/set
-import server/integrations/kraken/internal/request.{Subscribe, Unsubscribe}
-import server/integrations/kraken/internal/response.{
+import server/integrations/kraken/client/request.{Subscribe, Unsubscribe}
+import server/integrations/kraken/client/response.{
   AlreadyUnsubscribed, InstrumentPair, OtherRejection, RateLimited,
 }
-import server/integrations/kraken/internal/subscriptions.{
+import server/integrations/kraken/client/subscriptions.{
   type Subscriptions, BatchRequest, Disconnect, NoAction, PairChanges,
   RateLimitLog, RejectionLog, ReplyResult, WaitToSend,
 }

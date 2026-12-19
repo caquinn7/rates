@@ -25,7 +25,7 @@ import gleam/erlang/process
 import gleam/otp/actor
 import gleam/result
 import gleam/set.{type Set}
-import server/integrations/kraken/internal/session.{type SessionHandle}
+import server/integrations/kraken/client/session.{type SessionHandle}
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store.{type PriceEntry, type PriceStore}
 import server/utils/logger.{type Logger}

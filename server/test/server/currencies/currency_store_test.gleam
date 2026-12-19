@@ -4,7 +4,7 @@ import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{Some}
-import server/currencies/internal/currency_store
+import server/currencies/currency_store
 import shared/currency.{Crypto, Fiat}
 
 // new

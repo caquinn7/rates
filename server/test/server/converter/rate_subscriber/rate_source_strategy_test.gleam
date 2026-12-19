@@ -1,11 +1,11 @@
 import gleam/dict
 import gleam/erlang/process
 import gleam/option.{None, Some}
-import server/converter/internal/rate_source_strategy.{
+import server/converter/rate_error.{CmcError, CurrencyNotFound}
+import server/converter/rate_subscriber/rate_source_strategy.{
   type KrakenFallbackReason, CmcStrategy, KrakenStrategy, PriceUnavailable,
   StrategyConfig,
 }
-import server/converter/rate_error.{CmcError, CurrencyNotFound}
 import server/integrations/coin_market_cap/client.{
   type CmcConversionParameters, CmcApiError, CmcApiSuccess, CmcStatus,
 }

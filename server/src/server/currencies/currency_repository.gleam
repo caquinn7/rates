@@ -1,4 +1,4 @@
-import server/currencies/internal/currency_store.{type CurrencyStore}
+import server/currencies/currency_store.{type CurrencyStore}
 import shared/currency.{type Currency}
 
 /// Currency storage operations exposed as functions.

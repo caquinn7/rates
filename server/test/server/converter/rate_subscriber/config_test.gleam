@@ -1,6 +1,6 @@
 import gleam/list
-import server/converter/internal/kraken_interface.{KrakenInterface}
-import server/converter/rate_subscriber_config
+import server/converter/rate_subscriber/config as rate_subscriber_config
+import server/converter/rate_subscriber/kraken_interface.{KrakenInterface}
 import server/utils/logger
 
 pub fn new_rejects_invalid_base_refresh_intervals_test() {

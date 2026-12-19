@@ -1,4 +1,4 @@
-import server/converter/internal/cmc_rate_handler.{type RateRequestError}
+import server/converter/rate_subscriber/cmc_rate_handler.{type RateRequestError}
 import shared/rates/rate_request.{type RateRequest}
 
 /// Failures encountered when looking up a quote for a rate subscription.

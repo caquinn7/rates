@@ -6,8 +6,8 @@ import gleam/json
 import gleam/otp/actor
 import gleam/result
 import gleam/string
-import server/integrations/kraken/internal/request.{type KrakenRequest}
-import server/integrations/kraken/internal/response.{type KrakenResponse}
+import server/integrations/kraken/client/request.{type KrakenRequest}
+import server/integrations/kraken/client/response.{type KrakenResponse}
 import server/utils/logger.{type Logger}
 import server/utils/time
 import stratus

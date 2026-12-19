@@ -8,7 +8,7 @@ erl_crash.dump
 */priv/static/client*
 node_modules
 notes.txt
-resources/*
 *.log
 .lustre
 gleam_test.sh
+/docs

@@ -2,8 +2,8 @@ import exception
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/option.{None}
 import gleam/otp/actor
+import server/currencies/currency_store.{type CurrencyStore}
 import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
-import server/currencies/internal/currency_store.{type CurrencyStore}
 import shared/currency.{type Currency, Crypto}
 
 pub fn get_by_symbol_returns_cached_currencies_test() {

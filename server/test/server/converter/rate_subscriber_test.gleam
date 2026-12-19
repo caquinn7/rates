@@ -7,15 +7,15 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/otp/actor
 import glight
-import server/converter/internal/kraken_interface.{KrakenInterface}
 import server/converter/rate_error.{CmcError, CurrencyNotFound}
 import server/converter/rate_subscriber.{
   type RateSubscriber, type SubscriptionResult, SubscriptionResult,
 }
-import server/converter/rate_subscriber_config.{type RateSubscriberConfig}
-import server/converter/rate_subscriber_factory.{
+import server/converter/rate_subscriber/config.{type RateSubscriberConfig} as rate_subscriber_config
+import server/converter/rate_subscriber/factory.{
   type RateSubscriberFactory, RateSubscriberFactory,
-}
+} as rate_subscriber_factory
+import server/converter/rate_subscriber/kraken_interface.{KrakenInterface}
 import server/integrations/coin_market_cap/client.{
   CmcApiError, CmcApiSuccess, CmcStatus, HttpError,
 }

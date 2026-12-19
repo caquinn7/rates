@@ -17,7 +17,7 @@ import server/converter/rate_error.{type RateError, CmcError, CurrencyNotFound}
 import server/converter/rate_subscriber.{
   type RateSubscriber, type SubscriptionResult, SubscriptionResult,
 }
-import server/converter/rate_subscriber_factory.{type RateSubscriberFactory}
+import server/converter/rate_subscriber/factory.{type RateSubscriberFactory}
 import server/utils/logger.{type Logger}
 import shared/numbers/positive_float
 import shared/rates/rate_response.{type RateResponse, RateResponse}

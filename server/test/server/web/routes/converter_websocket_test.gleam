@@ -11,14 +11,14 @@ import gleam/otp/actor.{InitTimeout}
 import gleam/result
 import gleam/string
 import glight
-import server/converter/internal/kraken_interface.{KrakenInterface}
 import server/converter/rate_subscriber.{
   type RateSubscriber, type SubscriptionResult, SubscriptionResult,
 }
-import server/converter/rate_subscriber_config
-import server/converter/rate_subscriber_factory.{
+import server/converter/rate_subscriber/config as rate_subscriber_config
+import server/converter/rate_subscriber/factory.{
   type RateSubscriberFactory, RateSubscriberFactory,
 }
+import server/converter/rate_subscriber/kraken_interface.{KrakenInterface}
 import server/integrations/coin_market_cap/client.{
   type CmcConversionParameters, type CmcRequestError, type CmcResponse,
   CmcApiSuccess, CmcStatus, HttpError,
@@ -26,7 +26,7 @@ import server/integrations/coin_market_cap/client.{
 import server/integrations/coin_market_cap/cmc_conversion.{
   type CmcConversion, CmcConversion, QuoteItem,
 }
-import server/integrations/kraken/internal/session as kraken_session
+import server/integrations/kraken/client/session as kraken_session
 import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
 import server/integrations/kraken/symbol as kraken_symbol

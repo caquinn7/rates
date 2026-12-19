@@ -7,7 +7,7 @@ import gleam/option.{None, Some}
 import server/currencies/cmc_currency_handler.{ClientError}
 import server/currencies/currency_repository.{CurrencyRepository}
 import server/currencies/currency_symbol_cache
-import server/currencies/currency_symbol_cache_factory
+import server/currencies/currency_symbol_cache/factory as currency_symbol_cache_factory
 import server/integrations/coin_market_cap/client.{
   CmcApiSuccess, CmcStatus, HttpError, JsonDecodeError,
 }
