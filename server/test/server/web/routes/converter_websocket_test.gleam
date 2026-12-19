@@ -11,7 +11,6 @@ import gleam/otp/actor.{InitTimeout}
 import gleam/result
 import gleam/string
 import glight
-import server/converter/internal/cmc_rate_handler.{type RequestCmcConversion}
 import server/converter/internal/kraken_interface.{KrakenInterface}
 import server/converter/subscriber.{
   type RateSubscriber, type SubscriptionResult, SubscriptionResult,
@@ -21,7 +20,8 @@ import server/converter/subscriber_factory.{
   type SubscriberFactory, SubscriberFactory,
 }
 import server/integrations/coin_market_cap/client.{
-  type CmcRequestError, type CmcResponse, CmcApiSuccess, CmcStatus, HttpError,
+  type CmcConversionParameters, type CmcRequestError, type CmcResponse,
+  CmcApiSuccess, CmcStatus, HttpError,
 }
 import server/integrations/coin_market_cap/cmc_conversion.{
   type CmcConversion, CmcConversion, QuoteItem,
@@ -455,7 +455,8 @@ fn with_failing_provider(
 
 fn with_cmc_provider(
   socket_logger: Logger,
-  request_cmc_conversion: RequestCmcConversion,
+  request_cmc_conversion: fn(CmcConversionParameters) ->
+    Result(CmcResponse(CmcConversion), CmcRequestError),
   run: fn(String, Subject(#(RateSubscriber, Subject(SubscriptionResult)))) -> a,
 ) -> a {
   let reply_targets = process.new_subject()

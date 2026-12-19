@@ -12,10 +12,6 @@ import shared/rates/rate_response.{
   type RateResponse, CoinMarketCap, RateResponse,
 }
 
-pub type RequestCmcConversion =
-  fn(CmcConversionParameters) ->
-    Result(CmcResponse(CmcConversion), CmcRequestError)
-
 /// Failures encountered while validating a rate request, requesting a CoinMarketCap
 /// conversion, or interpreting its response.
 pub type RateRequestError {
@@ -48,7 +44,8 @@ pub type RateRequestError {
 /// `RateRequestError`.
 pub fn get_rate(
   rate_request: RateRequest,
-  request_conversion: RequestCmcConversion,
+  request_conversion: fn(CmcConversionParameters) ->
+    Result(CmcResponse(CmcConversion), CmcRequestError),
 ) -> Result(RateResponse, RateRequestError) {
   use from_id <- result.try(validate_currency_id(rate_request.from))
   use to_id <- result.try(validate_currency_id(rate_request.to))

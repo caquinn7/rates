@@ -36,11 +36,6 @@ pub type SubscriptionResult {
   )
 }
 
-/// Schedules an update by invoking its delivery callback after a delay in milliseconds.
-/// The callback enqueues the update on the actor; it never handles it directly.
-pub type Scheduler =
-  fn(Int, fn() -> Nil) -> Nil
-
 /// Messages handled by the rate subscriber actor.
 type Msg {
   /// Requests a currency pair, replacing any previous subscription.
@@ -77,7 +72,7 @@ type State {
     /// Active rate request and the source to use for the next refresh.
     active_subscription: Option(ActiveSubscription),
     /// Scheduling override; `None` uses `process.send_after`.
-    scheduler: Option(Scheduler),
+    scheduler: Option(fn(Int, fn() -> Nil) -> Nil),
     /// Token identifying the next valid refresh. Old timers may still fire after
     /// resubscribing; their tokens no longer match and their messages are ignored.
     /// Consumed before fetching so a callback cannot trigger a second fetch.
@@ -104,12 +99,14 @@ pub fn start(
 /// Starts a linked subscriber actor with custom scheduling, for example a
 /// manually advanced scheduler in tests. Source selection and interval policy
 /// are unchanged.
+/// The scheduler invokes its delivery callback after a delay in milliseconds.
+/// The callback only enqueues the update on the actor.
 @internal
 pub fn start_with_scheduler(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
   config: SubscriberConfig,
-  scheduler: Scheduler,
+  scheduler: fn(Int, fn() -> Nil) -> Nil,
 ) -> actor.StartResult(RateSubscriber) {
   do_start(subscription_id, reply_to, config, Some(scheduler))
 }
@@ -118,7 +115,7 @@ fn do_start(
   subscription_id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
   config: SubscriberConfig,
-  scheduler: Option(Scheduler),
+  scheduler: Option(fn(Int, fn() -> Nil) -> Nil),
 ) -> actor.StartResult(RateSubscriber) {
   actor.new_with_initialiser(100, initialiser(
     _,
@@ -134,7 +131,7 @@ fn initialiser(
   subject: Subject(Msg),
   id: SubscriptionId,
   reply_to: Subject(SubscriptionResult),
-  scheduler: Option(Scheduler),
+  scheduler: Option(fn(Int, fn() -> Nil) -> Nil),
 ) -> Result(Initialised(State, Msg, RateSubscriber), String) {
   let self = RateSubscriber(id:, subject:)
   let state =

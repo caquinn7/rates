@@ -1,7 +1,11 @@
 import gleam/option.{Some}
 import gleam/result
-import server/converter/internal/cmc_rate_handler.{type RequestCmcConversion}
+import server/converter/internal/cmc_rate_handler
 import server/converter/rate_error.{type RateError, CmcError, CurrencyNotFound}
+import server/integrations/coin_market_cap/client.{
+  type CmcConversionParameters, type CmcRequestError, type CmcResponse,
+}
+import server/integrations/coin_market_cap/cmc_conversion.{type CmcConversion}
 import server/integrations/kraken/price_store.{type PriceEntry}
 import server/integrations/kraken/symbol.{type KrakenSymbol} as kraken_symbol
 import shared/currency.{type Currency}
@@ -37,7 +41,8 @@ pub type StrategyConfig {
     check_for_kraken_price: fn(KrakenSymbol) -> Result(PriceEntry, Nil),
     /// Requests a CoinMarketCap conversion for the supplied amount and currency IDs.
     /// Returns the decoded provider response or an HTTP/JSON decoding error.
-    request_cmc_conversion: RequestCmcConversion,
+    request_cmc_conversion: fn(CmcConversionParameters) ->
+      Result(CmcResponse(CmcConversion), CmcRequestError),
     /// Reports why the Kraken price could not be used before requesting CMC.
     on_kraken_fallback: fn(KrakenFallbackReason) -> Nil,
   )

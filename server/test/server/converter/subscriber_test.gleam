@@ -35,7 +35,9 @@ type ScheduledUpdate {
   ScheduledUpdate(delay_ms: Int, deliver: fn() -> Nil)
 }
 
-fn record_schedule(updates: Subject(ScheduledUpdate)) -> subscriber.Scheduler {
+fn record_schedule(
+  updates: Subject(ScheduledUpdate),
+) -> fn(Int, fn() -> Nil) -> Nil {
   fn(delay, deliver) { process.send(updates, ScheduledUpdate(delay, deliver)) }
 }
 

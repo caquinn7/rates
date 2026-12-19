@@ -11,14 +11,11 @@ import server/integrations/coin_market_cap/cmc_crypto_currency.{
   type CmcCryptoCurrency,
 }
 
-/// Requests cryptocurrencies with an optional symbol filter. The API key and
-/// result limit are already bound; `None` requests an unfiltered listing.
-pub type RequestCmcCryptosBySymbol =
-  fn(Option(String)) ->
-    Result(CmcResponse(List(CmcCryptoCurrency)), CmcRequestError)
-
 /// Starts a named symbol cache actor backed by `currency_repository` and
 /// CoinMarketCap, suitable for OTP supervision.
+///
+/// The `request_cmc_cryptos` callback has the API key and result limit bound.
+/// It accepts an optional symbol filter; `None` requests an unfiltered listing.
 ///
 /// Cache hits read the repository directly; misses are serialized through the
 /// named actor and fetched via `request_cmc_cryptos(Some(symbol))`, inserting
@@ -29,7 +26,8 @@ pub type RequestCmcCryptosBySymbol =
 pub fn start(
   name: currency_symbol_cache.Name,
   currency_repository: CurrencyRepository,
-  request_cmc_cryptos: RequestCmcCryptosBySymbol,
+  request_cmc_cryptos: fn(Option(String)) ->
+    Result(CmcResponse(List(CmcCryptoCurrency)), CmcRequestError),
   on_fetch_failed: fn(FetchError) -> Nil,
 ) -> actor.StartResult(CurrencySymbolCache) {
   let fetch_and_cache = fn(symbol) {

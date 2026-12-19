@@ -1,5 +1,8 @@
-import server/converter/internal/cmc_rate_handler.{type RequestCmcConversion}
 import server/converter/internal/kraken_interface.{type KrakenInterface}
+import server/integrations/coin_market_cap/client.{
+  type CmcConversionParameters, type CmcRequestError, type CmcResponse,
+}
+import server/integrations/coin_market_cap/cmc_conversion.{type CmcConversion}
 import server/utils/logger.{type Logger}
 import shared/currency.{type Currency}
 
@@ -8,7 +11,8 @@ pub opaque type SubscriberConfig {
   SubscriberConfig(
     currency_lookup: fn(Int) -> Result(Currency, Nil),
     kraken_interface: KrakenInterface,
-    cmc_conversion_fetcher: RequestCmcConversion,
+    cmc_conversion_fetcher: fn(CmcConversionParameters) ->
+      Result(CmcResponse(CmcConversion), CmcRequestError),
     base_refresh_interval_ms: Int,
     logger: Logger,
   )
@@ -18,7 +22,8 @@ pub opaque type SubscriberConfig {
 pub fn new(
   currency_lookup: fn(Int) -> Result(Currency, Nil),
   kraken_interface: KrakenInterface,
-  cmc_conversion_fetcher: RequestCmcConversion,
+  cmc_conversion_fetcher: fn(CmcConversionParameters) ->
+    Result(CmcResponse(CmcConversion), CmcRequestError),
   base_refresh_interval_ms: Int,
   logger: Logger,
 ) -> Result(SubscriberConfig, String) {
@@ -50,7 +55,8 @@ pub fn get_kraken_interface(config: SubscriberConfig) -> KrakenInterface {
 /// Returns the function that fetches a CoinMarketCap conversion.
 pub fn get_cmc_conversion_fetcher(
   config: SubscriberConfig,
-) -> RequestCmcConversion {
+) -> fn(CmcConversionParameters) ->
+  Result(CmcResponse(CmcConversion), CmcRequestError) {
   config.cmc_conversion_fetcher
 }
 

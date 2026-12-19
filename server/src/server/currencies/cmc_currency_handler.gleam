@@ -13,12 +13,6 @@ import server/integrations/coin_market_cap/cmc_fiat_currency.{
 }
 import shared/currency.{type Currency, Crypto, Fiat}
 
-pub type RequestCmcCryptos =
-  fn() -> Result(CmcResponse(List(CmcCryptoCurrency)), CmcRequestError)
-
-pub type RequestCmcFiats =
-  fn() -> Result(CmcResponse(List(CmcFiatCurrency)), CmcRequestError)
-
 /// Failures returned when fetching and interpreting CMC currency listings.
 pub type FetchError {
   /// The HTTP request or JSON decoding failed. Carries the underlying client error.
@@ -35,7 +29,8 @@ pub type FetchError {
 /// CMC's invalid-symbol error yields `Ok([])`. Request and decoding failures
 /// become `ClientError`. Other API errors become `ErrorStatusReceived`.
 pub fn get_cryptos(
-  request_crypto: RequestCmcCryptos,
+  request_crypto: fn() ->
+    Result(CmcResponse(List(CmcCryptoCurrency)), CmcRequestError),
 ) -> Result(List(Currency), FetchError) {
   use cmc_response <- result.try(
     request_crypto()
@@ -65,7 +60,8 @@ pub fn get_cryptos(
 /// `ErrorStatusReceived`.
 pub fn get_fiats(
   supported_symbols: List(String),
-  request_fiat: RequestCmcFiats,
+  request_fiat: fn() ->
+    Result(CmcResponse(List(CmcFiatCurrency)), CmcRequestError),
 ) -> Result(List(Currency), FetchError) {
   use cmc_response <- result.try(
     request_fiat()

@@ -4,14 +4,18 @@
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/result
-import server/currencies/cmc_currency_handler.{
-  type FetchError, type RequestCmcCryptos, type RequestCmcFiats,
+import server/currencies/cmc_currency_handler.{type FetchError}
+import server/integrations/coin_market_cap/client.{
+  type CmcRequestError, type CmcResponse,
+}
+import server/integrations/coin_market_cap/cmc_crypto_currency.{
+  type CmcCryptoCurrency,
+}
+import server/integrations/coin_market_cap/cmc_fiat_currency.{
+  type CmcFiatCurrency,
 }
 import server/utils/time
 import shared/currency.{type Currency}
-
-pub type CurrenciesResult =
-  Result(List(Currency), LoadError)
 
 /// Failures encountered while loading the startup currency catalog.
 pub type LoadError {
@@ -36,10 +40,12 @@ pub type RequestType {
 /// The returned currency ordering is unspecified.
 pub fn get_currencies(
   supported_fiat_symbols: List(String),
-  request_cryptos: RequestCmcCryptos,
-  request_fiats: RequestCmcFiats,
+  request_cryptos: fn() ->
+    Result(CmcResponse(List(CmcCryptoCurrency)), CmcRequestError),
+  request_fiats: fn() ->
+    Result(CmcResponse(List(CmcFiatCurrency)), CmcRequestError),
   timeout: Int,
-) -> CurrenciesResult {
+) -> Result(List(Currency), LoadError) {
   case timeout <= 0 {
     True -> Error(Timeout)
     False -> {
@@ -62,9 +68,9 @@ pub fn get_currencies(
 }
 
 fn receive_fetch(
-  subject: Subject(CurrenciesResult),
+  subject: Subject(Result(List(Currency), LoadError)),
   deadline_ms: Int,
-) -> CurrenciesResult {
+) -> Result(List(Currency), LoadError) {
   let remaining_ms = deadline_ms - time.monotonic_time_ms()
   case remaining_ms <= 0 {
     True -> Error(Timeout)
@@ -76,7 +82,7 @@ fn receive_fetch(
 }
 
 fn spawn_fetch(
-  subject: Subject(CurrenciesResult),
+  subject: Subject(Result(List(Currency), LoadError)),
   req_type: RequestType,
   fetch: fn() -> Result(List(Currency), FetchError),
 ) -> Nil {
@@ -91,7 +97,7 @@ fn spawn_fetch(
 fn try_fetch(
   req_type: RequestType,
   fetch: fn() -> Result(List(Currency), FetchError),
-) -> CurrenciesResult {
+) -> Result(List(Currency), LoadError) {
   use currencies <- result.try(
     fetch()
     |> result.map_error(FetchFailed(req_type, _)),

@@ -1,18 +1,24 @@
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/otp/static_supervisor.{type Supervisor, AnySignificant, RestForOne}
 import gleam/otp/supervision.{type ChildSpecification, Permanent, Temporary}
 import gleam/result
 import gleam/string
-import server/currencies/currency_catalog_loader
+import server/currencies/currency_catalog_loader.{type LoadError}
 import server/currencies/currency_repository.{type CurrencyRepository}
 import server/currencies/currency_symbol_cache.{type CurrencySymbolCache}
 import server/currencies/currency_symbol_cache_factory
 import server/currencies/internal/currency_store
-import server/integrations/coin_market_cap/client as cmc_client
+import server/integrations/coin_market_cap/client.{
+  type CmcRequestError, type CmcResponse,
+} as cmc_client
+import server/integrations/coin_market_cap/cmc_crypto_currency.{
+  type CmcCryptoCurrency,
+}
 import server/utils/logger.{type Logger}
+import shared/currency.{type Currency}
 
 const currency_fetch_timeout_ms = 10_000
 
@@ -71,7 +77,7 @@ pub fn supervised(
 /// starter for deterministic supervision tests.
 @internal
 pub fn supervised_with_dependencies(
-  load_catalog: fn() -> currency_catalog_loader.CurrenciesResult,
+  load_catalog: fn() -> Result(List(Currency), LoadError),
   start_cache: fn(currency_symbol_cache.Name, CurrencyRepository) ->
     actor.StartResult(CurrencySymbolCache),
   logger: Logger,
@@ -114,7 +120,7 @@ pub fn supervised_with_dependencies(
 /// and loads the startup currency catalog. The table is destroyed when the
 /// worker exits.
 fn start_store(
-  load_catalog: fn() -> currency_catalog_loader.CurrenciesResult,
+  load_catalog: fn() -> Result(List(Currency), LoadError),
   logger: Logger,
 ) -> actor.StartResult(CurrencyRepository) {
   actor.new_with_initialiser(store_init_timeout_ms, fn(_subject) {
@@ -150,7 +156,7 @@ fn make_catalog_loader(
   cmc_api_key: String,
   crypto_limit: Int,
   supported_fiat_symbols: List(String),
-) -> fn() -> currency_catalog_loader.CurrenciesResult {
+) -> fn() -> Result(List(Currency), LoadError) {
   let crypto_limit = Some(crypto_limit)
   let request_crypto_catalog = fn() {
     cmc_client.get_crypto_currencies(
@@ -181,7 +187,8 @@ fn make_catalog_loader(
 fn make_symbol_requester(
   cmc_api_key: String,
   crypto_limit: Int,
-) -> currency_symbol_cache_factory.RequestCmcCryptosBySymbol {
+) -> fn(Option(String)) ->
+  Result(CmcResponse(List(CmcCryptoCurrency)), CmcRequestError) {
   cmc_client.get_crypto_currencies(
     cmc_api_key,
     Some(crypto_limit),
