@@ -1,0 +1,65 @@
+import client/websocket/websocket.{type WebSocketEvent, InvalidUrl}
+import gleam/dynamic
+import gleam/function
+import gleam/list
+import lustre/effect
+
+pub fn init_resolves_paths_against_the_page_url_test() {
+  let cases = [
+    #("/ws/converter/", "https://rates.test:8443/ws/converter/"),
+    #("ws?pair=BTC", "https://rates.test:8443/app/ws?pair=BTC"),
+    #("../ws", "https://rates.test:8443/ws"),
+    #("//api.example/ws", "https://api.example/ws"),
+    #("wss://api.example/ws", "wss://api.example/ws"),
+    #("ws://api.example:9000/ws", "ws://api.example:9000/ws"),
+  ]
+
+  list.each(cases, fn(test_case) {
+    use <- with_browser
+    let #(path, expected) = test_case
+    set_page_url("https://rates.test:8443/app/")
+
+    init_socket(path)
+
+    assert socket_urls() == [expected]
+    assert take_messages() == []
+  })
+}
+
+pub fn init_dispatches_invalid_url_for_unparseable_or_unsupported_urls_test() {
+  list.each(["https://[invalid", "ftp://api.example/ws"], fn(path) {
+    use <- with_browser
+    init_socket(path)
+
+    assert socket_urls() == []
+    assert take_messages() == [InvalidUrl]
+  })
+}
+
+fn init_socket(path: String) -> Nil {
+  effect.perform(
+    websocket.init(path, function.identity),
+    record_message,
+    fn(_, _) { Nil },
+    fn(_) { Nil },
+    dynamic.nil,
+    fn(_, _) { Nil },
+    fn(_, _) { Nil },
+    fn(_) { Nil },
+  )
+}
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "withBrowser")
+fn with_browser(run: fn() -> Nil) -> Nil
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "setPageUrl")
+fn set_page_url(url: String) -> Nil
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "recordMessage")
+fn record_message(message: WebSocketEvent) -> Nil
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "takeMessages")
+fn take_messages() -> List(WebSocketEvent)
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "socketUrls")
+fn socket_urls() -> List(String)

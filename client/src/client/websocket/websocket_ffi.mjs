@@ -1,3 +1,16 @@
+import { Ok, Error } from "../../gleam.mjs";
+
+export function resolveUrl(path) {
+  try {
+    const url = new URL(path, document.URL);
+    return ["http:", "https:", "ws:", "wss:"].includes(url.protocol)
+      ? new Ok(url.href)
+      : new Error();
+  } catch {
+    return new Error();
+  }
+}
+
 export function initSocket(url, onOpen, onMessage, onClose) {
   let ws;
   if (typeof WebSocket === "function") {

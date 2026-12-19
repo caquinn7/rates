@@ -82,6 +82,10 @@ export function urlWriteCount() {
   return activeBrowser.writes;
 }
 
+export function setPageUrl(url) {
+  activeBrowser.url = new URL(url);
+}
+
 export function socket() {
   const browser = activeBrowser;
   return { send(message) { browser.sent.push(message); } };
@@ -97,6 +101,10 @@ export function takeMessages() {
 
 export function sentMessages() {
   return toList(activeBrowser.sent);
+}
+
+export function socketUrls() {
+  return toList(activeBrowser.sockets.map(socket => socket.url));
 }
 
 export function openSocket() {

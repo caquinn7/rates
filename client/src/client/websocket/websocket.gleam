@@ -1,7 +1,3 @@
-import client/browser/document
-import gleam/option.{None, Some}
-import gleam/result
-import gleam/uri.{Uri}
 import lustre/effect.{type Effect}
 
 pub type WebSocket
@@ -47,16 +43,12 @@ fn code_to_reason(code: Int) -> WebSocketCloseReason {
   }
 }
 
-/// Initialize a websocket. These constructs are fully asynchronous, so you must provide a wrapper
-/// that takes a `WebSocketEvent` and turns it into a lustre message of your application.
-/// If the path given is a URL, that is used.
-/// If the path is an absolute path, host and port are taken from
-/// document.URL, and scheme will become ws for http and wss for https.
-/// If the path is a relative path, ditto, but the the path will be
-/// relative to the path from document.URL
+/// Initialize a websocket and wrap its asynchronous events in Lustre messages.
+/// Paths are resolved relative to `document.URL`. The browser converts HTTP
+/// and HTTPS URLs to WS and WSS respectively.
 pub fn init(path: String, wrapper: fn(WebSocketEvent) -> a) -> Effect(a) {
   effect.from(fn(dispatch) {
-    case get_websocket_path(path) {
+    case resolve_url(path) {
       Ok(url) ->
         do_init(
           url,
@@ -79,45 +71,15 @@ pub fn init(path: String, wrapper: fn(WebSocketEvent) -> a) -> Effect(a) {
   })
 }
 
-fn get_websocket_path(path: String) -> Result(String, Nil) {
-  let path_uri =
-    path
-    |> uri.parse
-    |> result.unwrap(Uri(
-      scheme: None,
-      userinfo: None,
-      host: None,
-      port: None,
-      path: path,
-      query: None,
-      fragment: None,
-    ))
-
-  use page_uri <- result.try(uri.parse(document.get_document_url()))
-  use resolved_uri <- result.try(uri.merge(page_uri, path_uri))
-  use http_scheme <- result.try(option.to_result(resolved_uri.scheme, Nil))
-  use ws_scheme <- result.try(convert_scheme(http_scheme))
-
-  Uri(..resolved_uri, scheme: Some(ws_scheme))
-  |> uri.to_string
-  |> Ok
-}
-
-fn convert_scheme(scheme: String) -> Result(String, Nil) {
-  case scheme {
-    "https" -> Ok("wss")
-    "http" -> Ok("ws")
-    "ws" | "wss" -> Ok(scheme)
-    _ -> Error(Nil)
-  }
-}
-
 /// Send a text message over the web socket. This is asynchronous. There is no
 /// expectation of a reply. See `init`. Only works on a Non-Closed socket.
 /// Returns a `Effect(a)` that you must pass as second entry in the lustre `update` return.
 pub fn send(ws: WebSocket, msg: String) -> Effect(a) {
   effect.from(fn(_) { do_send(ws, msg) })
 }
+
+@external(javascript, "./websocket_ffi.mjs", "resolveUrl")
+fn resolve_url(path: String) -> Result(String, Nil)
 
 @external(javascript, "./websocket_ffi.mjs", "initSocket")
 fn do_init(
