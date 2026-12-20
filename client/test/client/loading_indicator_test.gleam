@@ -1,6 +1,7 @@
 import client.{type Model}
+import client/browser/websocket.{OnTextMessage}
 import client/converter.{Waiting}
-import client/websocket/websocket.{OnTextMessage}
+import client/network/rates
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -133,7 +134,10 @@ fn receive_response(model, response) {
     |> json.to_string
 
   let #(updated, _) =
-    client.update(model, client.FromWebSocket(OnTextMessage(payload)))
+    client.update(
+      model,
+      client.FromRates(rates.FromWebSocket(OnTextMessage(payload))),
+    )
 
   updated
 }

@@ -1,8 +1,9 @@
 import client.{type Model, Model}
+import client/browser/websocket.{type WebSocket, OnTextMessage}
 import client/converter
 import client/converter/side.{Left, Right}
+import client/network/rates
 import client/ui/button_dropdown.{ArrowDown, Enter}
-import client/websocket/websocket.{type WebSocket, OnTextMessage}
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -310,7 +311,14 @@ fn model_with_left_amount() -> Model {
       ),
     )
 
-  Model(..model, socket: Some(socket()))
+  {
+    let #(model, _) =
+      client.update(
+        model,
+        client.FromRates(rates.FromWebSocket(websocket.OnOpen(socket()))),
+      )
+    model
+  }
   |> receive_response(SubscriptionUpdate(
     subscription_id.from_string_unsafe(converter_id),
     rate_response(RateRequest(bitcoin_id, usd_id), Some(rate(2.0))),
@@ -354,7 +362,7 @@ fn receive_response(model, response) -> Model {
     |> websocket_response.encode
     |> json.to_string
 
-  update(model, client.FromWebSocket(OnTextMessage(payload)))
+  update(model, client.FromRates(rates.FromWebSocket(OnTextMessage(payload))))
 }
 
 fn rate_response(request: RateRequest, rate) {

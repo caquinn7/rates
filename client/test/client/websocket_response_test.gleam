@@ -1,9 +1,10 @@
 import client.{type Model, Model}
+import client/browser/websocket.{OnTextMessage, OnUnsupportedMessageType}
 import client/converter.{type Converter, Current, Failed, NotTracked, Waiting}
 import client/converter/amount_input.{type AmountInput}
 import client/converter/side.{type Side, Left, Right}
+import client/network/rates
 import client/ui/auto_resize_input.{type InputEvent, InputEvent}
-import client/websocket/websocket.{OnTextMessage, OnUnsupportedMessageType}
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -269,7 +270,10 @@ pub fn selecting_the_same_currency_preserves_rate_and_error_test() {
 pub fn protocol_errors_are_visible_and_clear_after_a_valid_response_test() {
   let initial_model = model_with_two_converters()
   let #(unsupported_message_model, _) =
-    client.update(initial_model, client.FromWebSocket(OnUnsupportedMessageType))
+    client.update(
+      initial_model,
+      client.FromRates(rates.FromWebSocket(OnUnsupportedMessageType)),
+    )
   let models_with_errors = [
     receive_response(initial_model, ProtocolError),
     receive_text_message(initial_model, "not JSON"),
@@ -277,7 +281,7 @@ pub fn protocol_errors_are_visible_and_clear_after_a_valid_response_test() {
   ]
 
   list.each(models_with_errors, fn(failed_model) {
-    assert failed_model.protocol_error
+    assert rates.has_protocol_error(failed_model.rate_connection)
     assert failed_model.converters == initial_model.converters
 
     let rendered_page =
@@ -300,7 +304,7 @@ pub fn protocol_errors_are_visible_and_clear_after_a_valid_response_test() {
         ),
       )
 
-    assert !recovered_model.protocol_error
+    assert !rates.has_protocol_error(recovered_model.rate_connection)
   })
 }
 
@@ -416,7 +420,10 @@ fn receive_response(model: Model, response: WebsocketResponse) -> Model {
 
 fn receive_text_message(model: Model, payload: String) -> Model {
   let #(updated_model, _) =
-    client.update(model, client.FromWebSocket(OnTextMessage(payload)))
+    client.update(
+      model,
+      client.FromRates(rates.FromWebSocket(OnTextMessage(payload))),
+    )
 
   updated_model
 }

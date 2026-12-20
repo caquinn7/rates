@@ -1,4 +1,4 @@
-import client/websocket/websocket.{
+import client/browser/websocket.{
   type WebSocketEvent, InvalidUrl, OnClose, OnTextMessage,
   OnUnsupportedMessageType, SocketInitFailed,
 }
@@ -110,29 +110,29 @@ fn init_socket(path: String) -> Nil {
   )
 }
 
-@external(javascript, "./url_persistence_test_ffi.mjs", "withBrowser")
+@external(javascript, "../url_persistence_test_ffi.mjs", "withBrowser")
 fn with_browser(run: fn() -> Nil) -> Nil
 
-@external(javascript, "./url_persistence_test_ffi.mjs", "setPageUrl")
+@external(javascript, "../url_persistence_test_ffi.mjs", "setPageUrl")
 fn set_page_url(url: String) -> Nil
 
-@external(javascript, "./url_persistence_test_ffi.mjs", "recordMessage")
+@external(javascript, "../url_persistence_test_ffi.mjs", "recordMessage")
 fn record_message(message: WebSocketEvent) -> Nil
 
-@external(javascript, "./url_persistence_test_ffi.mjs", "takeMessages")
+@external(javascript, "../url_persistence_test_ffi.mjs", "takeMessages")
 fn take_messages() -> List(WebSocketEvent)
 
-@external(javascript, "./url_persistence_test_ffi.mjs", "socketUrls")
+@external(javascript, "../url_persistence_test_ffi.mjs", "socketUrls")
 fn socket_urls() -> List(String)
 
-@external(javascript, "./url_persistence_test_ffi.mjs", "setSocketConstructorError")
+@external(javascript, "../url_persistence_test_ffi.mjs", "setSocketConstructorError")
 fn set_socket_constructor_error(name: String, message: String) -> Nil
 
-@external(javascript, "./url_persistence_test_ffi.mjs", "receiveTextMessage")
+@external(javascript, "../url_persistence_test_ffi.mjs", "receiveTextMessage")
 fn receive_text_message(text: String) -> Nil
 
-@external(javascript, "./url_persistence_test_ffi.mjs", "receiveBinaryMessages")
+@external(javascript, "../url_persistence_test_ffi.mjs", "receiveBinaryMessages")
 fn receive_binary_messages() -> Nil
 
-@external(javascript, "./url_persistence_test_ffi.mjs", "closeSocket")
+@external(javascript, "../url_persistence_test_ffi.mjs", "closeSocket")
 fn close_socket(code: Int) -> Nil

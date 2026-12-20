@@ -2,6 +2,7 @@ import client.{Model}
 import client/converter.{Waiting}
 import client/converter/amount_input
 import client/converter/side.{Left, Right}
+import client/network/rates
 import gleam/list
 import gleam/option.{None, Some}
 import gleeunit
@@ -31,8 +32,7 @@ pub fn model_from_page_data_constructs_waiting_converters_test() {
   let model = client.model_from_page_data(data)
 
   assert model.currencies == currencies
-  assert model.socket == None
-  assert model.reconnect_attempts == 0
+  assert rates.get_status(model.rate_connection) == rates.Connecting
   assert client.model_to_client_state(model).converters == converter_states
 
   let assert [converter1, converter2] = model.converters
@@ -101,9 +101,7 @@ pub fn model_to_client_state_with_multiple_converters_test() {
     Model(
       currencies: currencies,
       converters: [converter1, converter2, converter3],
-      socket: None,
-      reconnect_attempts: 0,
-      protocol_error: False,
+      rate_connection: rates.new(),
       next_loading_token: 1,
     )
 
@@ -134,9 +132,7 @@ pub fn model_to_client_state_uses_default_amount_when_unparseable_test() {
     Model(
       currencies: currencies,
       converters: [converter_with_bad_amount],
-      socket: None,
-      reconnect_attempts: 0,
-      protocol_error: False,
+      rate_connection: rates.new(),
       next_loading_token: 1,
     )
 

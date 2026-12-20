@@ -1,11 +1,12 @@
 import client.{
-  type Model, type Msg, AppScheduledReconnection, FromWebSocket,
-  UserClickedAddConverter, UserClickedDeleteConverter,
+  type Model, type Msg, FromRates, UserClickedAddConverter,
+  UserClickedDeleteConverter,
 }
+import client/browser/websocket.{OnClose, OnTextMessage}
 import client/converter.{Current, Failed, NotTracked, Waiting}
 import client/converter/amount_input
 import client/converter/side.{Left, Right}
-import client/websocket/websocket.{OnClose, OnTextMessage}
+import client/network/rates
 import gleam/dynamic
 import gleam/json
 import gleam/list
@@ -18,7 +19,7 @@ import shared/currency.{Crypto, Fiat}
 import shared/numbers/non_negative_float.{type NonNegativeFloat}
 import shared/numbers/positive_float.{type PositiveFloat}
 import shared/page_data.{type PageData, PageData}
-import shared/rates/rate_request.{RateRequest}
+import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/rates/rate_response.{type RateResponse, Kraken, RateResponse}
 import shared/subscriptions/subscription_id
 import shared/websocket_request.{Subscribe}
@@ -125,14 +126,71 @@ pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test(
   let assert [target, ..] = loaded.converters
   assert converter.get_rate_status(target) == Current
 
-  let disconnected = update(loaded, FromWebSocket(OnClose(1001)))
+  let disconnected =
+    update(loaded, FromRates(rates.FromWebSocket(OnClose(1001))))
   assert disconnected.converters == loaded.converters
-  let reconnecting = update(disconnected, AppScheduledReconnection)
+  let reconnecting = update(disconnected, FromRates(rates.ReconnectDue))
   open_socket()
   let reconnected = deliver_messages(reconnecting)
   assert reconnected.converters == loaded.converters
   assert_subscriptions(list.drop(sent_messages(), 3))
   assert saved_state() == ClientState(data.converters)
+}
+
+pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_test() {
+  use <- with_browser
+  let #(initial, effects) = client.init(page_data())
+  perform(effects)
+  open_socket()
+  let connected = deliver_messages(initial)
+  let initial_messages = sent_messages()
+  assert_subscriptions(initial_messages)
+
+  close_socket(1001)
+  let disconnected = deliver_messages(connected)
+  let updated =
+    disconnected
+    |> update(UserClickedDeleteConverter("converter-2"))
+    |> update(UserClickedAddConverter)
+    |> update(client.FromConverter(
+      "converter-1",
+      converter.UserClickedCurrencySelector(Left),
+    ))
+    |> update(client.FromConverter(
+      "converter-1",
+      converter.UserSelectedCurrency(
+        Left,
+        Crypto(1027, "Ethereum", "ETH", Some(2)),
+      ),
+    ))
+
+  // Changes are persisted while disconnected, with no WebSocket traffic.
+  assert sent_messages() == initial_messages
+  let expected_state =
+    ClientState([
+      ConverterState(1027, 2781, 0.00000001),
+      ConverterState(1, 2781, 30.0),
+      ConverterState(1, 2781, 1.0),
+    ])
+  assert saved_state() == expected_state
+
+  advance_time(1250)
+  let reconnecting = deliver_messages(updated)
+  assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
+  assert sent_messages() == initial_messages
+
+  open_socket()
+  let reconnected = deliver_messages(reconnecting)
+
+  assert rates.get_status(reconnected.rate_connection) == rates.Connected
+  assert reconnected.converters == reconnecting.converters
+  assert subscriptions(list.drop(sent_messages(), list.length(initial_messages)))
+    == [
+      #("converter-1", RateRequest(1027, 2781)),
+      #("converter-3", RateRequest(1, 2781)),
+      #("converter-4", RateRequest(1, 2781)),
+    ]
+  assert saved_state() == expected_state
 }
 
 pub fn connection_failure_before_first_quote_recovers_without_losing_state_test() {
@@ -141,7 +199,8 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
   let #(initial, effects) = client.init(data)
   perform(effects)
 
-  let disconnected = update(initial, FromWebSocket(OnClose(1001)))
+  let disconnected =
+    update(initial, FromRates(rates.FromWebSocket(OnClose(1001))))
   assert disconnected.converters == initial.converters
   assert saved_state() == ClientState(data.converters)
   assert sent_messages() == []
@@ -149,7 +208,7 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
   // Include the first retry's maximum positive jitter.
   advance_time(1250)
   let reconnecting = deliver_messages(disconnected)
-  assert reconnecting.reconnect_attempts == 1
+  assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
   assert has_spinner(reconnecting)
   assert client.model_to_client_state(reconnecting)
     == ClientState(data.converters)
@@ -316,26 +375,30 @@ fn saved_state() -> ClientState {
 }
 
 fn assert_subscriptions(messages: List(String)) -> Nil {
-  let subscriptions =
-    list.flat_map(messages, fn(message) {
-      let assert Ok(Subscribe(requests)) =
-        json.parse(message, websocket_request.decoder())
-      requests
-    })
-    |> list.sort(fn(a, b) {
-      string.compare(
-        subscription_id.to_string(a.id),
-        subscription_id.to_string(b.id),
-      )
-    })
-  assert list.map(subscriptions, fn(request) {
-      #(subscription_id.to_string(request.id), request.rate_request)
-    })
+  assert subscriptions(messages)
     == [
       #("converter-1", RateRequest(1, 2781)),
       #("converter-2", RateRequest(1027, 2781)),
       #("converter-3", RateRequest(1, 2781)),
     ]
+}
+
+fn subscriptions(messages: List(String)) -> List(#(String, RateRequest)) {
+  messages
+  |> list.flat_map(fn(message) {
+    let assert Ok(Subscribe(requests)) =
+      json.parse(message, websocket_request.decoder())
+    requests
+  })
+  |> list.sort(fn(a, b) {
+    string.compare(
+      subscription_id.to_string(a.id),
+      subscription_id.to_string(b.id),
+    )
+  })
+  |> list.map(fn(request) {
+    #(subscription_id.to_string(request.id), request.rate_request)
+  })
 }
 
 fn update(model: Model, message: Msg) -> Model {
@@ -347,11 +410,13 @@ fn update(model: Model, message: Msg) -> Model {
 fn receive_response(model: Model, response: WebsocketResponse) -> Model {
   update(
     model,
-    FromWebSocket(OnTextMessage(
-      response
-      |> websocket_response.encode
-      |> json.to_string,
-    )),
+    FromRates(
+      rates.FromWebSocket(OnTextMessage(
+        response
+        |> websocket_response.encode
+        |> json.to_string,
+      )),
+    ),
   )
 }
 
@@ -411,6 +476,10 @@ fn sent_messages() -> List(String)
 /// Must follow socket initialization within `with_browser`.
 @external(javascript, "./url_persistence_test_ffi.mjs", "openSocket")
 fn open_socket() -> Nil
+
+/// Fires the close callback on the most recently created WebSocket stub.
+@external(javascript, "./url_persistence_test_ffi.mjs", "closeSocket")
+fn close_socket(code: Int) -> Nil
 
 /// Returns the number of scheduled fake timers that have not fired.
 /// Must be called within `with_browser`.

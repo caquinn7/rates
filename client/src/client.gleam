@@ -6,15 +6,11 @@ import client/browser/window
 import client/converter.{type Converter}
 import client/converter/currency_selector
 import client/converter/side.{type Side, Left, Right}
-import client/network/http_client
-import client/network/websocket_client
+import client/network/currencies
+import client/network/rates
 import client/ui/auto_resize_input
 import client/ui/button_dropdown.{Enter}
 import client/ui/icons
-import client/websocket/websocket.{
-  type WebSocket, type WebSocketEvent, InvalidUrl, OnClose, OnOpen,
-  OnTextMessage, OnUnsupportedMessageType, SocketInitFailed,
-}
 import gleam/dict
 import gleam/float
 import gleam/function
@@ -22,7 +18,7 @@ import gleam/int
 import gleam/javascript/array
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option
 import gleam/pair
 import gleam/result
 import gleam/string
@@ -41,13 +37,8 @@ import shared/page_data.{type PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/rates/rate_response.{RateResponse}
 import shared/subscriptions/subscription_id
-import shared/websocket_response.{
-  ProtocolError, SubscriptionFailed, SubscriptionUpdate,
-}
 
 const converter_id_prefix = "converter"
-
-const converter_websocket_path = "/ws/converter"
 
 const loading_indicator_delay_ms = 300
 
@@ -55,9 +46,7 @@ pub type Model {
   Model(
     currencies: List(Currency),
     converters: List(Converter),
-    socket: Option(WebSocket),
-    reconnect_attempts: Int,
-    protocol_error: Bool,
+    rate_connection: rates.Connection,
     next_loading_token: Int,
   )
 }
@@ -83,9 +72,7 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
   Model(
     currencies: page_data.currencies,
     converters:,
-    socket: None,
-    reconnect_attempts: 0,
-    protocol_error: False,
+    rate_connection: rates.new(),
     next_loading_token: 1,
   )
 }
@@ -173,22 +160,18 @@ pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
 
   encode_state_in_url(model)
 
-  let init_websocket_effect =
-    converter_websocket_path
-    |> websocket.init
-    |> effect.map(FromWebSocket)
+  let init_websocket_effect = effect.map(rates.connect(), FromRates)
 
   #(model, effect.batch([init_websocket_effect, ..loading_effects]))
 }
 
 pub type Msg {
-  FromWebSocket(WebSocketEvent)
+  FromRates(rates.Msg)
   FromConverter(String, converter.Msg)
   UserClickedAddConverter
   UserClickedDeleteConverter(String)
   UserClickedInDocument(browser_event.Event)
   ApiReturnedMatchedCurrencies(Result(List(Currency), rsvp.Error(String)))
-  AppScheduledReconnection
   AppScheduledRateChangeIndicatorReset(String, Side)
   AppScheduledLoadingIndicator(String, Int)
   AppScheduledStateSnapshot
@@ -196,62 +179,31 @@ pub type Msg {
 
 pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
   case msg {
-    FromWebSocket(InvalidUrl(reason)) ->
-      panic as { "invalid url used to open websocket: " <> reason }
+    FromRates(msg) -> {
+      let #(connection, connection_effect, event) =
+        rates.update(model.rate_connection, msg)
 
-    FromWebSocket(SocketInitFailed(reason)) ->
-      panic as { "websocket initialization failed: " <> reason }
+      let model = Model(..model, rate_connection: connection)
 
-    FromWebSocket(OnClose(code)) -> {
-      echo "socket closed. code: " <> int.to_string(code)
-      #(
-        Model(..model, socket: None),
-        schedule_reconnection(model.reconnect_attempts),
-      )
-    }
+      let #(model, app_effect) = case event {
+        rates.NoEvent -> #(model, effect.none())
 
-    FromWebSocket(OnOpen(socket)) -> {
-      let model =
-        Model(
-          ..model,
-          socket: Some(socket),
-          reconnect_attempts: 0,
-          protocol_error: False,
-        )
+        rates.ConnectionOpened -> {
+          let subscription_effect =
+            model.converters
+            |> list.map(fn(converter) {
+              rates.subscribe_to_rate(
+                connection,
+                subscription_id.from_string_unsafe(converter.get_id(converter)),
+                converter.to_rate_request(converter),
+              )
+            })
+            |> effect.batch
 
-      let effect =
-        model.converters
-        |> list.map(fn(converter) {
-          websocket_client.subscribe_to_rate(
-            socket,
-            subscription_id.from_string_unsafe(converter.get_id(converter)),
-            converter.to_rate_request(converter),
-          )
-        })
-        |> effect.batch
-
-      #(model, effect)
-    }
-
-    FromWebSocket(OnUnsupportedMessageType) -> {
-      echo "received unsupported websocket message type"
-      #(Model(..model, protocol_error: True), effect.none())
-    }
-
-    FromWebSocket(OnTextMessage(msg)) -> {
-      case json.parse(msg, websocket_response.decoder()) {
-        Error(_) -> {
-          echo "failed to decode conversion response from server: " <> msg
-          #(Model(..model, protocol_error: True), effect.none())
+          #(model, subscription_effect)
         }
 
-        Ok(ProtocolError) -> #(
-          Model(..model, protocol_error: True),
-          effect.none(),
-        )
-
-        Ok(SubscriptionFailed(sub_id, request, error)) -> {
-          let model = Model(..model, protocol_error: False)
+        rates.RateFailed(sub_id, request, error) -> {
           let target = matching_converter(model, sub_id, request)
           case target {
             Ok(converter) -> #(
@@ -265,16 +217,13 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
           }
         }
 
-        Ok(SubscriptionUpdate(sub_id, rate_response)) -> {
-          let model = Model(..model, protocol_error: False)
+        rates.RateUpdated(sub_id, rate_response) -> {
           let RateResponse(from, to, rate, _source, _timestamp) = rate_response
 
           let target_converter =
             matching_converter(model, sub_id, RateRequest(from, to))
 
           case target_converter {
-            Error(_) -> #(model, effect.none())
-
             Ok(converter) -> {
               let finalized_edit =
                 option.is_none(rate)
@@ -293,7 +242,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
                 False -> Nil
               }
 
-              let effect =
+              let reset_indicator_effect =
                 effect.from(fn(dispatch) {
                   let _ =
                     window.set_timeout(
@@ -307,19 +256,23 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
                       },
                       3000,
                     )
-
                   Nil
                 })
-
               let snapshot_effect = case finalized_edit {
                 True -> schedule_state_snapshot()
                 False -> effect.none()
               }
-              #(model, effect.batch([effect, snapshot_effect]))
+              #(model, effect.batch([reset_indicator_effect, snapshot_effect]))
             }
+            Error(_) -> #(model, effect.none())
           }
         }
       }
+
+      #(
+        model,
+        effect.batch([effect.map(connection_effect, FromRates), app_effect]),
+      )
     }
 
     FromConverter(converter_id, converter_msg) -> {
@@ -392,24 +345,14 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
                 })
 
               converter.RequestCurrencies(symbol) ->
-                http_client.get_currencies(symbol, ApiReturnedMatchedCurrencies)
+                currencies.get_currencies(symbol, ApiReturnedMatchedCurrencies)
 
-              converter.RequestRate -> {
-                case model.socket {
-                  Some(socket) ->
-                    websocket_client.subscribe_to_rate(
-                      socket,
-                      subscription_id.from_string_unsafe(converter.get_id(
-                        converter,
-                      )),
-                      converter.to_rate_request(converter),
-                    )
-                  None -> {
-                    echo "could not request rate. socket not initialized."
-                    effect.none()
-                  }
-                }
-              }
+              converter.RequestRate ->
+                rates.subscribe_to_rate(
+                  model.rate_connection,
+                  subscription_id.from_string_unsafe(converter.get_id(converter)),
+                  converter.to_rate_request(converter),
+                )
             }
 
             case converter_msg {
@@ -445,19 +388,12 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
       let #(model, loading_effect) =
         schedule_loading_indicator(model, new_converter)
 
-      let subscribe_effect = case model.socket {
-        None -> {
-          echo "could not request rate. socket not initialized."
-          effect.none()
-        }
-
-        Some(socket) ->
-          websocket_client.subscribe_to_rate(
-            socket,
-            subscription_id.from_string_unsafe(converter.get_id(new_converter)),
-            converter.to_rate_request(new_converter),
-          )
-      }
+      let subscribe_effect =
+        rates.subscribe_to_rate(
+          model.rate_connection,
+          subscription_id.from_string_unsafe(converter.get_id(new_converter)),
+          converter.to_rate_request(new_converter),
+        )
 
       let _ = encode_state_in_url(model)
 
@@ -473,18 +409,11 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
           }),
         )
 
-      let effect = case model.socket {
-        None -> {
-          echo "could not unsubscribe from rate update. socket not initialized."
-          effect.none()
-        }
-
-        Some(socket) ->
-          websocket_client.unsubscribe_from_rate(
-            socket,
-            subscription_id.from_string_unsafe(converter_id),
-          )
-      }
+      let effect =
+        rates.unsubscribe_from_rate(
+          model.rate_connection,
+          subscription_id.from_string_unsafe(converter_id),
+        )
 
       let _ = encode_state_in_url(model)
 
@@ -564,13 +493,6 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 
       #(model, effect.none())
     }
-
-    AppScheduledReconnection -> #(
-      Model(..model, reconnect_attempts: model.reconnect_attempts + 1),
-      converter_websocket_path
-        |> websocket.init
-        |> effect.map(FromWebSocket),
-    )
 
     AppScheduledRateChangeIndicatorReset(converter_id, side) -> {
       let target_converter =
@@ -695,34 +617,10 @@ fn encode_state_in_url(model: Model) {
   }
 }
 
-fn schedule_reconnection(reconnect_attempts: Int) -> Effect(Msg) {
-  effect.from(fn(dispatch) {
-    // Exponential backoff: 1s, 2s, 4s, 8s... up to 30s, then ±25% jitter (max ~37.5s)
-    let delay_ms = {
-      let base_delay_ms =
-        int.min(1000 * int.bitwise_shift_left(1, reconnect_attempts), 30_000)
-
-      let jitter_range = int.to_float(base_delay_ms) *. 0.25
-      let jitter = float.random() *. jitter_range *. 2.0 -. jitter_range
-      float.round(int.to_float(base_delay_ms) +. jitter)
-    }
-
-    echo "reconnect attempt #"
-      <> int.to_string(reconnect_attempts + 1)
-      <> " in "
-      <> int.to_string(delay_ms / 1000)
-      <> " seconds."
-
-    window.set_timeout(fn() { dispatch(AppScheduledReconnection) }, delay_ms)
-
-    Nil
-  })
-}
-
 pub fn view(model: Model) -> Element(Msg) {
   element.fragment([
     header(model),
-    case model.protocol_error {
+    case rates.has_protocol_error(model.rate_connection) {
       True ->
         html.div(
           [
@@ -774,10 +672,10 @@ fn connection_status_indicator(model: Model) -> Element(Msg) {
     ])
   }
 
-  case model.socket, model.reconnect_attempts {
-    Some(_), _ -> badge(indicator("status-success"), "Connected")
-    None, 0 -> badge(indicator("status-warning"), "Connecting")
-    None, attempts ->
+  case rates.get_status(model.rate_connection) {
+    rates.Connected -> badge(indicator("status-success"), "Connected")
+    rates.Connecting -> badge(indicator("status-warning"), "Connecting")
+    rates.Reconnecting(attempts) ->
       badge(
         indicator("status-error"),
         "Reconnecting (" <> int.to_string(attempts) <> ")",
