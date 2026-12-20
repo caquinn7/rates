@@ -153,11 +153,11 @@ pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_tes
     disconnected
     |> update(UserClickedDeleteConverter("converter-2"))
     |> update(UserClickedAddConverter)
-    |> update(client.FromConverter(
+    |> update(client.ConverterMessage(
       "converter-1",
       converter.UserClickedCurrencySelector(Left),
     ))
-    |> update(client.FromConverter(
+    |> update(client.ConverterMessage(
       "converter-1",
       converter.UserSelectedCurrency(
         Left,

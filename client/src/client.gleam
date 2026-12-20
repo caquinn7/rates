@@ -40,15 +40,81 @@ const converter_id_prefix = "converter"
 
 const loading_indicator_delay_ms = 300
 
+/// The current state of the client application.
 pub type Model {
   Model(
+    /// All currencies currently known to the client and available to converters.
     currencies: List(Currency),
+    /// The active converters in display order.
     converters: List(Converter),
+    /// The shared WebSocket connection and its reconnect state.
     rate_connection: rates.Connection,
+    /// The next unique loading indicator token across all converters, used
+    /// to distinguish stale timers even when a converter ID is reused.
     next_loading_token: Int,
   )
 }
 
+/// Replaces a converter in the model by ID, preserving its display position.
+/// If no matching ID exists, returns the model unchanged.
+pub fn model_with_converter(model: Model, converter: Converter) -> Model {
+  let converters =
+    model.converters
+    |> list.map(fn(conv) {
+      case converter.get_id(conv) == converter.get_id(converter) {
+        True -> converter
+        False -> conv
+      }
+    })
+
+  Model(..model, converters:)
+}
+
+/// Starts the client application using the page data embedded in the document.
+/// Registers the auto-resizing input, mounts the Lustre application and
+/// forwards document clicks to its update function.
+/// Panics if the application cannot be initialized.
+pub fn main() -> Nil {
+  let assert Ok(json_str) =
+    result.map(document.query_selector("#model"), browser_element.inner_text)
+  let assert Ok(page_data) = json.parse(json_str, page_data.decoder())
+
+  let assert Ok(_) = auto_resize_input.register()
+
+  let app = lustre.application(init, update, view)
+  let assert Ok(runtime) = lustre.start(app, "#app", page_data)
+
+  document.add_event_listener("click", fn(event) {
+    event
+    |> UserClickedInDocument
+    |> lustre.dispatch
+    |> lustre.send(runtime, _)
+  })
+}
+
+/// Initializes the Lustre model, saves its converter state to the URL and
+/// returns effects to connect to the rate service and schedule the initial
+/// loading indicators.
+pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
+  let model = model_from_page_data(flags)
+
+  let #(model, loading_effects) =
+    list.fold(model.converters, #(model, []), fn(acc, target) {
+      let #(model, effects) = acc
+      let #(model, loading_effect) = schedule_loading_indicator(model, target)
+      #(model, [loading_effect, ..effects])
+    })
+
+  url_state.save(model.converters)
+
+  let init_websocket_effect = effect.map(rates.connect(), FromRates)
+
+  #(model, effect.batch([init_websocket_effect, ..loading_effects]))
+}
+
+/// Builds the initial model from the page's currency catalog and converter
+/// state. Initializes valid converters to wait for rates and logs and skips
+/// any converters that cannot be constructed.
 pub fn model_from_page_data(page_data: PageData) -> Model {
   let converters =
     page_data.converters
@@ -75,20 +141,247 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
   )
 }
 
-pub fn model_with_converter(model: Model, converter: Converter) -> Model {
-  let converters =
-    model.converters
-    |> list.map(fn(conv) {
-      case converter.get_id(conv) == converter.get_id(converter) {
-        True -> converter
-        False -> conv
-      }
-    })
-
-  Model(..model, converters:)
+/// Events that update the client application, including rate connection events,
+/// converter interactions, currency search responses and scheduled updates.
+pub type Msg {
+  /// A WebSocket or reconnect message from the rate connection.
+  FromRates(rates.Msg)
+  /// A message to be processed by the converter with the specified ID.
+  ConverterMessage(String, converter.Msg)
+  /// The user requested a new converter.
+  UserClickedAddConverter
+  /// The user requested deletion of the converter with the specified ID.
+  UserClickedDeleteConverter(String)
+  /// The user clicked in the document, closing open currency dropdowns that
+  /// do not contain the clicked element.
+  UserClickedInDocument(browser_event.Event)
+  /// The currency search API returned matching currencies or a request error.
+  ApiReturnedMatchedCurrencies(Result(List(Currency), rsvp.Error(String)))
+  /// The rate-change indicator reset is due for a converter ID and side.
+  AppScheduledRateChangeIndicatorReset(String, Side)
+  /// The loading indicator delay elapsed for a converter ID and request token.
+  /// The indicator is shown only if the converter is still waiting for that rate.
+  AppScheduledLoadingIndicator(String, Int)
+  /// The delayed save of the current converter state to the URL is due.
+  AppScheduledStateSnapshot
 }
 
-pub fn get_next_converter_id(model: Model) -> String {
+/// Handles a client application message and returns the updated model and
+/// any effects to perform. Coordinates the rate connection, converter
+/// interactions, currency search results and scheduled updates.
+pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
+  case msg {
+    FromRates(msg) -> handle_rates_message(model, msg)
+
+    ConverterMessage(converter_id, msg) ->
+      handle_converter_message(model, converter_id, msg)
+
+    UserClickedAddConverter -> add_converter(model)
+
+    UserClickedDeleteConverter(converter_id) ->
+      delete_converter(model, converter_id)
+
+    UserClickedInDocument(event) -> close_external_dropdowns(model, event)
+
+    ApiReturnedMatchedCurrencies(Error(err)) -> {
+      echo "error fetching currencies: " <> string.inspect(err)
+      #(model, effect.none())
+    }
+
+    ApiReturnedMatchedCurrencies(Ok(matched_currencies)) ->
+      merge_matched_currencies(model, matched_currencies)
+
+    AppScheduledRateChangeIndicatorReset(converter_id, side) ->
+      reset_rate_change_indicator(model, converter_id, side)
+
+    AppScheduledLoadingIndicator(converter_id, expected_token) ->
+      show_loading_indicator(model, converter_id, expected_token)
+
+    AppScheduledStateSnapshot -> {
+      url_state.save(model.converters)
+      #(model, effect.none())
+    }
+  }
+}
+
+fn handle_rates_message(model: Model, msg: rates.Msg) -> #(Model, Effect(Msg)) {
+  let #(connection, connection_effect, event) =
+    rates.update(model.rate_connection, msg)
+
+  let model = Model(..model, rate_connection: connection)
+  let #(model, app_effect) = handle_rate_event(model, event)
+  let connection_effect = effect.map(connection_effect, FromRates)
+
+  #(model, effect.batch([connection_effect, app_effect]))
+}
+
+fn handle_rate_event(
+  model: Model,
+  event: rates.Event,
+) -> #(Model, Effect(Msg)) {
+  case event {
+    rates.NoEvent -> #(model, effect.none())
+
+    rates.ConnectionOpened -> #(
+      model,
+      model.converters
+        |> list.map(subscribe_converter(model, _))
+        |> effect.batch,
+    )
+
+    rates.RateFailed(sub_id, request, error) ->
+      case matching_converter(model, sub_id, request) {
+        Ok(converter) -> #(
+          model_with_converter(
+            model,
+            converter.with_rate_error(converter, error),
+          ),
+          effect.none(),
+        )
+        Error(_) -> #(model, effect.none())
+      }
+
+    rates.RateUpdated(sub_id, response) ->
+      handle_rate_update(model, sub_id, response)
+  }
+}
+
+fn handle_rate_update(
+  model: Model,
+  sub_id: subscription_id.SubscriptionId,
+  response: rate_response.RateResponse,
+) -> #(Model, Effect(Msg)) {
+  let RateResponse(from, to, rate, _source, _timestamp) = response
+
+  case matching_converter(model, sub_id, RateRequest(from, to)) {
+    Ok(converter) -> {
+      let finalized_edit =
+        option.is_none(rate) && converter.has_pending_amount_edit(converter)
+      let updated_converter = converter.with_rate(converter, rate)
+      let restored_left_amount =
+        option.is_none(converter.get_parsed_amount(converter, Left))
+        && option.is_some(converter.get_parsed_amount(updated_converter, Left))
+      let model = model_with_converter(model, updated_converter)
+
+      case restored_left_amount {
+        True -> url_state.save(model.converters)
+        False -> Nil
+      }
+
+      let reset_indicator_effect =
+        schedule_message(
+          AppScheduledRateChangeIndicatorReset(
+            converter.get_id(converter),
+            side.opposite_side(converter.get_last_edited(converter)),
+          ),
+          3000,
+        )
+
+      let snapshot_effect = case finalized_edit {
+        True -> schedule_state_snapshot()
+        False -> effect.none()
+      }
+
+      #(model, effect.batch([reset_indicator_effect, snapshot_effect]))
+    }
+    Error(_) -> #(model, effect.none())
+  }
+}
+
+fn handle_converter_message(
+  model: Model,
+  converter_id: String,
+  msg: converter.Msg,
+) -> #(Model, Effect(Msg)) {
+  case find_converter(model, converter_id) {
+    Ok(target) -> {
+      let #(target, converter_effect) = converter.update(target, msg)
+      let model = model_with_converter(model, target)
+      let #(model, app_effect) =
+        handle_converter_effect(model, target, converter_effect)
+
+      case msg {
+        converter.UserPressedKeyInCurrencySelector(_, Enter)
+        | converter.UserSelectedCurrency(_, _) ->
+          url_state.save(model.converters)
+
+        _ -> Nil
+      }
+
+      #(model, app_effect)
+    }
+    Error(_) -> #(model, effect.none())
+  }
+}
+
+fn handle_converter_effect(
+  model: Model,
+  target: Converter,
+  converter_effect: converter.Effect,
+) -> #(Model, Effect(Msg)) {
+  case converter_effect {
+    converter.NoEffect -> #(model, effect.none())
+
+    converter.ScheduleAmountCommit(side, revision) -> {
+      let commit_effect =
+        schedule_message(
+          ConverterMessage(
+            converter.get_id(target),
+            converter.AmountCommitDue(side, revision),
+          ),
+          300,
+        )
+
+      #(model, commit_effect)
+    }
+
+    converter.AmountCommitted -> #(model, schedule_state_snapshot())
+
+    converter.FocusOnCurrencyFilter(side) -> #(
+      model,
+      converter.get_converter_input(target, side).currency_selector
+        |> currency_selector.get_id
+        |> button_dropdown.focus_filter,
+    )
+
+    converter.ScrollToOption(side, index) -> #(
+      model,
+      converter.get_converter_input(target, side).currency_selector
+        |> currency_selector.get_id
+        |> button_dropdown.scroll_to_option(index),
+    )
+
+    converter.RequestCurrencies(symbol) -> #(
+      model,
+      currencies.get_currencies(symbol, ApiReturnedMatchedCurrencies),
+    )
+
+    converter.RequestRate -> request_converter_rate(model, target)
+  }
+}
+
+fn add_converter(model: Model) -> #(Model, Effect(Msg)) {
+  let ConverterState(from:, to:, amount:) = client_state.default_converter
+
+  let assert Ok(new_converter) =
+    converter.new(
+      get_next_converter_id(model),
+      model.currencies,
+      #(from, to),
+      float.to_string(amount),
+    )
+  let new_converter = converter.waiting_for_rate(new_converter)
+
+  let model =
+    Model(..model, converters: list.append(model.converters, [new_converter]))
+  let #(model, subscribe_effect) = request_converter_rate(model, new_converter)
+
+  url_state.save(model.converters)
+
+  #(model, subscribe_effect)
+}
+
+fn get_next_converter_id(model: Model) -> String {
   let max_id =
     model.converters
     |> list.map(fn(converter) {
@@ -105,382 +398,143 @@ pub fn get_next_converter_id(model: Model) -> String {
   converter_id_prefix <> "-" <> int.to_string(next_id)
 }
 
-pub fn main() -> Nil {
-  let assert Ok(json_str) =
-    result.map(document.query_selector("#model"), browser_element.inner_text)
-    as "failed to find model element"
+fn delete_converter(
+  model: Model,
+  converter_id: String,
+) -> #(Model, Effect(Msg)) {
+  let model =
+    Model(
+      ..model,
+      converters: list.filter(model.converters, fn(converter) {
+        converter.get_id(converter) != converter_id
+      }),
+    )
 
-  let assert Ok(page_data) = json.parse(json_str, page_data.decoder())
-    as "failed to decode page_data"
-
-  let assert Ok(_) = auto_resize_input.register()
-
-  let app = lustre.application(init, update, view)
-  let assert Ok(runtime) = lustre.start(app, "#app", page_data)
-
-  document.add_event_listener("click", fn(event) {
-    event
-    |> UserClickedInDocument
-    |> lustre.dispatch
-    |> lustre.send(runtime, _)
-  })
-}
-
-pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
-  let model = model_from_page_data(flags)
-
-  let #(model, loading_effects) =
-    list.fold(model.converters, #(model, []), fn(acc, target) {
-      let #(model, effects) = acc
-      let #(model, loading_effect) = schedule_loading_indicator(model, target)
-      #(model, [loading_effect, ..effects])
-    })
+  let effect =
+    rates.unsubscribe_from_rate(
+      model.rate_connection,
+      subscription_id.from_string_unsafe(converter_id),
+    )
 
   url_state.save(model.converters)
 
-  let init_websocket_effect = effect.map(rates.connect(), FromRates)
-
-  #(model, effect.batch([init_websocket_effect, ..loading_effects]))
+  #(model, effect)
 }
 
-pub type Msg {
-  FromRates(rates.Msg)
-  FromConverter(String, converter.Msg)
-  UserClickedAddConverter
-  UserClickedDeleteConverter(String)
-  UserClickedInDocument(browser_event.Event)
-  ApiReturnedMatchedCurrencies(Result(List(Currency), rsvp.Error(String)))
-  AppScheduledRateChangeIndicatorReset(String, Side)
-  AppScheduledLoadingIndicator(String, Int)
-  AppScheduledStateSnapshot
-}
+fn close_external_dropdowns(
+  model: Model,
+  event: browser_event.Event,
+) -> #(Model, Effect(Msg)) {
+  let assert Ok(clicked_elem) =
+    event
+    |> browser_event.target
+    |> browser_element.cast
 
-pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
-  case msg {
-    FromRates(msg) -> {
-      let #(connection, connection_effect, event) =
-        rates.update(model.rate_connection, msg)
+  let close_dropdown = fn(converter, side) {
+    let currency_selector =
+      converter.get_converter_input(converter, side).currency_selector
 
-      let model = Model(..model, rate_connection: connection)
+    let currency_selector_id = currency_selector.get_id(currency_selector)
+    let dropdown_visible =
+      currency_selector.is_dropdown_visible(currency_selector)
 
-      let #(model, app_effect) = case event {
-        rates.NoEvent -> #(model, effect.none())
-
-        rates.ConnectionOpened -> {
-          let subscription_effect =
-            model.converters
-            |> list.map(fn(converter) {
-              rates.subscribe_to_rate(
-                connection,
-                subscription_id.from_string_unsafe(converter.get_id(converter)),
-                converter.to_rate_request(converter),
-              )
-            })
-            |> effect.batch
-
-          #(model, subscription_effect)
-        }
-
-        rates.RateFailed(sub_id, request, error) -> {
-          let target = matching_converter(model, sub_id, request)
-          case target {
-            Ok(converter) -> #(
-              model_with_converter(
-                model,
-                converter.with_rate_error(converter, error),
-              ),
-              effect.none(),
-            )
-            Error(_) -> #(model, effect.none())
-          }
-        }
-
-        rates.RateUpdated(sub_id, rate_response) -> {
-          let RateResponse(from, to, rate, _source, _timestamp) = rate_response
-
-          let target_converter =
-            matching_converter(model, sub_id, RateRequest(from, to))
-
-          case target_converter {
-            Ok(converter) -> {
-              let finalized_edit =
-                option.is_none(rate)
-                && converter.has_pending_amount_edit(converter)
-              let updated_converter = converter.with_rate(converter, rate)
-              let restored_left_amount =
-                option.is_none(converter.get_parsed_amount(converter, Left))
-                && option.is_some(converter.get_parsed_amount(
-                  updated_converter,
-                  Left,
-                ))
-              let model = model_with_converter(model, updated_converter)
-
-              case restored_left_amount {
-                True -> url_state.save(model.converters)
-                False -> Nil
-              }
-
-              let reset_indicator_effect =
-                effect.from(fn(dispatch) {
-                  let _ =
-                    window.set_timeout(
-                      fn() {
-                        dispatch(AppScheduledRateChangeIndicatorReset(
-                          converter.get_id(converter),
-                          side.opposite_side(converter.get_last_edited(
-                            converter,
-                          )),
-                        ))
-                      },
-                      3000,
-                    )
-                  Nil
-                })
-              let snapshot_effect = case finalized_edit {
-                True -> schedule_state_snapshot()
-                False -> effect.none()
-              }
-              #(model, effect.batch([reset_indicator_effect, snapshot_effect]))
-            }
-            Error(_) -> #(model, effect.none())
-          }
-        }
-      }
-
-      #(
-        model,
-        effect.batch([effect.map(connection_effect, FromRates), app_effect]),
-      )
-    }
-
-    FromConverter(converter_id, converter_msg) -> {
-      model.converters
-      |> list.find(fn(converter) { converter.get_id(converter) == converter_id })
-      |> result.map(fn(target_converter) {
-        case converter.update(target_converter, converter_msg) {
-          #(converter, converter_effect) -> {
-            let model = model_with_converter(model, converter)
-            let #(model, loading_effect) = case converter_effect {
-              converter.RequestRate ->
-                schedule_loading_indicator(model, converter)
-              _ -> #(model, effect.none())
-            }
-
-            let converter_effect = case converter_effect {
-              converter.NoEffect -> effect.none()
-
-              converter.ScheduleAmountCommit(side, revision) ->
-                effect.from(fn(dispatch) {
-                  let _ =
-                    window.set_timeout(
-                      fn() {
-                        dispatch(FromConverter(
-                          converter.get_id(converter),
-                          converter.AmountCommitDue(side, revision),
-                        ))
-                      },
-                      300,
-                    )
-                  Nil
-                })
-
-              converter.AmountCommitted -> schedule_state_snapshot()
-
-              converter.FocusOnCurrencyFilter(side) ->
-                converter.get_converter_input(converter, side).currency_selector
-                |> currency_selector.get_id
-                |> button_dropdown.focus_filter
-
-              converter.ScrollToOption(side, index) ->
-                converter.get_converter_input(converter, side).currency_selector
-                |> currency_selector.get_id
-                |> button_dropdown.scroll_to_option(index)
-
-              converter.RequestCurrencies(symbol) ->
-                currencies.get_currencies(symbol, ApiReturnedMatchedCurrencies)
-
-              converter.RequestRate ->
-                rates.subscribe_to_rate(
-                  model.rate_connection,
-                  subscription_id.from_string_unsafe(converter.get_id(converter)),
-                  converter.to_rate_request(converter),
-                )
-            }
-
-            case converter_msg {
-              converter.UserPressedKeyInCurrencySelector(_, Enter)
-              | converter.UserSelectedCurrency(_, _) ->
-                url_state.save(model.converters)
-              _ -> Nil
-            }
-
-            #(model, effect.batch([converter_effect, loading_effect]))
-          }
-        }
-      })
-      |> result.unwrap(or: #(model, effect.none()))
-    }
-
-    UserClickedAddConverter -> {
-      let ConverterState(from:, to:, amount:) = client_state.default_converter
-      let assert Ok(new_converter) =
-        converter.new(
-          get_next_converter_id(model),
-          model.currencies,
-          #(from, to),
-          float.to_string(amount),
-        )
-      let new_converter = converter.waiting_for_rate(new_converter)
-
-      let model =
-        Model(
-          ..model,
-          converters: list.append(model.converters, [new_converter]),
-        )
-      let #(model, loading_effect) =
-        schedule_loading_indicator(model, new_converter)
-
-      let subscribe_effect =
-        rates.subscribe_to_rate(
-          model.rate_connection,
-          subscription_id.from_string_unsafe(converter.get_id(new_converter)),
-          converter.to_rate_request(new_converter),
-        )
-
-      let _ = url_state.save(model.converters)
-
-      #(model, effect.batch([subscribe_effect, loading_effect]))
-    }
-
-    UserClickedDeleteConverter(converter_id) -> {
-      let model =
-        Model(
-          ..model,
-          converters: list.filter(model.converters, fn(converter) {
-            converter.get_id(converter) != converter_id
-          }),
-        )
-
-      let effect =
-        rates.unsubscribe_from_rate(
-          model.rate_connection,
-          subscription_id.from_string_unsafe(converter_id),
-        )
-
-      let _ = url_state.save(model.converters)
-
-      #(model, effect)
-    }
-
-    UserClickedInDocument(event) -> {
-      let assert Ok(clicked_elem) =
-        event
-        |> browser_event.target
-        |> browser_element.cast
-
-      let close_dropdown = fn(converter, side) {
-        let currency_selector =
-          converter.get_converter_input(converter, side).currency_selector
-
-        let currency_selector_id = currency_selector.get_id(currency_selector)
-        let dropdown_visible =
-          currency_selector.is_dropdown_visible(currency_selector)
-
-        case
-          button_dropdown.contains(currency_selector_id, clicked_elem),
-          dropdown_visible
-        {
-          Ok(False), True -> converter.with_toggled_dropdown(converter, side)
-          _, _ -> converter
-        }
-      }
-
-      let converters =
-        model.converters
-        |> list.map(fn(converter) {
-          converter
-          |> close_dropdown(Left)
-          |> close_dropdown(Right)
-        })
-
-      #(Model(..model, converters:), effect.none())
-    }
-
-    ApiReturnedMatchedCurrencies(Error(err)) -> {
-      echo "error fetching currencies: " <> string.inspect(err)
-      #(model, effect.none())
-    }
-
-    ApiReturnedMatchedCurrencies(Ok(matched_currencies)) -> {
-      // currently there is no backend persistence, so these added currencies
-      // will be lost after a restart
-      let master_list = {
-        let currencies_to_dict = fn(currencies) {
-          currencies
-          |> list.map(fn(currency: Currency) { #(currency.id, currency) })
-          |> dict.from_list
-        }
-
-        // Convert both currency lists to dicts indexed by ID, then merge.
-        // This deduplicates currencies while giving server data precedence
-        // over existing client data for any conflicts.
-        model.currencies
-        |> currencies_to_dict
-        |> dict.merge(currencies_to_dict(matched_currencies))
-        |> dict.values
-      }
-
-      let converters =
-        list.map(model.converters, fn(conv) {
-          converter.with_master_currency_list(conv, master_list)
-        })
-
-      let model = Model(..model, currencies: master_list, converters:)
-
-      #(model, effect.none())
-    }
-
-    AppScheduledRateChangeIndicatorReset(converter_id, side) -> {
-      let target_converter =
-        model.converters
-        |> list.find(fn(converter) {
-          converter.get_id(converter) == converter_id
-        })
-
-      let model = case target_converter {
-        Error(_) -> model
-
-        Ok(converter) ->
-          model_with_converter(
-            model,
-            converter.with_glow_cleared(converter, side),
-          )
-      }
-
-      #(model, effect.none())
-    }
-
-    AppScheduledLoadingIndicator(converter_id, expected_token) -> {
-      let target =
-        model.converters
-        |> list.find(fn(converter) {
-          converter.get_id(converter) == converter_id
-        })
-        |> result.try(converter.show_loading_indicator(_, expected_token))
-
-      let model = case target {
-        Ok(converter) -> model_with_converter(model, converter)
-        Error(_) -> model
-      }
-
-      #(model, effect.none())
-    }
-
-    AppScheduledStateSnapshot -> {
-      url_state.save(model.converters)
-      #(model, effect.none())
+    case
+      button_dropdown.contains(currency_selector_id, clicked_elem),
+      dropdown_visible
+    {
+      Ok(False), True -> converter.with_toggled_dropdown(converter, side)
+      _, _ -> converter
     }
   }
+
+  let converters =
+    model.converters
+    |> list.map(fn(converter) {
+      converter
+      |> close_dropdown(Left)
+      |> close_dropdown(Right)
+    })
+
+  #(Model(..model, converters:), effect.none())
+}
+
+fn merge_matched_currencies(
+  model: Model,
+  matched_currencies: List(Currency),
+) -> #(Model, Effect(Msg)) {
+  // currently there is no backend persistence, so these added currencies
+  // will be lost after a restart
+  let master_list = {
+    let currencies_to_dict = fn(currencies) {
+      currencies
+      |> list.map(fn(currency: Currency) { #(currency.id, currency) })
+      |> dict.from_list
+    }
+
+    // Convert both currency lists to dicts indexed by ID, then merge.
+    // This deduplicates currencies while giving server data precedence
+    // over existing client data for any conflicts.
+    model.currencies
+    |> currencies_to_dict
+    |> dict.merge(currencies_to_dict(matched_currencies))
+    |> dict.values
+  }
+
+  let converters =
+    list.map(model.converters, fn(conv) {
+      converter.with_master_currency_list(conv, master_list)
+    })
+
+  let model = Model(..model, currencies: master_list, converters:)
+
+  #(model, effect.none())
+}
+
+fn reset_rate_change_indicator(
+  model: Model,
+  converter_id: String,
+  side: Side,
+) -> #(Model, Effect(Msg)) {
+  let model = case find_converter(model, converter_id) {
+    Ok(converter) ->
+      model_with_converter(model, converter.with_glow_cleared(converter, side))
+    Error(_) -> model
+  }
+  #(model, effect.none())
+}
+
+fn show_loading_indicator(
+  model: Model,
+  converter_id: String,
+  expected_token: Int,
+) -> #(Model, Effect(Msg)) {
+  let target =
+    find_converter(model, converter_id)
+    |> result.try(converter.show_loading_indicator(_, expected_token))
+
+  let model = case target {
+    Ok(converter) -> model_with_converter(model, converter)
+    Error(_) -> model
+  }
+
+  #(model, effect.none())
+}
+
+fn request_converter_rate(
+  model: Model,
+  target: Converter,
+) -> #(Model, Effect(Msg)) {
+  let #(model, loading_effect) = schedule_loading_indicator(model, target)
+  let subscribe_effect = subscribe_converter(model, target)
+  #(model, effect.batch([subscribe_effect, loading_effect]))
+}
+
+fn subscribe_converter(model: Model, target: Converter) -> Effect(Msg) {
+  rates.subscribe_to_rate(
+    model.rate_connection,
+    subscription_id.from_string_unsafe(converter.get_id(target)),
+    converter.to_rate_request(target),
+  )
 }
 
 fn schedule_loading_indicator(
@@ -495,19 +549,10 @@ fn schedule_loading_indicator(
       let model = model_with_converter(model, target)
       let model = Model(..model, next_loading_token: token + 1)
       let effect =
-        effect.from(fn(dispatch) {
-          let _ =
-            window.set_timeout(
-              fn() {
-                dispatch(AppScheduledLoadingIndicator(
-                  converter.get_id(target),
-                  token,
-                ))
-              },
-              loading_indicator_delay_ms,
-            )
-          Nil
-        })
+        schedule_message(
+          AppScheduledLoadingIndicator(converter.get_id(target), token),
+          loading_indicator_delay_ms,
+        )
       #(model, effect)
     }
     Error(_) -> #(model, effect.none())
@@ -519,25 +564,38 @@ fn matching_converter(
   id: subscription_id.SubscriptionId,
   request: RateRequest,
 ) -> Result(Converter, Nil) {
-  use converter <- result.try(
-    list.find(model.converters, fn(converter) {
-      converter.get_id(converter) == subscription_id.to_string(id)
-    }),
-  )
+  use converter <- result.try(find_converter(
+    model,
+    subscription_id.to_string(id),
+  ))
   case converter.to_rate_request(converter) == request {
     True -> Ok(converter)
     False -> Error(Nil)
   }
 }
 
+fn find_converter(
+  model: Model,
+  converter_id: String,
+) -> Result(Converter, Nil) {
+  list.find(model.converters, fn(converter) {
+    converter.get_id(converter) == converter_id
+  })
+}
+
 fn schedule_state_snapshot() -> Effect(Msg) {
+  schedule_message(AppScheduledStateSnapshot, 1000)
+}
+
+fn schedule_message(msg: Msg, delay_ms: Int) -> Effect(Msg) {
   effect.from(fn(dispatch) {
-    let _ =
-      window.set_timeout(fn() { dispatch(AppScheduledStateSnapshot) }, 1000)
+    let _ = window.set_timeout(fn() { dispatch(msg) }, delay_ms)
     Nil
   })
 }
 
+/// Renders the client application from the current model, including the
+/// header, connection status, protocol error alert when present, and converters.
 pub fn view(model: Model) -> Element(Msg) {
   element.fragment([
     header(model),
@@ -654,7 +712,7 @@ fn converter_row(
   let converter_elem =
     converter
     |> converter.view
-    |> element.map(FromConverter(converter.get_id(converter), _))
+    |> element.map(ConverterMessage(converter.get_id(converter), _))
 
   let left_column = case show_add {
     False -> element.none()

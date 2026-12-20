@@ -119,7 +119,7 @@ pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
       let previous_writes = url_write_count()
 
       let pending =
-        update(initial, client.FromConverter(converter_id, selection))
+        update(initial, client.ConverterMessage(converter_id, selection))
       assert encoded_state() == previous_url
       assert url_write_count() == previous_writes
 
@@ -263,7 +263,7 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
   let pending =
     update(
       pending,
-      client.FromConverter(
+      client.ConverterMessage(
         "converter-2",
         converter.UserSelectedCurrency(
           Left,
@@ -337,7 +337,7 @@ fn model_with_right_amount() -> Model {
 fn select_ethereum(model: Model) -> Model {
   update(
     model,
-    client.FromConverter(
+    client.ConverterMessage(
       converter_id,
       converter.UserSelectedCurrency(
         Left,
