@@ -15,7 +15,6 @@ import gleam/dict
 import gleam/float
 import gleam/function
 import gleam/int
-import gleam/javascript/array
 import gleam/json
 import gleam/list
 import gleam/option
@@ -288,40 +287,14 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
               converter.AmountCommitted -> schedule_state_snapshot()
 
               converter.FocusOnCurrencyFilter(side) ->
-                effect.before_paint(fn(_, _) {
-                  let currency_selector_id =
-                    currency_selector.get_id(
-                      converter.get_converter_input(converter, side).currency_selector,
-                    )
-
-                  let assert Ok(filter_elem) =
-                    document.query_selector(
-                      "#" <> currency_selector_id <> " input",
-                    )
-
-                  browser_element.focus(filter_elem)
-                })
+                converter.get_converter_input(converter, side).currency_selector
+                |> currency_selector.get_id
+                |> button_dropdown.focus_filter
 
               converter.ScrollToOption(side, index) ->
-                effect.before_paint(fn(_, _) {
-                  let currency_selector_id =
-                    currency_selector.get_id(
-                      converter.get_converter_input(converter, side).currency_selector,
-                    )
-
-                  let option_elems =
-                    document.query_selector_all(
-                      "#"
-                      <> currency_selector_id
-                      <> " .options-container"
-                      <> " .dd-option",
-                    )
-
-                  let assert Ok(target_option_elem) =
-                    array.get(option_elems, index)
-
-                  browser_element.scroll_into_view(target_option_elem)
-                })
+                converter.get_converter_input(converter, side).currency_selector
+                |> currency_selector.get_id
+                |> button_dropdown.scroll_to_option(index)
 
               converter.RequestCurrencies(symbol) ->
                 currencies.get_currencies(symbol, ApiReturnedMatchedCurrencies)
@@ -413,18 +386,12 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         let dropdown_visible =
           currency_selector.is_dropdown_visible(currency_selector)
 
-        case document.get_element_by_id(currency_selector_id) {
-          Ok(currency_selector_elem) -> {
-            let clicked_outside_dropdown =
-              !browser_element.contains(currency_selector_elem, clicked_elem)
-
-            let should_toggle = dropdown_visible && clicked_outside_dropdown
-            case should_toggle {
-              False -> converter
-              True -> converter.with_toggled_dropdown(converter, side)
-            }
-          }
-          Error(_) -> converter
+        case
+          button_dropdown.contains(currency_selector_id, clicked_elem),
+          dropdown_visible
+        {
+          Ok(False), True -> converter.with_toggled_dropdown(converter, side)
+          _, _ -> converter
         }
       }
 

@@ -1,54 +1,99 @@
+import client/browser/document
+import client/browser/element as browser_element
 import gleam/bool
+import gleam/javascript/array
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/pair
+import gleam/result
 import lustre/attribute
+import lustre/effect.{type Effect}
 import lustre/element.{type Element}
 import lustre/element/html
 import lustre/element/keyed
 import lustre/element/svg
 import lustre/event
 
+/// Configuration for a button with a filterable dropdown of options.
 pub type ButtonDropdown(msg) {
   ButtonDropdown(
+    /// The DOM ID of the wrapper containing the button and dropdown.
     id: String,
+    /// The trigger button's configuration.
     button: Button(msg),
+    /// The dropdown's content and event handlers.
     dropdown: Dropdown(msg),
+    /// Whether the dropdown is visible.
     show_dropdown: Bool,
   )
 }
 
+/// Configuration for the button that triggers the dropdown.
 pub type Button(msg) {
-  Button(text: String, on_click: msg)
+  Button(
+    /// The text displayed on the button.
+    text: String,
+    /// The message dispatched when the button is clicked.
+    on_click: msg,
+  )
 }
 
+/// Configuration for the dropdown's filter input and selectable options.
 pub type Dropdown(msg) {
   Dropdown(
+    /// The current text in the filter input.
     filter: String,
+    /// Ordered pairs of group titles and their option lists.
     options: List(#(String, List(DropdownOption(msg)))),
+    /// How the option groups are displayed.
     mode: DropdownMode,
+    /// Creates a message from the updated filter text.
     on_filter: fn(String) -> msg,
+    /// Creates a message from the key reported by a keydown event on the filter.
     on_keydown: fn(String) -> msg,
+    /// Creates a message from the clicked option's value.
     on_option_click: fn(String) -> msg,
   )
 }
 
+/// A selectable option in the dropdown.
 pub type DropdownOption(msg) {
-  DropdownOption(value: String, display: Element(msg), is_focused: Bool)
+  DropdownOption(
+    /// The option's identifier, used as its rendering key and click value.
+    value: String,
+    /// The content displayed for the option.
+    display: Element(msg),
+    /// Whether the option is highlighted for keyboard navigation.
+    is_focused: Bool,
+  )
 }
 
+/// Determines how the dropdown renders its option groups.
 pub type DropdownMode {
+  /// Displays non-empty groups with their headings.
   Grouped
+  /// Displays all options in a single list without group headings.
   Flat
 }
 
+/// Keyboard inputs relevant to navigating and selecting dropdown options.
 pub type NavKey {
+  /// The up arrow key, used to move focus to the previous option.
   ArrowUp
+  /// The down arrow key, used to move focus to the next option.
   ArrowDown
+  /// The Enter key, used to confirm the focused option.
   Enter
+  /// Any other key.
   Other
 }
 
+/// Calculates the next zero-based focused option index for a navigation key.
+/// Arrow keys wrap at either end. When no option is focused, `ArrowDown` moves
+/// to the first option and `ArrowUp` moves to the last. Other keys preserve
+/// the current focus.
+///
+/// Returns `None` when there are no options.
 pub fn calculate_next_focused_index(
   current_index: Option(Int),
   key: NavKey,
@@ -71,6 +116,40 @@ pub fn calculate_next_focused_index(
   })
 }
 
+/// Focuses the dropdown's filter input after rendering and before paint.
+/// The dropdown must be present in the DOM when the effect runs.
+pub fn focus_filter(id: String) -> Effect(msg) {
+  effect.before_paint(fn(_, _) {
+    let assert Ok(filter_elem) = document.query_selector("#" <> id <> " input")
+    browser_element.focus(filter_elem)
+  })
+}
+
+/// Scrolls to an option after rendering and before paint. The zero-based
+/// index refers to all rendered options in order, across any groups.
+pub fn scroll_to_option(id: String, index: Int) -> Effect(msg) {
+  effect.before_paint(fn(_, _) {
+    let option_elems =
+      document.query_selector_all("#" <> id <> " .options-container .dd-option")
+    let assert Ok(target_option_elem) = array.get(option_elems, index)
+    browser_element.scroll_into_view(target_option_elem)
+  })
+}
+
+/// Returns whether the element is the dropdown root or a descendant of it.
+/// Returns `Error(Nil)` if the dropdown cannot be found in the DOM.
+pub fn contains(
+  id: String,
+  element: browser_element.Element,
+) -> Result(Bool, Nil) {
+  id
+  |> document.get_element_by_id
+  |> result.map(browser_element.contains(_, element))
+}
+
+/// Renders the button and filterable dropdown using the supplied configuration
+/// and event handlers. The dropdown stays in the DOM and is hidden when
+/// `show_dropdown` is `False`.
 pub fn view(button_dropdown: ButtonDropdown(msg)) -> Element(msg) {
   html.div([attribute.class("relative"), attribute.id(button_dropdown.id)], [
     button(button_dropdown.button),
