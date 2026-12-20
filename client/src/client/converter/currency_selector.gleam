@@ -1,4 +1,5 @@
 import client/currency/collection.{type CurrencyCollection} as currency_collection
+import client/currency/filtering as currency_filtering
 import client/ui/button_dropdown.{
   type NavKey, ArrowDown, ArrowUp, Button, ButtonDropdown, Dropdown,
   DropdownOption, Enter, Flat, Grouped, Other,
@@ -8,11 +9,12 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import lustre/element.{type Element}
 import lustre/element/html
-import shared/currency.{type Currency, Crypto}
+import shared/currency.{type Currency}
 
 /// State of a currency selector, including the current selection, dropdown
-/// options, filter text and keyboard focus.
-pub type CurrencySelector {
+/// options, filter text and keyboard focus. The options exclude the selected
+/// currency's ID, and any focused index refers to an available option.
+pub opaque type CurrencySelector {
   CurrencySelector(
     /// The DOM ID of the selector element.
     id: String,
@@ -30,17 +32,22 @@ pub type CurrencySelector {
   )
 }
 
-/// Creates a closed selector with an empty filter, no options or keyboard
-/// focus, and a placeholder currency with ID `0` until a currency is selected.
-pub fn new(id: String) -> CurrencySelector {
+/// Creates a closed selector with the specified selected currency, an empty
+/// filter, default currency options excluding the selected ID, and no focus.
+pub fn new(
+  id: String,
+  selected_currency: Currency,
+  master_currency_list: List(Currency),
+) -> CurrencySelector {
   CurrencySelector(
     id:,
     show_dropdown: False,
     currency_filter: "",
     currencies: currency_collection.from_list([]),
-    selected_currency: Crypto(0, "", "", None),
+    selected_currency:,
     focused_index: None,
   )
+  |> with_filtered_currencies(master_currency_list, "")
 }
 
 /// Toggles the visibility of the dropdown.
@@ -48,17 +55,26 @@ pub fn with_toggled_dropdown(selector: CurrencySelector) -> CurrencySelector {
   CurrencySelector(..selector, show_dropdown: !selector.show_dropdown)
 }
 
-/// Replaces the selected currency, whose symbol is displayed on the button.
+/// Replaces the selected currency, refreshes the options using the current
+/// filter, and clears keyboard focus.
 pub fn with_selected_currency(
   selector: CurrencySelector,
   currency: Currency,
+  master_currency_list: List(Currency),
 ) -> CurrencySelector {
   CurrencySelector(..selector, selected_currency: currency)
+  |> with_filtered_currencies(master_currency_list, selector.currency_filter)
+  |> with_cleared_focus
+}
+
+/// Clears keyboard focus from the dropdown options.
+pub fn with_cleared_focus(selector: CurrencySelector) -> CurrencySelector {
+  with_focused_index(selector, None)
 }
 
 /// Sets the focused option by its zero-based index or clears focus with `None`.
 /// The index refers to the flattened currency collection.
-pub fn with_focused_index(
+fn with_focused_index(
   selector: CurrencySelector,
   focused_index: Option(Int),
 ) -> CurrencySelector {
@@ -66,30 +82,74 @@ pub fn with_focused_index(
 }
 
 /// Rebuilds the dropdown options from the master currency list, excluding the
-/// selected currency. Uses the default currency picker for an empty filter
-/// and the supplied matcher for non-empty text.
+/// selected currency by ID. Uses the default currency picker for an empty
+/// filter and case-insensitive currency matching for non-empty text.
 ///
 /// Stores the filter text and groups and sorts the resulting currencies.
-/// Preserves the current focused index.
+/// Clears focus when the filter text or the resulting options change.
 pub fn with_filtered_currencies(
   selector: CurrencySelector,
   master_currency_list: List(Currency),
   filter_text: String,
-  currency_matcher: fn(Currency, String) -> Bool,
-  default_currency_picker: fn(List(Currency)) -> List(Currency),
 ) -> CurrencySelector {
   let currencies =
     master_currency_list
-    |> list.filter(fn(currency) { currency != selector.selected_currency })
+    |> list.filter(fn(currency) { currency.id != selector.selected_currency.id })
     |> fn(currencies) {
       case filter_text {
-        "" -> default_currency_picker(currencies)
-        _ -> list.filter(currencies, currency_matcher(_, filter_text))
+        "" -> currency_filtering.get_default_currencies(currencies)
+        _ ->
+          list.filter(currencies, currency_filtering.currency_matches_filter(
+            _,
+            filter_text,
+          ))
       }
     }
     |> currency_collection.from_list
 
-  CurrencySelector(..selector, currency_filter: filter_text, currencies:)
+  let filter_changed = filter_text != selector.currency_filter
+  let options_changed = currencies != selector.currencies
+  let focused_index = case filter_changed || options_changed {
+    True -> None
+    False -> selector.focused_index
+  }
+
+  CurrencySelector(
+    ..selector,
+    currency_filter: filter_text,
+    currencies:,
+    focused_index:,
+  )
+}
+
+/// Returns the DOM ID of the selector element.
+pub fn get_id(selector: CurrencySelector) -> String {
+  selector.id
+}
+
+/// Returns whether the dropdown is visible.
+pub fn is_dropdown_visible(selector: CurrencySelector) -> Bool {
+  selector.show_dropdown
+}
+
+/// Returns the current currency filter text.
+pub fn get_currency_filter(selector: CurrencySelector) -> String {
+  selector.currency_filter
+}
+
+/// Returns the grouped and sorted options available in the dropdown.
+pub fn get_currencies(selector: CurrencySelector) -> CurrencyCollection {
+  selector.currencies
+}
+
+/// Returns the currency currently selected and displayed on the button.
+pub fn get_selected_currency(selector: CurrencySelector) -> Currency {
+  selector.selected_currency
+}
+
+/// Returns the zero-based index of the focused option, if any.
+pub fn get_focused_index(selector: CurrencySelector) -> Option(Int) {
+  selector.focused_index
 }
 
 /// Returns whether the dropdown contains any options, including default options
@@ -112,15 +172,13 @@ pub fn move_focus(selector: CurrencySelector, key: NavKey) -> CurrencySelector {
   )
 }
 
-/// Returns the focused currency, or `None` if no option is focused.
-/// Asserts that a present focused index resolves to a currency in the collection.
-pub fn focused_currency(selector: CurrencySelector) -> Option(Currency) {
-  selector.focused_index
-  |> option.map(fn(index) {
-    let assert Ok(currency) =
-      currency_collection.at_index(selector.currencies, index)
-    currency
-  })
+/// Returns the focused currency, or `Error(Nil)` if no option is focused or
+/// the focused index cannot be resolved.
+pub fn focused_currency(selector: CurrencySelector) -> Result(Currency, Nil) {
+  case selector.focused_index {
+    Some(index) -> currency_collection.at_index(selector.currencies, index)
+    None -> Error(Nil)
+  }
 }
 
 /// Renders the selected currency button and its dropdown, using flat options

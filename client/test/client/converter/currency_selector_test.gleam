@@ -1,132 +1,230 @@
-import client/converter/currency_selector
+import client/converter/currency_selector.{type CurrencySelector}
 import client/currency/collection as currency_collection
-import client/currency/filtering as currency_filtering
-import gleam/list
+import client/ui/button_dropdown.{ArrowDown, ArrowUp}
 import gleam/option.{None, Some}
-import shared/currency.{Crypto}
+import shared/currency.{type Currency, Crypto, Fiat}
 
 pub fn with_filtered_currencies_uses_defaults_when_filter_empty_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", Some(1))
+  let ethereum = Crypto(2, "Ethereum", "ETH", Some(2))
+  let tether = Crypto(3, "Tether", "USDT", Some(3))
+  let bnb = Crypto(4, "BNB", "BNB", Some(4))
+  let solana = Crypto(5, "Solana", "SOL", Some(5))
+  let usd_coin = Crypto(6, "USD Coin", "USDC", Some(6))
+  let ripple = Crypto(7, "Ripple", "XRP", Some(7))
+  let usd = Fiat(2781, "United States Dollar", "USD", "$")
+  let eur = Fiat(2790, "Euro", "EUR", "€")
   let master_currency_list = [
-    Crypto(1, "Bitcoin", "BTC", Some(1)),
-    Crypto(2, "Ethereum", "ETH", Some(2)),
-    Crypto(3, "Tether", "USDT", Some(3)),
-    Crypto(4, "BNB", "BNB", Some(4)),
-    Crypto(5, "Solana", "SOL", Some(5)),
-    Crypto(6, "USD Coin", "USDC", Some(6)),
+    ripple, usd_coin, solana, bnb, tether, ethereum, bitcoin, usd, eur,
   ]
+  let expected = [ethereum, tether, bnb, solana, usd_coin, usd]
 
-  // Dummy default picker that returns a predictable set
-  let dummy_default_picker = fn(_all_currencies) {
-    [
-      Crypto(1, "Bitcoin", "BTC", Some(1)),
-      Crypto(3, "Tether", "USDT", Some(3)),
-    ]
-  }
+  let initial = currency_selector.new("selector", bitcoin, master_currency_list)
 
-  let dummy_matcher = fn(_, _) {
-    panic as "should not be called with empty filter"
-  }
+  assert currency_selector.get_id(initial) == "selector"
+  assert currency_selector.get_selected_currency(initial) == bitcoin
+  assert !currency_selector.is_dropdown_visible(initial)
+  assert currency_selector.get_currency_filter(initial) == ""
+  assert currency_selector.get_focused_index(initial) == None
+  assert currency_selector.focused_currency(initial) == Error(Nil)
+  assert options(initial) == expected
 
   let result =
-    currency_selector.with_filtered_currencies(
-      currency_selector.new(""),
-      master_currency_list,
-      "",
-      dummy_matcher,
-      dummy_default_picker,
-    )
+    initial
+    |> currency_selector.with_filtered_currencies(master_currency_list, "ETH")
+    |> currency_selector.with_filtered_currencies(master_currency_list, "")
 
-  let currency_list = currency_collection.flatten(result.currencies)
-
-  assert list.length(currency_list) == 2
-  // Bitcoin
-  assert list.any(currency_list, fn(c) { c.id == 1 })
-  // Tether
-  assert list.any(currency_list, fn(c) { c.id == 3 })
-
-  assert result.currency_filter == ""
+  assert options(result) == expected
+  assert currency_selector.get_currency_filter(result) == ""
 }
 
 pub fn with_filtered_currencies_filters_by_text_when_provided_test() {
-  let master_currency_list = [
-    Crypto(1, "Bitcoin", "BTC", None),
-    Crypto(2, "Ethereum", "ETH", None),
-    Crypto(3, "Litecoin", "LTC", None),
-    Crypto(4, "Ripple", "XRP", None),
-  ]
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", None)
+  let ethereum = Crypto(2, "Ethereum", "ETH", None)
+  let litecoin = Crypto(3, "Litecoin", "LTC", None)
+  let ripple = Crypto(4, "Ripple", "XRP", None)
+  let master_currency_list = [bitcoin, ethereum, litecoin, ripple]
 
-  // Dummy matcher that only matches Bitcoin and Litecoin for our test filter
-  let dummy_matcher = fn(currency: currency.Currency, filter: String) {
-    case filter {
-      "test_filter" -> currency.id == 1 || currency.id == 3
-      _ -> False
-    }
-  }
-
-  let dummy_default_picker = fn(_) {
-    panic as "should not be called with non-empty filter"
-  }
-
-  // Set selected currency to Bitcoin (which would match our filter)
-  let target =
-    currency_selector.new("")
-    |> currency_selector.with_selected_currency(Crypto(
-      1,
-      "Bitcoin",
-      "BTC",
-      None,
-    ))
-
+  let target = currency_selector.new("", bitcoin, master_currency_list)
   let result =
     currency_selector.with_filtered_currencies(
       target,
       master_currency_list,
-      "test_filter",
-      dummy_matcher,
-      dummy_default_picker,
+      "CoIn",
     )
 
-  let currency_list = currency_collection.flatten(result.currencies)
+  assert options(result) == [litecoin]
+  assert currency_selector.get_currency_filter(result) == "CoIn"
+  assert currency_selector.has_matches(result)
 
-  // Only Litecoin matches the filter and is available for selection.
-  assert list.length(currency_list) == 1
-  assert list.any(currency_list, fn(c) { c.id == 3 })
-  assert !list.any(currency_list, fn(c) { c.id == 1 })
-  assert !list.any(currency_list, fn(c) { c.id == 2 })
-  assert !list.any(currency_list, fn(c) { c.id == 4 })
-
-  assert result.currency_filter == "test_filter"
+  let result =
+    currency_selector.with_filtered_currencies(
+      result,
+      master_currency_list,
+      "ltc",
+    )
+  assert options(result) == [litecoin]
 }
 
 pub fn with_filtered_currencies_excludes_selected_currency_test() {
-  let master_currency_list = [
-    Crypto(1, "Bitcoin", "BTC", None),
-    Crypto(2, "Ethereum", "ETH", None),
-    Crypto(3, "Litecoin", "LTC", None),
-  ]
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", None)
+  let updated_bitcoin = Crypto(1, "Bitcoin", "BTC", Some(1))
+  let ethereum = Crypto(2, "Ethereum", "ETH", None)
+  let litecoin = Crypto(3, "Litecoin", "LTC", None)
+  let master_currency_list = [updated_bitcoin, ethereum, litecoin]
 
-  let target =
-    currency_selector.new("")
-    |> currency_selector.with_selected_currency(Crypto(
-      1,
-      "Bitcoin",
-      "BTC",
-      None,
-    ))
+  let result =
+    currency_selector.new("", bitcoin, master_currency_list)
+    |> currency_selector.with_filtered_currencies(master_currency_list, "coin")
+
+  // The selected currency is excluded even when its metadata differs.
+  assert options(result) == [litecoin]
+  assert currency_selector.get_selected_currency(result) == bitcoin
+}
+
+pub fn with_selected_currency_refilters_and_clears_focus_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", Some(1))
+  let litecoin = Crypto(2, "Litecoin", "LTC", Some(2))
+  let bitcoin_cash = Crypto(3, "Bitcoin Cash", "BCH", Some(3))
+  let ethereum = Crypto(4, "Ethereum", "ETH", Some(4))
+  let master_currency_list = [bitcoin, litecoin, bitcoin_cash, ethereum]
+
+  let selector =
+    currency_selector.new("", bitcoin, master_currency_list)
+    |> currency_selector.with_filtered_currencies(master_currency_list, "coin")
+    |> currency_selector.move_focus(ArrowDown)
+
+  assert options(selector) == [litecoin, bitcoin_cash]
+  assert currency_selector.focused_currency(selector) == Ok(litecoin)
+
+  let same_selection =
+    currency_selector.with_selected_currency(
+      selector,
+      bitcoin,
+      master_currency_list,
+    )
+  assert options(same_selection) == options(selector)
+  assert currency_selector.get_focused_index(same_selection) == None
+
+  let selected =
+    currency_selector.with_selected_currency(
+      selector,
+      litecoin,
+      master_currency_list,
+    )
+
+  assert currency_selector.get_selected_currency(selected) == litecoin
+  assert currency_selector.get_currency_filter(selected) == "coin"
+  assert options(selected) == [bitcoin, bitcoin_cash]
+  assert currency_selector.get_focused_index(selected) == None
+  assert currency_selector.focused_currency(selected) == Error(Nil)
+}
+
+pub fn with_filtered_currencies_clears_focus_when_filter_text_changes_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", None)
+  let litecoin = Crypto(2, "Litecoin", "LTC", None)
+  let master_currency_list = [bitcoin, litecoin]
+
+  let selector =
+    currency_selector.new("", bitcoin, master_currency_list)
+    |> currency_selector.with_filtered_currencies(master_currency_list, "coin")
+    |> currency_selector.move_focus(ArrowDown)
+  assert currency_selector.focused_currency(selector) == Ok(litecoin)
 
   let result =
     currency_selector.with_filtered_currencies(
-      target,
+      selector,
       master_currency_list,
-      "coin",
-      currency_filtering.currency_matches_filter,
-      currency_filtering.get_default_currencies,
+      "COIN",
     )
+  assert options(result) == options(selector)
+  assert currency_selector.get_focused_index(result) == None
+  assert currency_selector.focused_currency(result) == Error(Nil)
+}
 
-  let currency_list = currency_collection.flatten(result.currencies)
+pub fn with_filtered_currencies_clears_focus_when_options_change_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", Some(1))
+  let ethereum = Crypto(2, "Ethereum", "ETH", Some(2))
+  let litecoin = Crypto(3, "Litecoin", "LTC", Some(3))
+  let master_currency_list = [bitcoin, ethereum, litecoin]
 
-  // Only Litecoin matches and is available (Bitcoin is selected).
-  assert list.length(currency_list) == 1
-  assert list.any(currency_list, fn(c) { c.id == 3 })
-  assert !list.any(currency_list, fn(c) { c.id == 1 })
+  let selector =
+    currency_selector.new("", bitcoin, master_currency_list)
+    |> currency_selector.move_focus(ArrowUp)
+  assert currency_selector.get_focused_index(selector) == Some(1)
+  assert currency_selector.focused_currency(selector) == Ok(litecoin)
+
+  // Shrinking the options invalidates the old index.
+  let smaller =
+    currency_selector.with_filtered_currencies(selector, [ethereum], "")
+  assert currency_selector.get_selected_currency(smaller) == bitcoin
+  assert options(smaller) == [ethereum]
+  assert currency_selector.get_focused_index(smaller) == None
+  assert currency_selector.focused_currency(smaller) == Error(Nil)
+
+  // Reordering the options also invalidates the previous focus.
+  let reranked_litecoin = Crypto(3, "Litecoin", "LTC", Some(1))
+  let reordered =
+    currency_selector.with_filtered_currencies(
+      selector,
+      [bitcoin, ethereum, reranked_litecoin],
+      "",
+    )
+  assert options(reordered) == [reranked_litecoin, ethereum]
+  assert currency_selector.get_focused_index(reordered) == None
+  assert currency_selector.focused_currency(reordered) == Error(Nil)
+}
+
+pub fn with_filtered_currencies_preserves_focus_when_options_are_unchanged_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", Some(1))
+  let ethereum = Crypto(2, "Ethereum", "ETH", Some(2))
+  let litecoin = Crypto(3, "Litecoin", "LTC", Some(3))
+  let selector =
+    currency_selector.new("", bitcoin, [bitcoin, ethereum, litecoin])
+    |> currency_selector.move_focus(ArrowUp)
+
+  let result =
+    currency_selector.with_filtered_currencies(
+      selector,
+      [litecoin, bitcoin, ethereum],
+      "",
+    )
+  assert result == selector
+  assert currency_selector.get_focused_index(result) == Some(1)
+  assert currency_selector.focused_currency(result) == Ok(litecoin)
+}
+
+pub fn move_focus_wraps_and_can_be_cleared_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", Some(1))
+  let ethereum = Crypto(2, "Ethereum", "ETH", Some(2))
+  let litecoin = Crypto(3, "Litecoin", "LTC", Some(3))
+  let selector =
+    currency_selector.new("", bitcoin, [bitcoin, ethereum, litecoin])
+
+  let first = currency_selector.move_focus(selector, ArrowDown)
+  assert currency_selector.focused_currency(first) == Ok(ethereum)
+  let last = currency_selector.move_focus(first, ArrowUp)
+  assert currency_selector.get_focused_index(last) == Some(1)
+  assert currency_selector.focused_currency(last) == Ok(litecoin)
+  let wrapped = currency_selector.move_focus(last, ArrowDown)
+  assert wrapped == first
+
+  let cleared = currency_selector.with_cleared_focus(wrapped)
+  assert cleared == selector
+  assert currency_selector.focused_currency(cleared) == Error(Nil)
+}
+
+pub fn move_focus_with_no_options_returns_no_focus_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", None)
+  let selector = currency_selector.new("", bitcoin, [bitcoin])
+
+  assert !currency_selector.has_matches(selector)
+  assert currency_selector.move_focus(selector, ArrowDown) == selector
+  assert currency_selector.move_focus(selector, ArrowUp) == selector
+  assert currency_selector.get_focused_index(selector) == None
+  assert currency_selector.focused_currency(selector) == Error(Nil)
+}
+
+fn options(selector: CurrencySelector) -> List(Currency) {
+  currency_collection.flatten(currency_selector.get_currencies(selector))
 }

@@ -3,7 +3,6 @@ import client/converter/amount_input.{
 }
 import client/converter/currency_selector.{type CurrencySelector}
 import client/converter/side.{type Side, Left, Right}
-import client/currency/filtering as currency_filtering
 import client/ui/auto_resize_input
 import client/ui/button_dropdown.{type NavKey, ArrowDown, ArrowUp, Enter, Other}
 import gleam/bool
@@ -88,26 +87,6 @@ pub fn new(
   selected_currency_ids: #(Int, Int),
   left_amount: String,
 ) -> Result(Converter, NewConverterError) {
-  let empty_converter = {
-    let empty_converter_input = fn(side) {
-      ConverterInput(
-        amount_input.new(),
-        currency_selector.new(
-          "currency-selector-" <> id <> "-" <> side.to_string(side),
-        ),
-      )
-    }
-
-    Converter(
-      id,
-      [],
-      #(empty_converter_input(Left), empty_converter_input(Right)),
-      None,
-      Left,
-      NotTracked,
-    )
-  }
-
   use <- bool.guard(list.is_empty(currencies), Error(EmptyCurrencyList))
 
   let find_currency = fn(id) {
@@ -118,10 +97,25 @@ pub fn new(
   use from_currency <- result.try(find_currency(selected_currency_ids.0))
   use to_currency <- result.try(find_currency(selected_currency_ids.1))
 
-  empty_converter
-  |> with_master_currency_list(currencies)
-  |> with_selected_currency(Left, from_currency)
-  |> with_selected_currency(Right, to_currency)
+  let new_input = fn(side, currency) {
+    ConverterInput(
+      amount_input.new(),
+      currency_selector.new(
+        "currency-selector-" <> id <> "-" <> side.to_string(side),
+        currency,
+        currencies,
+      ),
+    )
+  }
+
+  Converter(
+    id,
+    currencies,
+    #(new_input(Left, from_currency), new_input(Right, to_currency)),
+    None,
+    Left,
+    NotTracked,
+  )
   |> with_rate(None)
   |> with_amount(Left, left_amount)
   |> Ok
@@ -135,7 +129,9 @@ pub fn with_master_currency_list(
 ) -> Converter {
   let filter_currencies = fn(converter, side) {
     let filter_text =
-      get_converter_input(converter, side).currency_selector.currency_filter
+      currency_selector.get_currency_filter(
+        get_converter_input(converter, side).currency_selector,
+      )
 
     with_filtered_currencies(converter, side, filter_text)
   }
@@ -277,7 +273,9 @@ fn apply_rate(converter: Converter, rate: Option(PositiveFloat)) -> Converter {
 
       // Update only the opposite side’s amount_input field with the converted value
       let currency =
-        get_converter_input(converter, opposite_side).currency_selector.selected_currency
+        currency_selector.get_selected_currency(
+          get_converter_input(converter, opposite_side).currency_selector,
+        )
 
       map_amount_input(converter, opposite_side, fn(input) {
         input
@@ -331,7 +329,7 @@ pub fn with_amount(
   let amount =
     amount_input.with_amount(
       edited_input.amount_input,
-      edited_input.currency_selector.selected_currency,
+      currency_selector.get_selected_currency(edited_input.currency_selector),
       raw_amount,
     )
   apply_amount(converter, side, amount)
@@ -349,7 +347,9 @@ fn apply_amount(
   let converter = case amount_input.get_parsed(amount), converter.rate {
     Some(parsed), Some(rate) -> {
       let currency =
-        get_converter_input(converter, opposite_side).currency_selector.selected_currency
+        currency_selector.get_selected_currency(
+          get_converter_input(converter, opposite_side).currency_selector,
+        )
       let converted = convert_amount(parsed, rate, side)
 
       map_amount_input(
@@ -413,7 +413,11 @@ pub fn with_selected_currency(
     map_currency_selector(
       converter,
       side,
-      currency_selector.with_selected_currency(_, currency),
+      currency_selector.with_selected_currency(
+        _,
+        currency,
+        converter.master_currency_list,
+      ),
     )
   case changed {
     True -> waiting_for_rate(converter)
@@ -421,17 +425,9 @@ pub fn with_selected_currency(
   }
 }
 
-/// Updates the specified currency selector's focused option. The index is
-/// zero-based, and `None` clears focus.
-fn with_focused_index(
-  converter: Converter,
-  side: Side,
-  index: Option(Int),
-) -> Converter {
-  map_currency_selector(converter, side, currency_selector.with_focused_index(
-    _,
-    index,
-  ))
+/// Clears keyboard focus in the specified currency selector.
+fn with_cleared_focus(converter: Converter, side: Side) -> Converter {
+  map_currency_selector(converter, side, currency_selector.with_cleared_focus)
 }
 
 /// Rebuilds the options of the specified currency selector using the master
@@ -446,8 +442,6 @@ fn with_filtered_currencies(
       selector,
       converter.master_currency_list,
       filter_text,
-      currency_filtering.currency_matches_filter,
-      currency_filtering.get_default_currencies,
     )
   })
 }
@@ -532,7 +526,9 @@ pub fn get_converter_input(converter: Converter, side: Side) -> ConverterInput {
 
 /// Returns the ID of the currency selected on the specified side.
 pub fn get_selected_currency_id(converter: Converter, side: Side) -> Int {
-  get_converter_input(converter, side).currency_selector.selected_currency.id
+  currency_selector.get_selected_currency(
+    get_converter_input(converter, side).currency_selector,
+  ).id
 }
 
 /// Returns the current parsed amount on the specified side, if available.
@@ -547,11 +543,10 @@ pub fn get_parsed_amount(
 /// Builds a rate request from the selected left currency to the selected right
 /// currency, regardless of which side was last edited.
 pub fn to_rate_request(converter: Converter) -> RateRequest {
-  let from =
-    get_converter_input(converter, Left).currency_selector.selected_currency
-  let to =
-    get_converter_input(converter, Right).currency_selector.selected_currency
-  RateRequest(from.id, to.id)
+  RateRequest(
+    get_selected_currency_id(converter, Left),
+    get_selected_currency_id(converter, Right),
+  )
 }
 
 /// Returns whether either amount input has a draft awaiting a commit.
@@ -679,12 +674,14 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
     UserClickedCurrencySelector(side) -> {
       let converter =
         with_filtered_currencies(converter, side, "")
-        |> with_focused_index(side, None)
+        |> with_cleared_focus(side)
         |> with_toggled_dropdown(side)
 
       let effect = {
         let dropdown_visible =
-          get_converter_input(converter, side).currency_selector.show_dropdown
+          currency_selector.is_dropdown_visible(
+            get_converter_input(converter, side).currency_selector,
+          )
         case dropdown_visible {
           True -> FocusOnCurrencyFilter(side)
           False -> NoEffect
@@ -719,7 +716,9 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
             ))
 
           let focused_index =
-            get_converter_input(converter, side).currency_selector.focused_index
+            currency_selector.get_focused_index(
+              get_converter_input(converter, side).currency_selector,
+            )
 
           let effect = case focused_index {
             None -> NoEffect
@@ -732,7 +731,7 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
         Enter -> {
           let selector = get_converter_input(converter, side).currency_selector
           case currency_selector.focused_currency(selector) {
-            Some(currency) -> {
+            Ok(currency) -> {
               let converter =
                 converter
                 |> with_selected_currency(side, currency)
@@ -740,7 +739,7 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
 
               #(converter, RequestRate)
             }
-            None -> #(converter, NoEffect)
+            Error(Nil) -> #(converter, NoEffect)
           }
         }
 

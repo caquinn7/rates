@@ -3,6 +3,7 @@ import client/converter.{
   ScheduleAmountCommit, UserBlurredAmount, UserEnteredAmount, UserFocusedAmount,
 }
 import client/converter/amount_input.{type AmountInput}
+import client/converter/currency_selector
 import client/converter/side.{type Side, Left, Right}
 import client/currency/formatting
 import client/currency/parsing
@@ -856,7 +857,7 @@ fn assert_calculated_display(converter: Converter, side: Side) -> Nil {
   let assert Some(amount) = amount_input.get_parsed(input.amount_input)
   assert amount_input.get_display_text(input.amount_input)
     == formatting.format_currency_amount(
-      input.currency_selector.selected_currency,
+      currency_selector.get_selected_currency(input.currency_selector),
       amount,
     )
   assert amount_input.get_entered_text(input.amount_input) == None

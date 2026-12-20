@@ -6,6 +6,7 @@ import client/converter.{
   UserPressedKeyInCurrencySelector, Waiting,
 }
 import client/converter/amount_input.{Decreased, Increased, NoChange}
+import client/converter/currency_selector
 import client/converter/side.{Left, Right}
 import client/currency/collection as currency_collection
 import client/currency/formatting as currency_formatting
@@ -64,13 +65,25 @@ pub fn new_returns_ok_with_valid_inputs_test() {
   assert converter.get_id(converter) == "my-converter"
   assert converter.get_last_edited(converter) == Left
 
-  assert left_currency_selector.id == "currency-selector-my-converter-left"
-  assert right_currency_selector.id == "currency-selector-my-converter-right"
+  assert currency_selector.get_id(left_currency_selector)
+    == "currency-selector-my-converter-left"
+  assert currency_selector.get_id(right_currency_selector)
+    == "currency-selector-my-converter-right"
 
   assert converter.get_master_currency_list(converter) == currencies
 
-  assert left_currency_selector.selected_currency.id == 1
-  assert right_currency_selector.selected_currency.id == 2
+  assert currency_selector.get_selected_currency(left_currency_selector).id == 1
+  assert currency_selector.get_selected_currency(right_currency_selector).id
+    == 2
+
+  assert currency_collection.flatten(currency_selector.get_currencies(
+      left_currency_selector,
+    ))
+    == [Crypto(2, "ETH", "Ethereum", None)]
+  assert currency_collection.flatten(currency_selector.get_currencies(
+      right_currency_selector,
+    ))
+    == [Crypto(1, "BTC", "Bitcoin", None)]
 
   assert converter.get_rate(converter) == None
   assert converter.get_rate_status(converter) == NotTracked
@@ -127,9 +140,13 @@ pub fn with_master_currency_list_refilters_both_sides_test() {
 
   // Both sides should have been re-filtered using the updated list.
   let left_currencies =
-    converter.get_converter_input(result, Left).currency_selector.currencies
+    currency_selector.get_currencies(
+      converter.get_converter_input(result, Left).currency_selector,
+    )
   let right_currencies =
-    converter.get_converter_input(result, Right).currency_selector.currencies
+    currency_selector.get_currencies(
+      converter.get_converter_input(result, Right).currency_selector,
+    )
 
   assert currency_collection.flatten(left_currencies)
     == [
@@ -142,16 +159,53 @@ pub fn with_master_currency_list_refilters_both_sides_test() {
     ]
 
   // Filter text should be preserved
-  assert converter.get_converter_input(result, Left).currency_selector.currency_filter
+  assert currency_selector.get_currency_filter(
+      converter.get_converter_input(result, Left).currency_selector,
+    )
     == "bit"
-  assert converter.get_converter_input(result, Right).currency_selector.currency_filter
+  assert currency_selector.get_currency_filter(
+      converter.get_converter_input(result, Right).currency_selector,
+    )
     == ""
 
   // Selected currencies should be preserved
-  assert converter.get_converter_input(result, Left).currency_selector.selected_currency.id
+  assert currency_selector.get_selected_currency(
+      converter.get_converter_input(result, Left).currency_selector,
+    ).id
     == 4
-  assert converter.get_converter_input(result, Right).currency_selector.selected_currency.id
+  assert currency_selector.get_selected_currency(
+      converter.get_converter_input(result, Right).currency_selector,
+    ).id
     == 2
+}
+
+pub fn with_master_currency_list_clears_focus_before_enter_test() {
+  let #(opened, _) =
+    converter.update(empty_converter(), UserClickedCurrencySelector(Left))
+  let #(focused, effect) =
+    converter.update(opened, UserPressedKeyInCurrencySelector(Left, ArrowUp))
+  assert effect == ScrollToOption(Left, 1)
+
+  assert converter.with_master_currency_list(
+      focused,
+      converter.get_master_currency_list(focused),
+    )
+    == focused
+
+  let refreshed =
+    converter.with_master_currency_list(focused, [
+      Crypto(1, "Bitcoin", "BTC", Some(1)),
+      Crypto(3, "Litecoin", "LTC", Some(3)),
+    ])
+  let selector =
+    converter.get_converter_input(refreshed, Left).currency_selector
+  assert currency_selector.get_focused_index(selector) == None
+  assert currency_selector.is_dropdown_visible(selector)
+
+  let #(result, effect) =
+    converter.update(refreshed, UserPressedKeyInCurrencySelector(Left, Enter))
+  assert result == refreshed
+  assert effect == NoEffect
 }
 
 // loading indicator
@@ -582,7 +636,7 @@ pub fn with_amount_successful_parse_with_rate_left_to_right_test() {
   let expected_converted_amount = non_negative_float.from_float_unsafe(250.0)
   let expected_display =
     currency_formatting.format_currency_amount(
-      right_input.currency_selector.selected_currency,
+      currency_selector.get_selected_currency(right_input.currency_selector),
       expected_converted_amount,
     )
 
@@ -617,7 +671,7 @@ pub fn with_amount_successful_parse_with_rate_right_to_left_test() {
   let expected_converted_amount = non_negative_float.from_float_unsafe(50.0)
   let expected_display =
     currency_formatting.format_currency_amount(
-      left_input.currency_selector.selected_currency,
+      currency_selector.get_selected_currency(left_input.currency_selector),
       expected_converted_amount,
     )
 
@@ -755,7 +809,7 @@ pub fn with_amount_zero_input_converts_correctly_test() {
   let expected_converted_amount = non_negative_float.from_float_unsafe(0.0)
   let expected_display =
     currency_formatting.format_currency_amount(
-      right_input.currency_selector.selected_currency,
+      currency_selector.get_selected_currency(right_input.currency_selector),
       expected_converted_amount,
     )
 
@@ -900,10 +954,16 @@ pub fn with_amount_handles_multiple_commas_test() {
 pub fn with_toggled_dropdown_toggles_dropdown_visibility_from_false_to_true_test() {
   let result = converter.with_toggled_dropdown(empty_converter(), Left)
 
-  assert converter.get_converter_input(result, Left).currency_selector.show_dropdown
+  assert currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result, Left).currency_selector,
+  )
 
-  assert converter.get_converter_input(result, Left).currency_selector.show_dropdown
-  assert !converter.get_converter_input(result, Right).currency_selector.show_dropdown
+  assert currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result, Left).currency_selector,
+  )
+  assert !currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result, Right).currency_selector,
+  )
 }
 
 pub fn with_toggled_dropdown_toggles_dropdown_visibility_from_true_to_false_test() {
@@ -914,8 +974,12 @@ pub fn with_toggled_dropdown_toggles_dropdown_visibility_from_true_to_false_test
 
   let result = converter.with_toggled_dropdown(target, Left)
 
-  assert !converter.get_converter_input(result, Left).currency_selector.show_dropdown
-  assert converter.get_converter_input(result, Right).currency_selector.show_dropdown
+  assert !currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result, Left).currency_selector,
+  )
+  assert currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result, Right).currency_selector,
+  )
 }
 
 // with_selected_currency
@@ -926,7 +990,9 @@ pub fn with_selected_currency_sets_selected_currency_test() {
   let result =
     converter.with_selected_currency(empty_converter(), Left, selected_currency)
 
-  assert converter.get_converter_input(result, Left).currency_selector.selected_currency
+  assert currency_selector.get_selected_currency(
+      converter.get_converter_input(result, Left).currency_selector,
+    )
     == selected_currency
 
   assert converter.get_converter_input(result, Right)
@@ -943,7 +1009,9 @@ pub fn update_user_pressed_key_arrow_down_moves_to_next_focused_index_test() {
   let #(result, effect) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
 
-  assert converter.get_converter_input(result, Left).currency_selector.focused_index
+  assert currency_selector.get_focused_index(
+      converter.get_converter_input(result, Left).currency_selector,
+    )
     == Some(1)
   assert effect == ScrollToOption(Left, 1)
 }
@@ -956,10 +1024,13 @@ pub fn get_converter_input_returns_correct_side_test() {
   let left = converter.get_converter_input(target, Left)
   let right = converter.get_converter_input(target, Right)
 
-  assert left.currency_selector.id == "currency-selector-test-left"
-  assert right.currency_selector.id == "currency-selector-test-right"
-  assert left.currency_selector.selected_currency.id == 3
-  assert right.currency_selector.selected_currency.id == 2
+  assert currency_selector.get_id(left.currency_selector)
+    == "currency-selector-test-left"
+  assert currency_selector.get_id(right.currency_selector)
+    == "currency-selector-test-right"
+  assert currency_selector.get_selected_currency(left.currency_selector).id == 3
+  assert currency_selector.get_selected_currency(right.currency_selector).id
+    == 2
 }
 
 // to_rate_request
@@ -1045,7 +1116,9 @@ pub fn update_user_clicked_currency_selector_resets_filter_to_empty_test() {
     converter.update(target, UserClickedCurrencySelector(Left))
 
   // Filter should be reset to empty string
-  assert converter.get_converter_input(result_converter, Left).currency_selector.currency_filter
+  assert currency_selector.get_currency_filter(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
     == ""
 }
 
@@ -1054,14 +1127,18 @@ pub fn update_user_clicked_currency_selector_resets_focused_index_test() {
     converter.update(empty_converter(), UserClickedCurrencySelector(Left))
   let #(target, _) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
-  assert converter.get_converter_input(target, Left).currency_selector.focused_index
+  assert currency_selector.get_focused_index(
+      converter.get_converter_input(target, Left).currency_selector,
+    )
     == Some(0)
 
   let #(result_converter, _) =
     converter.update(target, UserClickedCurrencySelector(Left))
 
   // Focused index should be reset to None
-  assert converter.get_converter_input(result_converter, Left).currency_selector.focused_index
+  assert currency_selector.get_focused_index(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
     == None
 }
 
@@ -1073,7 +1150,9 @@ pub fn update_user_clicked_currency_selector_toggles_dropdown_test() {
     converter.update(target, UserClickedCurrencySelector(Left))
 
   // Dropdown should now be open
-  assert converter.get_converter_input(result_converter, Left).currency_selector.show_dropdown
+  assert currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result_converter, Left).currency_selector,
+  )
 }
 
 pub fn update_user_clicked_currency_selector_returns_focus_effect_when_opening_test() {
@@ -1091,7 +1170,9 @@ pub fn update_user_clicked_currency_selector_returns_no_effect_when_closing_test
     converter.update(target, UserClickedCurrencySelector(Left))
 
   // Dropdown should now be closed
-  assert !converter.get_converter_input(result_converter, Left).currency_selector.show_dropdown
+  assert !currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result_converter, Left).currency_selector,
+  )
 
   // Should return NoEffect when closing dropdown
   assert effect == NoEffect
@@ -1106,7 +1187,9 @@ pub fn update_user_filtered_currencies_updates_filter_text_test() {
     converter.update(target, UserFilteredCurrencies(Left, "bit"))
 
   // Filter text should be updated
-  assert converter.get_converter_input(result_converter, Left).currency_selector.currency_filter
+  assert currency_selector.get_currency_filter(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
     == "bit"
 }
 
@@ -1118,7 +1201,9 @@ pub fn update_user_filtered_currencies_returns_no_effect_when_currencies_match_t
 
   // Should have matching currencies (Bitcoin matches "bit")
   let currencies =
-    converter.get_converter_input(result_converter, Left).currency_selector.currencies
+    currency_selector.get_currencies(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
 
   let currency_list = currency_collection.flatten(currencies)
   assert !list.is_empty(currency_list)
@@ -1135,7 +1220,9 @@ pub fn update_user_filtered_currencies_returns_request_currencies_when_no_match_
 
   // Should have no matching currencies
   let currencies =
-    converter.get_converter_input(result_converter, Left).currency_selector.currencies
+    currency_selector.get_currencies(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
 
   let currency_list = currency_collection.flatten(currencies)
   assert list.is_empty(currency_list)
@@ -1161,13 +1248,37 @@ pub fn update_user_filtered_currencies_excludes_selected_currency_test() {
 
   // Bitcoin should be excluded even though it matches "bit" because it's selected
   let currencies =
-    converter.get_converter_input(result_converter, Left).currency_selector.currencies
+    currency_selector.get_currencies(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
 
   let currency_list = currency_collection.flatten(currencies)
   assert list.is_empty(currency_list)
 
   // Should return RequestCurrencies because no currencies are available after excluding selected
   assert effect == RequestCurrencies("bit")
+}
+
+pub fn update_user_filtered_currencies_clears_focus_before_enter_test() {
+  let #(opened, _) =
+    converter.update(empty_converter(), UserClickedCurrencySelector(Left))
+  let #(focused, effect) =
+    converter.update(opened, UserPressedKeyInCurrencySelector(Left, ArrowUp))
+  assert effect == ScrollToOption(Left, 1)
+
+  list.each(["bit", "nonexistent"], fn(filter_text) {
+    let #(filtered, _) =
+      converter.update(focused, UserFilteredCurrencies(Left, filter_text))
+    let selector =
+      converter.get_converter_input(filtered, Left).currency_selector
+    assert currency_selector.get_focused_index(selector) == None
+    assert currency_selector.is_dropdown_visible(selector)
+
+    let #(result, effect) =
+      converter.update(filtered, UserPressedKeyInCurrencySelector(Left, Enter))
+    assert result == filtered
+    assert effect == NoEffect
+  })
 }
 
 // update - UserPressedKeyInCurrencySelector
@@ -1180,7 +1291,9 @@ pub fn update_user_pressed_key_arrow_down_updates_focused_index_test() {
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
 
   let focused_index =
-    converter.get_converter_input(result_converter, Left).currency_selector.focused_index
+    currency_selector.get_focused_index(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
 
   // First item should be focused
   assert focused_index == Some(0)
@@ -1196,7 +1309,9 @@ pub fn update_user_pressed_key_arrow_up_updates_focused_index_test() {
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
   let #(target, _) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
-  assert converter.get_converter_input(target, Left).currency_selector.focused_index
+  assert currency_selector.get_focused_index(
+      converter.get_converter_input(target, Left).currency_selector,
+    )
     == Some(1)
 
   let #(result_converter, effect) =
@@ -1204,7 +1319,9 @@ pub fn update_user_pressed_key_arrow_up_updates_focused_index_test() {
 
   // Should move focus to first item
   let focused_index =
-    converter.get_converter_input(result_converter, Left).currency_selector.focused_index
+    currency_selector.get_focused_index(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
 
   assert focused_index == Some(0)
 
@@ -1218,18 +1335,24 @@ pub fn update_user_pressed_key_enter_selects_focused_currency_test() {
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
   let #(target, _) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
-  assert converter.get_converter_input(target, Left).currency_selector.focused_index
+  assert currency_selector.get_focused_index(
+      converter.get_converter_input(target, Left).currency_selector,
+    )
     == Some(1)
 
   let #(result_converter, effect) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, Enter))
 
   // Should select the focused currency (Ethereum)
-  assert converter.get_converter_input(result_converter, Left).currency_selector.selected_currency.id
+  assert currency_selector.get_selected_currency(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    ).id
     == 2
 
   // Should close the dropdown
-  assert !converter.get_converter_input(result_converter, Left).currency_selector.show_dropdown
+  assert !currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result_converter, Left).currency_selector,
+  )
 
   assert effect == RequestRate
 }
@@ -1253,11 +1376,15 @@ pub fn update_user_pressed_key_enter_with_no_focus_returns_no_effect_test() {
     converter.update(target, UserPressedKeyInCurrencySelector(Left, Enter))
 
   // Should not change selected currency
-  assert converter.get_converter_input(result_converter, Left).currency_selector.selected_currency
+  assert currency_selector.get_selected_currency(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
     == original_currency
 
   // Should not change dropdown state
-  assert converter.get_converter_input(result_converter, Left).currency_selector.show_dropdown
+  assert currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result_converter, Left).currency_selector,
+  )
 
   // Should return NoEffect when no currency is focused (nothing changed)
   assert effect == NoEffect
@@ -1287,7 +1414,9 @@ pub fn update_user_pressed_key_navigation_with_empty_list_returns_no_effect_test
 
   // Should not set any focused index (still None)
   let focused_index =
-    converter.get_converter_input(result_converter, Left).currency_selector.focused_index
+    currency_selector.get_focused_index(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
 
   assert focused_index == None
 
@@ -1307,7 +1436,9 @@ pub fn update_user_selected_currency_calls_with_selected_currency_test() {
     )
 
   // Should call with_selected_currency and update the selected currency
-  assert converter.get_converter_input(result_converter, Left).currency_selector.selected_currency
+  assert currency_selector.get_selected_currency(
+      converter.get_converter_input(result_converter, Left).currency_selector,
+    )
     == new_currency
 
   assert effect == RequestRate
@@ -1326,10 +1457,14 @@ pub fn update_user_selected_currency_toggles_dropdown_test() {
     )
 
   // Dropdown should be closed after selection
-  assert !converter.get_converter_input(result_converter, Left).currency_selector.show_dropdown
+  assert !currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result_converter, Left).currency_selector,
+  )
 
   // Right side dropdown should be unchanged
-  assert !converter.get_converter_input(result_converter, Right).currency_selector.show_dropdown
+  assert !currency_selector.is_dropdown_visible(
+    converter.get_converter_input(result_converter, Right).currency_selector,
+  )
 }
 
 pub fn update_user_selected_currency_returns_request_rate_effect_test() {

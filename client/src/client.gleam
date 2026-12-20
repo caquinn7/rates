@@ -4,6 +4,7 @@ import client/browser/event as browser_event
 import client/browser/history
 import client/browser/window
 import client/converter.{type Converter}
+import client/converter/currency_selector
 import client/converter/side.{type Side, Left, Right}
 import client/network/http_client
 import client/network/websocket_client
@@ -353,7 +354,9 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
               converter.FocusOnCurrencyFilter(side) ->
                 effect.before_paint(fn(_, _) {
                   let currency_selector_id =
-                    converter.get_converter_input(converter, side).currency_selector.id
+                    currency_selector.get_id(
+                      converter.get_converter_input(converter, side).currency_selector,
+                    )
 
                   let assert Ok(filter_elem) =
                     document.query_selector(
@@ -366,7 +369,9 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
               converter.ScrollToOption(side, index) ->
                 effect.before_paint(fn(_, _) {
                   let currency_selector_id =
-                    converter.get_converter_input(converter, side).currency_selector.id
+                    currency_selector.get_id(
+                      converter.get_converter_input(converter, side).currency_selector,
+                    )
 
                   let option_elems =
                     document.query_selector_all(
@@ -387,11 +392,6 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 
               converter.RequestRate -> {
                 case model.socket {
-                  None -> {
-                    echo "could not request rate. socket not initialized."
-                    effect.none()
-                  }
-
                   Some(socket) ->
                     websocket_client.subscribe_to_rate(
                       socket,
@@ -400,6 +400,10 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
                       )),
                       converter.to_rate_request(converter),
                     )
+                  None -> {
+                    echo "could not request rate. socket not initialized."
+                    effect.none()
+                  }
                 }
               }
             }
@@ -493,12 +497,11 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         let currency_selector =
           converter.get_converter_input(converter, side).currency_selector
 
-        let currency_selector_id = currency_selector.id
-        let dropdown_visible = currency_selector.show_dropdown
+        let currency_selector_id = currency_selector.get_id(currency_selector)
+        let dropdown_visible =
+          currency_selector.is_dropdown_visible(currency_selector)
 
         case document.get_element_by_id(currency_selector_id) {
-          Error(_) -> converter
-
           Ok(currency_selector_elem) -> {
             let clicked_outside_dropdown =
               !browser_element.contains(currency_selector_elem, clicked_elem)
@@ -509,6 +512,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
               True -> converter.with_toggled_dropdown(converter, side)
             }
           }
+          Error(_) -> converter
         }
       }
 
