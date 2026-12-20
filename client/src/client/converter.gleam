@@ -90,7 +90,7 @@ pub fn new(
   let empty_converter = {
     let empty_converter_input = fn(side) {
       ConverterInput(
-        amount_input.new("", None, None),
+        amount_input.new(),
         currency_selector.new(
           "currency-selector-" <> id <> "-" <> side.to_string(side),
         ),
@@ -210,7 +210,7 @@ fn clear_calculated_amount(converter: Converter) -> Converter {
   map_amount_input(
     converter,
     side.opposite_side(converter.last_edited),
-    amount_input.with_unparsed_amount(_, ""),
+    amount_input.with_cleared_amount,
   )
 }
 
@@ -225,8 +225,7 @@ fn apply_rate(converter: Converter, rate: Option(PositiveFloat)) -> Converter {
   let opposite_side = side.opposite_side(edited_side)
 
   // Try to get the parsed amount from the side the user last edited
-  let edited_side_parsed_amount =
-    get_converter_input(converter, edited_side).amount_input.parsed
+  let edited_side_parsed_amount = get_parsed_amount(converter, edited_side)
 
   use <- bool.guard(
     has_pending_amount_edit(converter),
@@ -237,11 +236,11 @@ fn apply_rate(converter: Converter, rate: Option(PositiveFloat)) -> Converter {
   let converter = case rate, edited_side_parsed_amount {
     None, Some(_) -> {
       // Rate is None but user has entered an amount, show "price not tracked" on opposite side
-      map_amount_input(converter, opposite_side, fn(input) {
-        input
-        |> amount_input.with_unparsed_amount("price not tracked")
-        |> amount_input.with_border_color(None)
-      })
+      map_amount_input(
+        converter,
+        opposite_side,
+        amount_input.with_untracked_price,
+      )
     }
 
     None, None | Some(_), None -> converter
@@ -310,11 +309,19 @@ pub fn with_amount(
       edited_input.currency_selector.selected_currency,
       raw_amount,
     )
+  apply_amount(converter, side, amount)
+}
+
+fn apply_amount(
+  converter: Converter,
+  side: Side,
+  amount: AmountInput,
+) -> Converter {
   let converter = map_amount_input(converter, side, fn(_) { amount })
   let opposite_side = side.opposite_side(side)
 
   // Calculate the opposite field when both the entered amount and rate exist.
-  let converter = case amount.parsed, converter.rate {
+  let converter = case amount_input.get_parsed(amount), converter.rate {
     Some(parsed), Some(rate) -> {
       let currency =
         get_converter_input(converter, opposite_side).currency_selector.selected_currency
@@ -330,7 +337,7 @@ pub fn with_amount(
       map_amount_input(
         converter,
         opposite_side,
-        amount_input.with_unparsed_amount(_, ""),
+        amount_input.with_cleared_amount,
       )
   }
 
@@ -485,7 +492,7 @@ pub fn get_parsed_amount(
   converter: Converter,
   side: Side,
 ) -> Option(NonNegativeFloat) {
-  get_converter_input(converter, side).amount_input.parsed
+  amount_input.get_parsed(get_converter_input(converter, side).amount_input)
 }
 
 /// Builds a rate request from the selected left currency to the selected right
@@ -507,28 +514,18 @@ pub fn has_pending_amount_edit(converter: Converter) -> Bool {
   })
 }
 
-fn commit_amount_edit(
-  converter: Converter,
-  side: Side,
-  text: String,
-) -> Converter {
-  converter
-  |> with_amount(side, text)
-  |> map_amount_input(side, amount_input.with_entered_text(_, text))
-}
-
 fn finish_amount_edit(
   converter: Converter,
   side: Side,
   text: String,
 ) -> #(Converter, Bool) {
   let amount = get_converter_input(converter, side).amount_input
-  let changed = amount_input.should_commit_on_finish(amount, text)
-  let converter = case changed {
-    True -> commit_amount_edit(converter, side, text)
-    False -> converter
+  let #(amount, committed) = amount_input.finish_edit(amount, text)
+  let converter = case committed {
+    True -> apply_amount(converter, side, amount)
+    False -> map_amount_input(converter, side, fn(_) { amount })
   }
-  #(map_amount_input(converter, side, amount_input.with_finished_edit), changed)
+  #(converter, committed)
 }
 
 fn finish_amount_edits(converter: Converter) -> Converter {
@@ -601,11 +598,11 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
     UserEnteredAmount(side, input_event) -> {
       let amount = get_converter_input(converter, side).amount_input
       case amount_input.update_draft(amount, input_event) {
-        Some(amount) -> {
+        Some(#(amount, revision)) -> {
           let converter = map_amount_input(converter, side, fn(_) { amount })
           #(
             Converter(..converter, last_edited: side),
-            ScheduleAmountCommit(side, amount.revision),
+            ScheduleAmountCommit(side, revision),
           )
         }
         None -> #(converter, NoEffect)
@@ -624,15 +621,11 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
 
     AmountCommitDue(side, revision) -> {
       let amount = get_converter_input(converter, side).amount_input
-      case amount_input.get_pending_draft(amount, revision) {
-        Some(draft) -> {
-          let converter =
-            converter
-            |> commit_amount_edit(side, draft)
-            |> map_amount_input(side, amount_input.with_committed_edit)
-
-          #(converter, AmountCommitted)
-        }
+      case amount_input.commit_pending_edit(amount, revision) {
+        Some(amount) -> #(
+          apply_amount(converter, side, amount),
+          AmountCommitted,
+        )
         None -> #(converter, NoEffect)
       }
     }

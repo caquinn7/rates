@@ -109,7 +109,8 @@ pub fn failure_before_the_first_rate_preserves_the_entered_amount_test() {
   assert failed_bitcoin.rate == None
   assert failed_bitcoin.rate_status == Failed(CurrencyNotFound(bitcoin_id))
   assert_parsed_amount(failed_bitcoin, Left, 10.0)
-  assert amount_input(failed_bitcoin, Right).display_text == ""
+  assert amount_input.get_display_text(amount_input(failed_bitcoin, Right))
+    == ""
 
   let rendered_converter = failed_bitcoin |> converter.view |> element.to_string
   assert string.contains(
@@ -165,7 +166,7 @@ pub fn missing_price_clears_the_error_and_shows_price_not_tracked_test() {
   let assert [untracked_bitcoin, _] = updated_model.converters
 
   assert untracked_bitcoin.rate_status == NotTracked
-  assert amount_input(untracked_bitcoin, Right).display_text
+  assert amount_input.get_display_text(amount_input(untracked_bitcoin, Right))
     == "price not tracked"
 }
 
@@ -227,7 +228,11 @@ pub fn changing_currency_clears_rate_and_error_and_invalidates_edit_timer_test()
     assert changed_converter.rate_status == Waiting(0, False)
     assert changed_converter.last_edited == edited_side
     assert_parsed_amount(changed_converter, edited_side, 123.0)
-    assert amount_input(changed_converter, calculated_side).display_text == ""
+    assert amount_input.get_display_text(amount_input(
+        changed_converter,
+        calculated_side,
+      ))
+      == ""
 
     let outdated_timer = converter.AmountCommitDue(edited_side, revision)
     assert converter.update(changed_converter, outdated_timer)
@@ -334,7 +339,8 @@ fn enter_pending_amount(
   edited_side: Side,
   draft: String,
 ) -> #(Converter, Int) {
-  let displayed_amount = amount_input(target, edited_side).display_text
+  let displayed_amount =
+    amount_input.get_display_text(amount_input(target, edited_side))
   let #(focused, _) =
     converter.update(
       target,
@@ -353,7 +359,7 @@ fn amount_input(target: Converter, side: Side) -> AmountInput {
 }
 
 fn assert_parsed_amount(target: Converter, side: Side, expected: Float) -> Nil {
-  assert amount_input(target, side).parsed
+  assert amount_input.get_parsed(amount_input(target, side))
     == Some(non_negative_float.from_float_unsafe(expected))
 }
 

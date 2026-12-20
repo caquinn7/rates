@@ -10,7 +10,7 @@ import shared/numbers/non_negative_float.{type NonNegativeFloat}
 
 /// State of an individual amount field, including its committed value, display
 /// text, rate-change indicator and any active editing session.
-pub type AmountInput {
+pub opaque type AmountInput {
   AmountInput(
     /// Text displayed outside an edit session, including formatted amounts,
     /// invalid input and placeholder text.
@@ -31,7 +31,7 @@ pub type AmountInput {
 
 /// State of an in-progress edit, including draft text, commit status and any
 /// requested cursor or selection adjustment.
-pub type AmountEditSession {
+type AmountEditSession {
   AmountEditSession(
     /// The text displayed during the edit.
     draft: String,
@@ -48,25 +48,34 @@ pub type RateChangeColor {
   NoChange
 }
 
-/// Creates an amount input with the supplied display text, parsed amount and
-/// border color. The input starts with no active edit and revision `0`.
-pub fn new(
-  display_text: String,
-  parsed: Option(NonNegativeFloat),
-  border_color: Option(RateChangeColor),
-) -> AmountInput {
+/// Creates an empty amount input with no parsed amount, active edit or border
+/// color. The input starts with revision `0`.
+pub fn new() -> AmountInput {
   AmountInput(
-    display_text:,
-    parsed:,
+    display_text: "",
+    parsed: None,
     entered_text: None,
-    border_color:,
+    border_color: None,
     active_edit: None,
     revision: 0,
   )
 }
 
-/// Sets the display text and clears the parsed amount and retained entered text.
-pub fn with_unparsed_amount(
+/// Clears the displayed amount, parsed value and retained entered text.
+/// Preserves the active edit and border color.
+pub fn with_cleared_amount(input: AmountInput) -> AmountInput {
+  with_unparsed_amount(input, "")
+}
+
+/// Displays the untracked-price message and clears the parsed amount, retained
+/// entered text and rate-change border color. Preserves the active edit.
+pub fn with_untracked_price(input: AmountInput) -> AmountInput {
+  input
+  |> with_unparsed_amount("price not tracked")
+  |> with_border_color(None)
+}
+
+fn with_unparsed_amount(
   input: AmountInput,
   display_text: String,
 ) -> AmountInput {
@@ -109,20 +118,48 @@ pub fn with_border_color(
   AmountInput(..input, border_color: color)
 }
 
-/// Retains the user's entered precision after a successful amount commit.
-/// Formats the supplied text for display and stores an ungrouped version for
-/// editing later when a parsed amount is present.
-pub fn with_entered_text(input: AmountInput, text: String) -> AmountInput {
-  case input.parsed {
-    Some(_) -> {
+/// Returns the full numeric amount when available.
+pub fn get_parsed(input: AmountInput) -> Option(NonNegativeFloat) {
+  input.parsed
+}
+
+/// Returns the text displayed outside an edit session.
+pub fn get_display_text(input: AmountInput) -> String {
+  input.display_text
+}
+
+/// Returns the ungrouped text retained from a successful user edit, if any.
+pub fn get_entered_text(input: AmountInput) -> Option(String) {
+  input.entered_text
+}
+
+/// Returns the current rate-change border color, if any.
+pub fn get_border_color(input: AmountInput) -> Option(RateChangeColor) {
+  input.border_color
+}
+
+/// Returns the selection adjustment requested by the active edit, if any.
+pub fn get_edit_selection(
+  input: AmountInput,
+) -> Option(auto_resize_input.Selection) {
+  option.then(input.active_edit, fn(edit) { edit.selection })
+}
+
+/// Updates the committed amount from user-entered text. Valid text is parsed,
+/// formatted without rounding, and retained without comma grouping for future
+/// edits. Invalid text is displayed verbatim and clears the parsed amount.
+fn commit_text(input: AmountInput, text: String) -> AmountInput {
+  case currency_parsing.parse_amount(text) {
+    Ok(parsed) -> {
       let display_text = currency_formatting.format_entered_amount(text)
       AmountInput(
         ..input,
         display_text:,
+        parsed: Some(parsed),
         entered_text: Some(string.replace(display_text, ",", "")),
       )
     }
-    None -> input
+    Error(_) -> with_unparsed_amount(input, text)
   }
 }
 
@@ -171,14 +208,15 @@ pub fn with_started_edit(
   )
 }
 
-/// Returns an updated input when an active edit receives different text.
+/// Returns the updated input and its revision when an active edit receives
+/// different text. The revision identifies the delayed commit to schedule.
 /// Removes comma grouping from valid input, preserves invalid text, advances
 /// the revision and marks the draft as pending. Returns `None` when there is no
 /// active session or the event text matches the current draft.
 pub fn update_draft(
   input: AmountInput,
   event: auto_resize_input.InputEvent,
-) -> Option(AmountInput) {
+) -> Option(#(AmountInput, Int)) {
   case input.active_edit {
     Some(edit) if event.value == edit.draft -> None
     Some(_) -> {
@@ -188,7 +226,7 @@ pub fn update_draft(
       }
       let revision = input.revision + 1
 
-      Some(
+      Some(#(
         AmountInput(
           ..input,
           revision:,
@@ -198,52 +236,60 @@ pub fn update_draft(
             selection: selection_for_rewrite(event, draft, revision),
           )),
         ),
-      )
+        revision,
+      ))
     }
     None -> None
   }
 }
 
-/// Returns the draft if an edit is pending and its revision matches the
-/// supplied revision.
-pub fn get_pending_draft(input: AmountInput, revision: Int) -> Option(String) {
+/// Commits the pending draft when its revision matches the supplied revision.
+/// Valid drafts retain their entered precision, and invalid text remains
+/// visible with no parsed amount. Keeps the edit active and clears its pending
+/// flag and selection. Returns `None` for a missing, stale or committed edit.
+pub fn commit_pending_edit(
+  input: AmountInput,
+  revision: Int,
+) -> Option(AmountInput) {
   case input.active_edit {
-    Some(edit) if edit.pending && input.revision == revision -> Some(edit.draft)
+    Some(edit) if edit.pending && input.revision == revision -> {
+      let input = commit_text(input, edit.draft)
+      Some(
+        AmountInput(
+          ..input,
+          active_edit: Some(
+            AmountEditSession(..edit, pending: False, selection: None),
+          ),
+        ),
+      )
+    }
     _ -> None
   }
 }
 
-/// Marks the active edit as committed by clearing its pending flag and
-/// selection. Keeps the edit session active for subsequent input.
-pub fn with_committed_edit(input: AmountInput) -> AmountInput {
-  let active_edit =
-    option.map(input.active_edit, fn(edit) {
-      AmountEditSession(..edit, pending: False, selection: None)
-    })
-
-  AmountInput(..input, active_edit:)
-}
-
-/// Returns whether finishing the active edit requires a commit. An edit needs
-/// a commit if it is pending or the supplied text differs from both the draft
-/// and the current display text.
-pub fn should_commit_on_finish(input: AmountInput, text: String) -> Bool {
+/// Finishes an active edit, committing the supplied text if the draft is pending
+/// or the text differs from both the draft and the display text.
+/// Clears the edit session and advances its revision. Returns the updated input
+/// and whether a commit occurred, including commits of invalid text.
+/// With no active edit, returns the input and `False`.
+pub fn finish_edit(input: AmountInput, text: String) -> #(AmountInput, Bool) {
   case input.active_edit {
-    Some(edit) ->
+    Some(edit) -> {
       // Untouched drafts may predate a live-rate update. A very fast blur can
       // also report the display text before the focus rewrite reaches the DOM.
-      edit.pending || { text != edit.draft && text != input.display_text }
-    None -> False
-  }
-}
+      let changed =
+        edit.pending || { text != edit.draft && text != input.display_text }
+      let input = case changed {
+        True -> commit_text(input, text)
+        False -> input
+      }
 
-/// Ends the active edit session and advances the revision to invalidate any
-/// outstanding commit timer. An input with no active session is returned as-is.
-pub fn with_finished_edit(input: AmountInput) -> AmountInput {
-  case input.active_edit {
-    Some(_) ->
-      AmountInput(..input, active_edit: None, revision: input.revision + 1)
-    None -> input
+      #(
+        AmountInput(..input, active_edit: None, revision: input.revision + 1),
+        changed,
+      )
+    }
+    None -> #(input, False)
   }
 }
 

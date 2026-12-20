@@ -1,5 +1,6 @@
 import client.{Model}
 import client/converter.{Waiting}
+import client/converter/amount_input
 import client/converter/side.{Left, Right}
 import gleam/list
 import gleam/option.{None, Some}
@@ -50,7 +51,9 @@ pub fn model_from_page_data_constructs_waiting_converters_test() {
     assert target.rate == None
     assert target.rate_status == Waiting(0, False)
     assert converter.get_parsed_amount(target, Right) == None
-    assert converter.get_converter_input(target, Right).amount_input.display_text
+    assert amount_input.get_display_text(
+        converter.get_converter_input(target, Right).amount_input,
+      )
       == ""
   })
 }
