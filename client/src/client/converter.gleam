@@ -598,14 +598,14 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
     UserEnteredAmount(side, input_event) -> {
       let amount = get_converter_input(converter, side).amount_input
       case amount_input.update_draft(amount, input_event) {
-        Some(#(amount, revision)) -> {
+        Ok(#(amount, revision)) -> {
           let converter = map_amount_input(converter, side, fn(_) { amount })
           #(
             Converter(..converter, last_edited: side),
             ScheduleAmountCommit(side, revision),
           )
         }
-        None -> #(converter, NoEffect)
+        Error(Nil) -> #(converter, NoEffect)
       }
     }
 
@@ -622,11 +622,8 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
     AmountCommitDue(side, revision) -> {
       let amount = get_converter_input(converter, side).amount_input
       case amount_input.commit_pending_edit(amount, revision) {
-        Some(amount) -> #(
-          apply_amount(converter, side, amount),
-          AmountCommitted,
-        )
-        None -> #(converter, NoEffect)
+        Ok(amount) -> #(apply_amount(converter, side, amount), AmountCommitted)
+        Error(Nil) -> #(converter, NoEffect)
       }
     }
 

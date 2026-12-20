@@ -145,24 +145,6 @@ pub fn get_edit_selection(
   option.then(input.active_edit, fn(edit) { edit.selection })
 }
 
-/// Updates the committed amount from user-entered text. Valid text is parsed,
-/// formatted without rounding, and retained without comma grouping for future
-/// edits. Invalid text is displayed verbatim and clears the parsed amount.
-fn commit_text(input: AmountInput, text: String) -> AmountInput {
-  case currency_parsing.parse_amount(text) {
-    Ok(parsed) -> {
-      let display_text = currency_formatting.format_entered_amount(text)
-      AmountInput(
-        ..input,
-        display_text:,
-        parsed: Some(parsed),
-        entered_text: Some(string.replace(display_text, ",", "")),
-      )
-    }
-    Error(_) -> with_unparsed_amount(input, text)
-  }
-}
-
 /// Returns whether the active edit contains a draft awaiting a commit.
 pub fn has_pending_edit(input: AmountInput) -> Bool {
   case input.active_edit {
@@ -211,14 +193,14 @@ pub fn with_started_edit(
 /// Returns the updated input and its revision when an active edit receives
 /// different text. The revision identifies the delayed commit to schedule.
 /// Removes comma grouping from valid input, preserves invalid text, advances
-/// the revision and marks the draft as pending. Returns `None` when there is no
-/// active session or the event text matches the current draft.
+/// the revision and marks the draft as pending. Returns `Error(Nil)` when there
+/// is no active session or the event text matches the current draft.
 pub fn update_draft(
   input: AmountInput,
   event: auto_resize_input.InputEvent,
-) -> Option(#(AmountInput, Int)) {
+) -> Result(#(AmountInput, Int), Nil) {
   case input.active_edit {
-    Some(edit) if event.value == edit.draft -> None
+    Some(edit) if event.value == edit.draft -> Error(Nil)
     Some(_) -> {
       let draft = case currency_parsing.parse_amount(event.value) {
         Ok(_) -> string.replace(event.value, ",", "")
@@ -226,7 +208,7 @@ pub fn update_draft(
       }
       let revision = input.revision + 1
 
-      Some(#(
+      Ok(#(
         AmountInput(
           ..input,
           revision:,
@@ -239,22 +221,23 @@ pub fn update_draft(
         revision,
       ))
     }
-    None -> None
+    None -> Error(Nil)
   }
 }
 
 /// Commits the pending draft when its revision matches the supplied revision.
 /// Valid drafts retain their entered precision, and invalid text remains
 /// visible with no parsed amount. Keeps the edit active and clears its pending
-/// flag and selection. Returns `None` for a missing, stale or committed edit.
+/// flag and selection. Returns `Error(Nil)` for a missing, stale or committed
+/// edit.
 pub fn commit_pending_edit(
   input: AmountInput,
   revision: Int,
-) -> Option(AmountInput) {
+) -> Result(AmountInput, Nil) {
   case input.active_edit {
     Some(edit) if edit.pending && input.revision == revision -> {
       let input = commit_text(input, edit.draft)
-      Some(
+      Ok(
         AmountInput(
           ..input,
           active_edit: Some(
@@ -263,7 +246,7 @@ pub fn commit_pending_edit(
         ),
       )
     }
-    _ -> None
+    _ -> Error(Nil)
   }
 }
 
@@ -290,6 +273,24 @@ pub fn finish_edit(input: AmountInput, text: String) -> #(AmountInput, Bool) {
       )
     }
     None -> #(input, False)
+  }
+}
+
+/// Updates the committed amount from user-entered text. Valid text is parsed,
+/// formatted without rounding, and retained without comma grouping for future
+/// edits. Invalid text is displayed verbatim and clears the parsed amount.
+fn commit_text(input: AmountInput, text: String) -> AmountInput {
+  case currency_parsing.parse_amount(text) {
+    Ok(parsed) -> {
+      let display_text = currency_formatting.format_entered_amount(text)
+      AmountInput(
+        ..input,
+        display_text:,
+        parsed: Some(parsed),
+        entered_text: Some(string.replace(display_text, ",", "")),
+      )
+    }
+    Error(_) -> with_unparsed_amount(input, text)
   }
 }
 

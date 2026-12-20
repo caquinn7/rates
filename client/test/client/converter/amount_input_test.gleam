@@ -2,6 +2,7 @@ import client/converter/amount_input.{Increased}
 import client/ui/auto_resize_input.{type InputEvent, InputEvent, Selection}
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import shared/currency.{Crypto}
 import shared/numbers/non_negative_float
@@ -18,8 +19,8 @@ pub fn new_creates_empty_input_test() {
   assert amount_input.get_edit_draft(input) == None
   assert amount_input.get_edit_selection(input) == None
   assert !amount_input.has_pending_edit(input)
-  assert amount_input.update_draft(input, event("1")) == None
-  assert amount_input.commit_pending_edit(input, 0) == None
+  assert amount_input.update_draft(input, event("1")) == Error(Nil)
+  assert amount_input.commit_pending_edit(input, 0) == Error(Nil)
   assert amount_input.finish_edit(input, "1") == #(input, False)
 }
 
@@ -27,12 +28,11 @@ pub fn placeholder_operations_preserve_pending_edit_test() {
   let focused =
     amount_input.new()
     |> amount_input.with_started_edit(event(""))
-  let assert Some(#(pending, revision)) =
+  let assert Ok(#(pending, revision)) =
     amount_input.update_draft(focused, event("2.5000"))
-  let assert Some(committed) =
-    amount_input.commit_pending_edit(pending, revision)
+  let assert Ok(committed) = amount_input.commit_pending_edit(pending, revision)
   let committed = amount_input.with_border_color(committed, Some(Increased))
-  let assert Some(#(pending, revision)) =
+  let assert Ok(#(pending, revision)) =
     amount_input.update_draft(committed, InputEvent("12,345.600", 4, 7))
   let selection = Some(Selection("12345.600", 3, 6, revision))
 
@@ -54,7 +54,7 @@ pub fn placeholder_operations_preserve_pending_edit_test() {
     assert amount_input.get_edit_draft(input) == Some("12345.600")
     assert amount_input.get_edit_selection(input) == selection
     assert amount_input.has_pending_edit(input)
-    assert option.is_some(amount_input.commit_pending_edit(input, revision))
+    assert result.is_ok(amount_input.commit_pending_edit(input, revision))
   })
 }
 
@@ -72,12 +72,12 @@ pub fn commit_pending_edit_keeps_numeric_and_entered_values_consistent_test() {
       amount_input.new()
       |> amount_input.with_amount(bitcoin, "7")
       |> amount_input.with_started_edit(event("7"))
-    let assert Some(#(pending, revision)) =
+    let assert Ok(#(pending, revision)) =
       amount_input.update_draft(focused, event(text))
     assert amount_input.get_parsed(pending)
       == Some(non_negative_float.from_float_unsafe(7.0))
 
-    let assert Some(committed) =
+    let assert Ok(committed) =
       amount_input.commit_pending_edit(pending, revision)
 
     assert amount_input.get_display_text(committed) == display
@@ -88,7 +88,7 @@ pub fn commit_pending_edit_keeps_numeric_and_entered_values_consistent_test() {
       == Some(string.replace(text, ",", ""))
     assert amount_input.get_edit_selection(committed) == None
     assert !amount_input.has_pending_edit(committed)
-    assert amount_input.commit_pending_edit(committed, revision) == None
+    assert amount_input.commit_pending_edit(committed, revision) == Error(Nil)
   })
 }
 
@@ -97,32 +97,31 @@ pub fn stale_revision_is_rejected_and_invalid_draft_can_commit_test() {
     amount_input.new()
     |> amount_input.with_amount(bitcoin, "7")
     |> amount_input.with_started_edit(event("7"))
-  let assert Some(#(first, first_revision)) =
+  let assert Ok(#(first, first_revision)) =
     amount_input.update_draft(focused, event("42"))
-  let assert Some(#(pending, revision)) =
+  let assert Ok(#(pending, revision)) =
     amount_input.update_draft(first, event("1,00"))
 
   assert revision == first_revision + 1
-  assert amount_input.update_draft(pending, event("1,00")) == None
-  assert amount_input.commit_pending_edit(pending, first_revision) == None
+  assert amount_input.update_draft(pending, event("1,00")) == Error(Nil)
+  assert amount_input.commit_pending_edit(pending, first_revision) == Error(Nil)
   assert amount_input.get_parsed(pending)
     == Some(non_negative_float.from_float_unsafe(7.0))
 
-  let assert Some(committed) =
-    amount_input.commit_pending_edit(pending, revision)
+  let assert Ok(committed) = amount_input.commit_pending_edit(pending, revision)
   assert amount_input.get_display_text(committed) == "1,00"
   assert amount_input.get_parsed(committed) == None
   assert amount_input.get_entered_text(committed) == None
   assert amount_input.get_edit_draft(committed) == Some("1,00")
   assert !amount_input.has_pending_edit(committed)
-  assert amount_input.commit_pending_edit(committed, revision) == None
+  assert amount_input.commit_pending_edit(committed, revision) == Error(Nil)
 }
 
 pub fn finish_edit_commits_latest_text_and_invalidates_revision_test() {
   let focused =
     amount_input.new()
     |> amount_input.with_started_edit(event(""))
-  let assert Some(#(pending, revision)) =
+  let assert Ok(#(pending, revision)) =
     amount_input.update_draft(focused, event("2"))
 
   let #(finished, committed) = amount_input.finish_edit(pending, "3.1400")
@@ -133,10 +132,10 @@ pub fn finish_edit_commits_latest_text_and_invalidates_revision_test() {
   assert amount_input.get_entered_text(finished) == Some("3.1400")
   assert amount_input.get_edit_draft(finished) == None
   assert amount_input.get_edit_selection(finished) == None
-  assert amount_input.commit_pending_edit(finished, revision) == None
+  assert amount_input.commit_pending_edit(finished, revision) == Error(Nil)
 
   let focused = amount_input.with_started_edit(finished, event("3.1400"))
-  let assert Some(#(_, next_revision)) =
+  let assert Ok(#(_, next_revision)) =
     amount_input.update_draft(focused, event("4"))
   assert next_revision == revision + 3
 }
