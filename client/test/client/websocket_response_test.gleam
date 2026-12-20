@@ -1,9 +1,8 @@
 import client.{type Model, Model}
-import client/side.{type Side, Left, Right}
+import client/converter.{type Converter, Current, Failed, NotTracked, Waiting}
+import client/converter/amount_input.{type AmountInput}
+import client/converter/side.{type Side, Left, Right}
 import client/ui/auto_resize_input.{type InputEvent, InputEvent}
-import client/ui/converter.{
-  type AmountInput, type Converter, Current, Failed, NotTracked, Waiting,
-}
 import client/websocket/websocket.{OnTextMessage, OnUnsupportedMessageType}
 import gleam/json
 import gleam/list
@@ -110,7 +109,7 @@ pub fn failure_before_the_first_rate_preserves_the_entered_amount_test() {
   assert failed_bitcoin.rate == None
   assert failed_bitcoin.rate_status == Failed(CurrencyNotFound(bitcoin_id))
   assert_parsed_amount(failed_bitcoin, Left, 10.0)
-  assert amount_input(failed_bitcoin, Right).raw == ""
+  assert amount_input(failed_bitcoin, Right).display_text == ""
 
   let rendered_converter = failed_bitcoin |> converter.view |> element.to_string
   assert string.contains(
@@ -166,7 +165,8 @@ pub fn missing_price_clears_the_error_and_shows_price_not_tracked_test() {
   let assert [untracked_bitcoin, _] = updated_model.converters
 
   assert untracked_bitcoin.rate_status == NotTracked
-  assert amount_input(untracked_bitcoin, Right).raw == "price not tracked"
+  assert amount_input(untracked_bitcoin, Right).display_text
+    == "price not tracked"
 }
 
 pub fn rate_failure_preserves_pending_edits_and_stale_conversions_test() {
@@ -227,7 +227,7 @@ pub fn changing_currency_clears_rate_and_error_and_invalidates_edit_timer_test()
     assert changed_converter.rate_status == Waiting(0, False)
     assert changed_converter.last_edited == edited_side
     assert_parsed_amount(changed_converter, edited_side, 123.0)
-    assert amount_input(changed_converter, calculated_side).raw == ""
+    assert amount_input(changed_converter, calculated_side).display_text == ""
 
     let outdated_timer = converter.AmountCommitDue(edited_side, revision)
     assert converter.update(changed_converter, outdated_timer)
@@ -334,7 +334,7 @@ fn enter_pending_amount(
   edited_side: Side,
   draft: String,
 ) -> #(Converter, Int) {
-  let displayed_amount = amount_input(target, edited_side).raw
+  let displayed_amount = amount_input(target, edited_side).display_text
   let #(focused, _) =
     converter.update(
       target,

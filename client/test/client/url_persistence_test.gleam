@@ -1,7 +1,7 @@
 import client.{type Model, Model}
-import client/side.{Left, Right}
+import client/converter
+import client/converter/side.{Left, Right}
 import client/ui/button_dropdown.{Enter}
-import client/ui/converter
 import client/websocket/websocket.{type WebSocket, OnTextMessage}
 import gleam/json
 import gleam/list

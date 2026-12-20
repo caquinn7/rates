@@ -2,8 +2,8 @@ import client.{
   type Model, type Msg, AppScheduledReconnection, FromWebSocket,
   UserClickedAddConverter, UserClickedDeleteConverter,
 }
-import client/side.{Left, Right}
-import client/ui/converter.{Current, Failed, NotTracked, Waiting}
+import client/converter.{Current, Failed, NotTracked, Waiting}
+import client/converter/side.{Left, Right}
 import client/websocket/websocket.{OnClose, OnTextMessage}
 import gleam/dynamic
 import gleam/json
@@ -85,7 +85,7 @@ pub fn startup_quotes_settle_rows_independently_test() {
   let assert [current, untracked, waiting] = settled.converters
   assert current.rate_status == Current
   assert untracked.rate_status == NotTracked
-  assert converter.get_converter_input(untracked, Right).amount_input.raw
+  assert converter.get_converter_input(untracked, Right).amount_input.display_text
     == "price not tracked"
   assert waiting.rate_status == Waiting(3, False)
 
@@ -180,7 +180,8 @@ pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
   let assert [target, ..] = failed.converters
   assert target.rate_status == Failed(RateUnavailable)
   assert converter.get_parsed_amount(target, Left) == Some(amount(0.00000001))
-  assert converter.get_converter_input(target, Right).amount_input.raw == ""
+  assert converter.get_converter_input(target, Right).amount_input.display_text
+    == ""
   assert string.contains(
     render(failed),
     "Rate unavailable. Retrying automatically.",

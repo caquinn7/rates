@@ -1,11 +1,12 @@
-import client/currency/formatting
-import client/currency/parsing
-import client/side.{type Side, Left, Right}
-import client/ui/auto_resize_input.{type InputEvent, InputEvent, Selection}
-import client/ui/converter.{
-  type AmountInput, type Converter, AmountCommitDue, AmountCommitted, NoEffect,
+import client/converter.{
+  type Converter, AmountCommitDue, AmountCommitted, NoEffect,
   ScheduleAmountCommit, UserBlurredAmount, UserEnteredAmount, UserFocusedAmount,
 }
+import client/converter/amount_input.{type AmountInput}
+import client/converter/side.{type Side, Left, Right}
+import client/currency/formatting
+import client/currency/parsing
+import client/ui/auto_resize_input.{type InputEvent, InputEvent, Selection}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -55,7 +56,7 @@ pub fn entered_digits_survive_blur_and_refocus_for_crypto_and_fiat_test() {
             pending,
             UserBlurredAmount(edited_side, input_event(text)),
           )
-        assert amount_input(blurred, edited_side).raw == display
+        assert amount_input(blurred, edited_side).display_text == display
         assert amount_input(blurred, edited_side).entered_text == Some(retained)
         assert_parsed_amount(blurred, edited_side, value)
         assert_rendered_amount(blurred, edited_side, display)
@@ -80,7 +81,7 @@ pub fn entered_digits_survive_blur_and_refocus_for_crypto_and_fiat_test() {
               )
             assert effect == NoEffect
             assert reblurred.last_edited == edited_side
-            assert amount_input(reblurred, edited_side).raw == display
+            assert amount_input(reblurred, edited_side).display_text == display
             assert_parsed_amount(reblurred, edited_side, value)
             reblurred
           })
@@ -107,7 +108,7 @@ pub fn entered_digits_survive_live_rates_errors_and_recovery_test() {
 
     [rate_updated, failed, recovered]
     |> list.each(fn(current) {
-      assert amount_input(current, edited_side).raw == "1.2345678900"
+      assert amount_input(current, edited_side).display_text == "1.2345678900"
       assert amount_input(current, edited_side).entered_text
         == Some("1.2345678900")
       assert_parsed_amount(current, edited_side, 1.23456789)
@@ -135,7 +136,7 @@ pub fn finalizing_edits_for_currency_changes_or_rate_loss_preserves_digits_test(
 
       list.each([currency_changed, rate_lost], fn(current) {
         assert amount_input(current, edited_side).active_edit == None
-        assert amount_input(current, edited_side).raw == "1,234.567890"
+        assert amount_input(current, edited_side).display_text == "1,234.567890"
         assert amount_input(current, edited_side).entered_text
           == Some("1234.567890")
         assert converter.update(current, AmountCommitDue(edited_side, revision))
@@ -146,7 +147,8 @@ pub fn finalizing_edits_for_currency_changes_or_rate_loss_preserves_digits_test(
             current,
             Some(positive_float.from_float_unsafe(3.0)),
           )
-        assert amount_input(recovered, edited_side).raw == "1,234.567890"
+        assert amount_input(recovered, edited_side).display_text
+          == "1,234.567890"
         assert draft_text(focus(recovered, edited_side), edited_side)
           == "1234.567890"
         assert_calculated_display(recovered, side.opposite_side(edited_side))
@@ -186,7 +188,7 @@ pub fn editing_the_calculated_side_replaces_the_previous_entered_text_test() {
         UserBlurredAmount(calculated_side, input_event("5.6700")),
       )
     assert reversed.last_edited == calculated_side
-    assert amount_input(reversed, calculated_side).raw == "5.6700"
+    assert amount_input(reversed, calculated_side).display_text == "5.6700"
     assert amount_input(reversed, calculated_side).entered_text
       == Some("5.6700")
     assert_calculated_display(reversed, edited_side)
@@ -221,10 +223,11 @@ pub fn replacing_or_clearing_an_amount_discards_retained_text_test() {
           pending,
           UserBlurredAmount(edited_side, input_event(text)),
         )
-      assert amount_input(cleared, edited_side).raw == text
+      assert amount_input(cleared, edited_side).display_text == text
       assert amount_input(cleared, edited_side).parsed == None
       assert amount_input(cleared, edited_side).entered_text == None
-      assert amount_input(cleared, side.opposite_side(edited_side)).raw == ""
+      assert amount_input(cleared, side.opposite_side(edited_side)).display_text
+        == ""
     })
   })
 }
@@ -239,9 +242,9 @@ pub fn seeded_amounts_keep_existing_formatting_until_edited_test() {
     )
   let original =
     converter.with_rate(original, Some(positive_float.from_float_unsafe(2.0)))
-  assert amount_input(original, Left).raw == "1.2346"
+  assert amount_input(original, Left).display_text == "1.2346"
   assert amount_input(original, Left).entered_text == None
-  assert amount_input(original, Right).raw == "2.47"
+  assert amount_input(original, Right).display_text == "2.47"
   assert amount_input(original, Right).entered_text == None
   assert draft_text(focus(original, Left), Left) == "1.23456789"
 }
@@ -277,10 +280,10 @@ pub fn signed_amounts_are_invalid_on_both_sides_test() {
               current,
               UserBlurredAmount(edited_side, input_event(text)),
             )
-          assert amount_input(blurred, edited_side).raw == text
+          assert amount_input(blurred, edited_side).display_text == text
           assert amount_input(blurred, edited_side).parsed == None
           assert amount_input(blurred, edited_side).entered_text == None
-          assert amount_input(blurred, side.opposite_side(edited_side)).raw
+          assert amount_input(blurred, side.opposite_side(edited_side)).display_text
             == ""
           assert amount_input(blurred, side.opposite_side(edited_side)).parsed
             == None
@@ -317,7 +320,7 @@ pub fn correcting_a_signed_amount_restores_conversion_and_retains_zeros_test() {
             corrected,
             UserBlurredAmount(edited_side, input_event("1.2300")),
           )
-        assert amount_input(blurred, edited_side).raw == "1.2300"
+        assert amount_input(blurred, edited_side).display_text == "1.2300"
         assert amount_input(blurred, edited_side).entered_text == Some("1.2300")
         assert_parsed_amount(blurred, edited_side, 1.23)
         let converted = case edited_side {
@@ -338,7 +341,7 @@ pub fn correcting_a_signed_amount_restores_conversion_and_retains_zeros_test() {
             refocused,
             UserBlurredAmount(edited_side, input_event("1.2300")),
           )
-        assert amount_input(reblurred, edited_side).raw == "1.2300"
+        assert amount_input(reblurred, edited_side).display_text == "1.2300"
       })
     })
   })
@@ -381,7 +384,7 @@ pub fn append_and_backspace_remain_valid_until_blur_test() {
           UserBlurredAmount(edited_side, input_event(text)),
         )
 
-      assert amount_input(blurred, edited_side).raw == expected_display
+      assert amount_input(blurred, edited_side).display_text == expected_display
       assert amount_input(blurred, edited_side).active_edit == None
       assert effect == NoEffect
     })
@@ -441,7 +444,7 @@ pub fn malformed_paste_stays_invalid_through_commit_and_blur_test() {
 
       let committed = commit_draft(pending, edited_side, revision)
       assert amount_input(committed, edited_side).parsed == None
-      assert amount_input(committed, opposite_side).raw == ""
+      assert amount_input(committed, opposite_side).display_text == ""
 
       let #(blurred, _) =
         converter.update(
@@ -449,7 +452,7 @@ pub fn malformed_paste_stays_invalid_through_commit_and_blur_test() {
           UserBlurredAmount(edited_side, input_event(invalid_text)),
         )
 
-      assert amount_input(blurred, edited_side).raw == invalid_text
+      assert amount_input(blurred, edited_side).display_text == invalid_text
       assert amount_input(blurred, edited_side).active_edit == None
     })
   })
@@ -494,7 +497,7 @@ pub fn blur_flushes_latest_dom_text_and_invalidates_pending_commit_test() {
       )
 
     assert effect == AmountCommitted
-    assert amount_input(blurred, edited_side).raw == "123"
+    assert amount_input(blurred, edited_side).display_text == "123"
     assert_parsed_amount(blurred, edited_side, 123.0)
     assert converter.update(blurred, AmountCommitDue(edited_side, old_revision))
       == #(blurred, NoEffect)
@@ -546,7 +549,8 @@ pub fn pending_draft_waits_for_debounce_and_uses_latest_rate_test() {
       == amount_input(pending, opposite_side)
 
     let committed = commit_draft(rate_updated, edited_side, revision)
-    assert amount_input(committed, opposite_side).raw == expected_conversion
+    assert amount_input(committed, opposite_side).display_text
+      == expected_conversion
     assert draft_text(committed, edited_side) == "1200"
   })
 }
@@ -565,11 +569,12 @@ pub fn invalid_draft_survives_live_rates_and_can_be_corrected_test() {
       converter.with_rate(invalid, Some(positive_float.from_float_unsafe(3.0)))
 
     assert draft_text(rate_updated, edited_side) == "1,00"
-    assert amount_input(rate_updated, opposite_side).raw == ""
+    assert amount_input(rate_updated, opposite_side).display_text == ""
 
     let #(corrected, revision) = enter_text(rate_updated, edited_side, "120")
     let committed = commit_draft(corrected, edited_side, revision)
-    assert amount_input(committed, opposite_side).raw == expected_conversion
+    assert amount_input(committed, opposite_side).display_text
+      == expected_conversion
   })
 }
 
@@ -598,7 +603,7 @@ pub fn committed_draft_and_selection_survive_live_rates_test() {
       )
 
     assert effect == NoEffect
-    assert amount_input(blurred, edited_side).raw == "120.00"
+    assert amount_input(blurred, edited_side).display_text == "120.00"
   })
 }
 
@@ -613,7 +618,7 @@ pub fn immediate_untouched_blur_preserves_full_precision_test() {
   list.each([Left, Right], fn(edited_side) {
     let original =
       converter.with_amount(new_converter(), edited_side, "0.12345678912345678")
-    let displayed_text = amount_input(original, edited_side).raw
+    let displayed_text = amount_input(original, edited_side).display_text
     let focused = focus(original, edited_side)
 
     // A fast blur can still report the rounded display from before focus.
@@ -636,7 +641,7 @@ pub fn untouched_focus_blur_does_not_replace_live_updated_amount_test() {
     converter.with_rate(focused, Some(positive_float.from_float_unsafe(3.0)))
 
   assert draft_text(rate_updated, Right) == "2000"
-  assert amount_input(rate_updated, Right).raw == "3,000"
+  assert amount_input(rate_updated, Right).display_text == "3,000"
 
   let #(blurred, effect) =
     converter.update(
@@ -646,7 +651,7 @@ pub fn untouched_focus_blur_does_not_replace_live_updated_amount_test() {
 
   assert effect == NoEffect
   assert blurred.last_edited == Left
-  assert amount_input(blurred, Right).raw == "3,000"
+  assert amount_input(blurred, Right).display_text == "3,000"
   assert_parsed_amount(blurred, Right, 3000.0)
 }
 
@@ -656,8 +661,8 @@ pub fn losing_rate_finishes_draft_before_disabling_input_test() {
   let rate_removed = converter.with_rate(pending, None)
 
   assert amount_input(rate_removed, Left).active_edit == None
-  assert amount_input(rate_removed, Left).raw == "123"
-  assert amount_input(rate_removed, Right).raw == "price not tracked"
+  assert amount_input(rate_removed, Left).display_text == "123"
+  assert amount_input(rate_removed, Right).display_text == "price not tracked"
   assert converter.update(rate_removed, AmountCommitDue(Left, revision))
     == #(rate_removed, NoEffect)
 }
@@ -716,7 +721,7 @@ fn input_event(text: String) -> InputEvent {
 }
 
 fn focus(converter: Converter, side: Side) -> Converter {
-  let displayed_text = amount_input(converter, side).raw
+  let displayed_text = amount_input(converter, side).display_text
   let #(focused, _) =
     converter.update(
       converter,
@@ -778,7 +783,7 @@ fn assert_rendered_amount(
 fn assert_calculated_display(converter: Converter, side: Side) -> Nil {
   let input = converter.get_converter_input(converter, side)
   let assert Some(amount) = input.amount_input.parsed
-  assert input.amount_input.raw
+  assert input.amount_input.display_text
     == formatting.format_currency_amount(
       input.currency_selector.selected_currency,
       amount,

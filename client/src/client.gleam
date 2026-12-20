@@ -3,12 +3,12 @@ import client/browser/element as browser_element
 import client/browser/event as browser_event
 import client/browser/history
 import client/browser/window
+import client/converter.{type Converter}
+import client/converter/side.{type Side, Left, Right}
 import client/network/http_client
 import client/network/websocket_client
-import client/side.{type Side, Left, Right}
 import client/ui/auto_resize_input
 import client/ui/button_dropdown.{Enter}
-import client/ui/converter.{type Converter}
 import client/ui/icons
 import client/websocket/websocket.{
   type WebSocket, type WebSocketEvent, InvalidUrl, OnClose, OnOpen,

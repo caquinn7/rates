@@ -1,5 +1,5 @@
 import client.{type Model}
-import client/ui/converter.{Converter, Waiting}
+import client/converter.{Converter, Waiting}
 import client/websocket/websocket.{OnTextMessage}
 import gleam/json
 import gleam/list

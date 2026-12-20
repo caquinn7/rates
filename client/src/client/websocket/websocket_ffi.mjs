@@ -19,15 +19,12 @@ export function initSocket(url, onOpen, onMessage, onClose) {
     return new Error();
   }
 
-  // Event
   ws.onopen = _ => onOpen(ws);
-  // MessageEvent
   ws.onmessage = event => onMessage(
     typeof event.data === "string"
       ? new Ok(event.data)
       : new Error()
   );
-  // CloseEvent
   ws.onclose = event => onClose(event.code);
 
   return new Ok();
