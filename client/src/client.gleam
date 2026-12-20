@@ -13,7 +13,7 @@ import client/ui/button_dropdown.{Enter}
 import client/ui/icons
 import client/websocket/websocket.{
   type WebSocket, type WebSocketEvent, InvalidUrl, OnClose, OnOpen,
-  OnTextMessage, OnUnsupportedMessageType,
+  OnTextMessage, OnUnsupportedMessageType, SocketInitFailed,
 }
 import gleam/dict
 import gleam/float
@@ -196,7 +196,11 @@ pub type Msg {
 
 pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
   case msg {
-    FromWebSocket(InvalidUrl) -> panic as "invalid url used to open websocket"
+    FromWebSocket(InvalidUrl(reason)) ->
+      panic as { "invalid url used to open websocket: " <> reason }
+
+    FromWebSocket(SocketInitFailed(reason)) ->
+      panic as { "websocket initialization failed: " <> reason }
 
     FromWebSocket(OnClose(code)) -> {
       echo "socket closed. code: " <> int.to_string(code)
