@@ -1,7 +1,6 @@
 import client/browser/document
 import client/browser/element as browser_element
 import client/browser/event as browser_event
-import client/browser/history
 import client/browser/window
 import client/converter.{type Converter}
 import client/converter/currency_selector
@@ -11,6 +10,7 @@ import client/network/rates
 import client/ui/auto_resize_input
 import client/ui/button_dropdown.{Enter}
 import client/ui/icons
+import client/url_state
 import gleam/dict
 import gleam/float
 import gleam/function
@@ -30,9 +30,8 @@ import lustre/element/html
 import lustre/element/keyed
 import lustre/event
 import rsvp
-import shared/client_state.{ClientState, ConverterState}
+import shared/client_state.{ConverterState}
 import shared/currency.{type Currency}
-import shared/numbers/non_negative_float
 import shared/page_data.{type PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/rates/rate_response.{RateResponse}
@@ -107,26 +106,6 @@ pub fn get_next_converter_id(model: Model) -> String {
   converter_id_prefix <> "-" <> int.to_string(next_id)
 }
 
-pub fn model_to_client_state(model: Model) {
-  let converter_states =
-    model.converters
-    |> list.map(fn(converter) {
-      let amount =
-        converter
-        |> converter.get_parsed_amount(Left)
-        |> option.map(non_negative_float.unwrap)
-        |> option.unwrap(1.0)
-
-      ConverterState(
-        converter.get_selected_currency_id(converter, Left),
-        converter.get_selected_currency_id(converter, Right),
-        amount,
-      )
-    })
-
-  ClientState(converters: converter_states)
-}
-
 pub fn main() -> Nil {
   let assert Ok(json_str) =
     result.map(document.query_selector("#model"), browser_element.inner_text)
@@ -158,7 +137,7 @@ pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
       #(model, [loading_effect, ..effects])
     })
 
-  encode_state_in_url(model)
+  url_state.save(model.converters)
 
   let init_websocket_effect = effect.map(rates.connect(), FromRates)
 
@@ -238,7 +217,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
               let model = model_with_converter(model, updated_converter)
 
               case restored_left_amount {
-                True -> encode_state_in_url(model)
+                True -> url_state.save(model.converters)
                 False -> Nil
               }
 
@@ -358,7 +337,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
             case converter_msg {
               converter.UserPressedKeyInCurrencySelector(_, Enter)
               | converter.UserSelectedCurrency(_, _) ->
-                encode_state_in_url(model)
+                url_state.save(model.converters)
               _ -> Nil
             }
 
@@ -395,7 +374,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
           converter.to_rate_request(new_converter),
         )
 
-      let _ = encode_state_in_url(model)
+      let _ = url_state.save(model.converters)
 
       #(model, effect.batch([subscribe_effect, loading_effect]))
     }
@@ -415,7 +394,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
           subscription_id.from_string_unsafe(converter_id),
         )
 
-      let _ = encode_state_in_url(model)
+      let _ = url_state.save(model.converters)
 
       #(model, effect)
     }
@@ -531,7 +510,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     }
 
     AppScheduledStateSnapshot -> {
-      encode_state_in_url(model)
+      url_state.save(model.converters)
       #(model, effect.none())
     }
   }
@@ -590,31 +569,6 @@ fn schedule_state_snapshot() -> Effect(Msg) {
       window.set_timeout(fn() { dispatch(AppScheduledStateSnapshot) }, 1000)
     Nil
   })
-}
-
-fn encode_state_in_url(model: Model) {
-  // Saved amounts are left-side amounts. Keep the last valid URL while a
-  // right-side amount cannot yet be converted into one.
-  let missing_left_amount =
-    list.any(model.converters, fn(converter) {
-      converter.get_last_edited(converter) == Right
-      && option.is_some(converter.get_parsed_amount(converter, Right))
-      && option.is_none(converter.get_parsed_amount(converter, Left))
-    })
-  case missing_left_amount {
-    True -> Nil
-    False -> {
-      let encoded_state =
-        model
-        |> model_to_client_state
-        |> client_state.encode
-
-      let updated_url =
-        window.get_url_with_updated_query_param("state", encoded_state)
-
-      history.replace_url(updated_url)
-    }
-  }
 }
 
 pub fn view(model: Model) -> Element(Msg) {

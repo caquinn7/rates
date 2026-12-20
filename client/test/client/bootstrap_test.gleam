@@ -7,6 +7,7 @@ import client/converter.{Current, Failed, NotTracked, Waiting}
 import client/converter/amount_input
 import client/converter/side.{Left, Right}
 import client/network/rates
+import client/url_state
 import gleam/dynamic
 import gleam/json
 import gleam/list
@@ -39,7 +40,7 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
   let #(initial, effects) = client.init(data)
 
   assert saved_state() == ClientState(data.converters)
-  assert client.model_to_client_state(initial) == saved_state()
+  assert url_state.from_converters(initial.converters) == saved_state()
   assert list.map(initial.converters, fn(target) {
       converter.get_rate_status(target)
     })
@@ -210,7 +211,7 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
   let reconnecting = deliver_messages(disconnected)
   assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
   assert has_spinner(reconnecting)
-  assert client.model_to_client_state(reconnecting)
+  assert url_state.from_converters(reconnecting.converters)
     == ClientState(data.converters)
 
   open_socket()
@@ -265,7 +266,8 @@ pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
   assert converter.get_rate_status(target) == Current
   assert converter.get_parsed_amount(target, Right) == Some(amount(0.00000002))
   assert !string.contains(render(recovered), "Rate unavailable")
-  assert client.model_to_client_state(recovered) == ClientState(data.converters)
+  assert url_state.from_converters(recovered.converters)
+    == ClientState(data.converters)
   assert saved_state() == ClientState(data.converters)
 }
 
