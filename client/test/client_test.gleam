@@ -36,8 +36,8 @@ pub fn model_from_page_data_constructs_waiting_converters_test() {
   assert client.model_to_client_state(model).converters == converter_states
 
   let assert [converter1, converter2] = model.converters
-  assert converter1.id == "converter-1"
-  assert converter2.id == "converter-2"
+  assert converter.get_id(converter1) == "converter-1"
+  assert converter.get_id(converter2) == "converter-2"
   assert converter.get_selected_currency_id(converter1, Left) == 1
   assert converter.get_selected_currency_id(converter1, Right) == 2
   assert converter.get_selected_currency_id(converter2, Left) == 2
@@ -48,8 +48,8 @@ pub fn model_from_page_data_constructs_waiting_converters_test() {
     == Some(non_negative_float.from_float_unsafe(2.5))
 
   list.each(model.converters, fn(target) {
-    assert target.rate == None
-    assert target.rate_status == Waiting(0, False)
+    assert converter.get_rate(target) == None
+    assert converter.get_rate_status(target) == Waiting(0, False)
     assert converter.get_parsed_amount(target, Right) == None
     assert amount_input.get_display_text(
         converter.get_converter_input(target, Right).amount_input,
@@ -74,11 +74,11 @@ pub fn model_from_page_data_preserves_duplicate_pairs_and_small_amounts_test() {
 
   let model = client.model_from_page_data(data)
   let assert [first, second] = model.converters
-  assert first.id == "converter-1"
-  assert second.id == "converter-2"
+  assert converter.get_id(first) == "converter-1"
+  assert converter.get_id(second) == "converter-2"
   assert client.model_to_client_state(model).converters == converter_states
-  assert first.rate_status == Waiting(0, False)
-  assert second.rate_status == Waiting(0, False)
+  assert converter.get_rate_status(first) == Waiting(0, False)
+  assert converter.get_rate_status(second) == Waiting(0, False)
 }
 
 // model_to_client_state

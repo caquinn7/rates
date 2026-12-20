@@ -93,7 +93,7 @@ pub fn model_with_converter(model: Model, converter: Converter) -> Model {
   let converters =
     model.converters
     |> list.map(fn(conv) {
-      case conv.id == converter.id {
+      case converter.get_id(conv) == converter.get_id(converter) {
         True -> converter
         False -> conv
       }
@@ -106,7 +106,7 @@ pub fn get_next_converter_id(model: Model) -> String {
   let max_id =
     model.converters
     |> list.map(fn(converter) {
-      converter.id
+      converter.get_id(converter)
       |> string.split_once("-")
       |> result.map(pair.second)
       |> result.try(int.parse)
@@ -219,7 +219,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         |> list.map(fn(converter) {
           websocket_client.subscribe_to_rate(
             socket,
-            subscription_id.from_string_unsafe(converter.id),
+            subscription_id.from_string_unsafe(converter.get_id(converter)),
             converter.to_rate_request(converter),
           )
         })
@@ -294,8 +294,10 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
                     window.set_timeout(
                       fn() {
                         dispatch(AppScheduledRateChangeIndicatorReset(
-                          converter.id,
-                          side.opposite_side(converter.last_edited),
+                          converter.get_id(converter),
+                          side.opposite_side(converter.get_last_edited(
+                            converter,
+                          )),
                         ))
                       },
                       3000,
@@ -317,7 +319,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 
     FromConverter(converter_id, converter_msg) -> {
       model.converters
-      |> list.find(fn(converter) { converter.id == converter_id })
+      |> list.find(fn(converter) { converter.get_id(converter) == converter_id })
       |> result.map(fn(target_converter) {
         case converter.update(target_converter, converter_msg) {
           #(converter, converter_effect) -> {
@@ -337,7 +339,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
                     window.set_timeout(
                       fn() {
                         dispatch(FromConverter(
-                          converter.id,
+                          converter.get_id(converter),
                           converter.AmountCommitDue(side, revision),
                         ))
                       },
@@ -393,7 +395,9 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
                   Some(socket) ->
                     websocket_client.subscribe_to_rate(
                       socket,
-                      subscription_id.from_string_unsafe(converter.id),
+                      subscription_id.from_string_unsafe(converter.get_id(
+                        converter,
+                      )),
                       converter.to_rate_request(converter),
                     )
                 }
@@ -442,7 +446,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         Some(socket) ->
           websocket_client.subscribe_to_rate(
             socket,
-            subscription_id.from_string_unsafe(new_converter.id),
+            subscription_id.from_string_unsafe(converter.get_id(new_converter)),
             converter.to_rate_request(new_converter),
           )
       }
@@ -457,7 +461,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         Model(
           ..model,
           converters: list.filter(model.converters, fn(converter) {
-            converter.id != converter_id
+            converter.get_id(converter) != converter_id
           }),
         )
 
@@ -563,7 +567,9 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     AppScheduledRateChangeIndicatorReset(converter_id, side) -> {
       let target_converter =
         model.converters
-        |> list.find(fn(converter) { converter.id == converter_id })
+        |> list.find(fn(converter) {
+          converter.get_id(converter) == converter_id
+        })
 
       let model = case target_converter {
         Error(_) -> model
@@ -580,24 +586,17 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 
     AppScheduledLoadingIndicator(converter_id, expected_token) -> {
       let target =
-        list.find(model.converters, fn(converter) {
-          converter.id == converter_id
+        model.converters
+        |> list.find(fn(converter) {
+          converter.get_id(converter) == converter_id
         })
+        |> result.try(converter.show_loading_indicator(_, expected_token))
+
       let model = case target {
+        Ok(converter) -> model_with_converter(model, converter)
         Error(_) -> model
-        Ok(converter) ->
-          case converter.rate_status {
-            converter.Waiting(token, _) if token == expected_token ->
-              model_with_converter(
-                model,
-                converter.Converter(
-                  ..converter,
-                  rate_status: converter.Waiting(token, True),
-                ),
-              )
-            _ -> model
-          }
       }
+
       #(model, effect.none())
     }
 
@@ -612,30 +611,30 @@ fn schedule_loading_indicator(
   model: Model,
   target: Converter,
 ) -> #(Model, Effect(Msg)) {
-  case target.rate_status {
-    converter.Waiting(_, _) -> {
-      // Model-wide tokens distinguish requests even when a deleted converter ID
-      // is reused before its loading timer fires.
-      let token = model.next_loading_token
-      let target =
-        converter.Converter(
-          ..target,
-          rate_status: converter.Waiting(token, False),
-        )
+  // Model-wide tokens distinguish requests even when a deleted converter ID
+  // is reused before its loading timer fires.
+  let token = model.next_loading_token
+  case converter.arm_loading_indicator(target, token) {
+    Ok(target) -> {
       let model = model_with_converter(model, target)
       let model = Model(..model, next_loading_token: token + 1)
       let effect =
         effect.from(fn(dispatch) {
           let _ =
             window.set_timeout(
-              fn() { dispatch(AppScheduledLoadingIndicator(target.id, token)) },
+              fn() {
+                dispatch(AppScheduledLoadingIndicator(
+                  converter.get_id(target),
+                  token,
+                ))
+              },
               loading_indicator_delay_ms,
             )
           Nil
         })
       #(model, effect)
     }
-    _ -> #(model, effect.none())
+    Error(_) -> #(model, effect.none())
   }
 }
 
@@ -646,7 +645,7 @@ fn matching_converter(
 ) -> Result(Converter, Nil) {
   use converter <- result.try(
     list.find(model.converters, fn(converter) {
-      converter.id == subscription_id.to_string(id)
+      converter.get_id(converter) == subscription_id.to_string(id)
     }),
   )
   case converter.to_rate_request(converter) == request {
@@ -668,7 +667,7 @@ fn encode_state_in_url(model: Model) {
   // right-side amount cannot yet be converted into one.
   let missing_left_amount =
     list.any(model.converters, fn(converter) {
-      converter.last_edited == Right
+      converter.get_last_edited(converter) == Right
       && option.is_some(converter.get_parsed_amount(converter, Right))
       && option.is_none(converter.get_parsed_amount(converter, Left))
     })
@@ -796,7 +795,7 @@ fn main_content(model: Model) -> Element(Msg) {
       let is_last_converter = list.length(model.converters) - 1 == index
       let is_only_converter = list.length(model.converters) == 1
       let row = converter_row(converter, is_last_converter, is_only_converter)
-      #(converter.id, row)
+      #(converter.get_id(converter), row)
     })
 
   html.div([attribute.class("container max-w-4xl mx-auto px-4")], [
@@ -828,7 +827,7 @@ fn converter_row(
   let converter_elem =
     converter
     |> converter.view
-    |> element.map(FromConverter(converter.id, _))
+    |> element.map(FromConverter(converter.get_id(converter), _))
 
   let left_column = case show_add {
     False -> element.none()
@@ -844,7 +843,7 @@ fn converter_row(
         button(
           "btn-warning",
           icons.x(),
-          UserClickedDeleteConverter(converter.id),
+          UserClickedDeleteConverter(converter.get_id(converter)),
         ),
       ])
 

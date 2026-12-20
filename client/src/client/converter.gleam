@@ -17,14 +17,14 @@ import lustre/element/html
 import shared/currency.{type Currency}
 import shared/numbers/non_negative_float.{type NonNegativeFloat}
 import shared/numbers/positive_float.{type PositiveFloat}
-import shared/rates/rate_request.{RateRequest}
+import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/websocket_response.{
   type SubscriptionError, CurrencyNotFound, RateUnavailable,
 }
 
 /// State of a currency converter, including both inputs, the exchange rate,
 /// the direction of conversion and the status of the rate request.
-pub type Converter {
+pub opaque type Converter {
   Converter(
     /// Unique identifier for this converter and its associated controls.
     id: String,
@@ -44,8 +44,9 @@ pub type Converter {
 
 /// Status of the exchange rate for a converter's selected currency pair.
 pub type RateStatus {
-  /// Awaiting a rate. The token identifies the current loading timer and
-  /// `show_indicator` controls whether the loading spinner is visible.
+  /// Awaiting a rate. The token identifies the current loading timer, with `0`
+  /// indicating that no timer has been armed. `show_indicator` controls
+  /// whether the loading spinner is visible.
   Waiting(token: Int, show_indicator: Bool)
   /// A rate has been received and is available for conversion.
   Current
@@ -55,7 +56,7 @@ pub type RateStatus {
   Failed(SubscriptionError)
 }
 
-/// State of one side of the converter, containing its amount field and
+/// Snapshot of one side of a converter, containing its amount field and
 /// currency selector.
 pub type ConverterInput {
   ConverterInput(
@@ -136,13 +137,7 @@ pub fn with_master_currency_list(
     let filter_text =
       get_converter_input(converter, side).currency_selector.currency_filter
 
-    with_filtered_currencies(
-      converter,
-      side,
-      filter_text,
-      currency_filtering.currency_matches_filter,
-      currency_filtering.get_default_currencies,
-    )
+    with_filtered_currencies(converter, side, filter_text)
   }
 
   Converter(..converter, master_currency_list: currencies)
@@ -204,6 +199,36 @@ pub fn waiting_for_rate(converter: Converter) -> Converter {
   |> clear_calculated_amount
   |> with_glow_cleared(Left)
   |> with_glow_cleared(Right)
+}
+
+/// Associates a positive loading timer token with a converter awaiting a rate.
+/// Hides the loading indicator until that timer expires. The caller is
+/// responsible for allocating unique tokens and scheduling the timer.
+/// Returns `Error(Nil)` if the token is invalid or the converter is no longer
+/// waiting for a rate.
+pub fn arm_loading_indicator(
+  converter: Converter,
+  token: Int,
+) -> Result(Converter, Nil) {
+  case converter.rate_status {
+    Waiting(_, _) if token > 0 ->
+      Ok(Converter(..converter, rate_status: Waiting(token, False)))
+    _ -> Error(Nil)
+  }
+}
+
+/// Shows the loading indicator if the converter is still waiting for a rate
+/// and its armed token matches the supplied token. Returns `Error(Nil)` for an
+/// invalid or stale token, or if the converter is no longer waiting.
+pub fn show_loading_indicator(
+  converter: Converter,
+  expected_token: Int,
+) -> Result(Converter, Nil) {
+  case converter.rate_status {
+    Waiting(token, _) if token > 0 && token == expected_token ->
+      Ok(Converter(..converter, rate_status: Waiting(token, True)))
+    _ -> Error(Nil)
+  }
 }
 
 fn clear_calculated_amount(converter: Converter) -> Converter {
@@ -271,7 +296,7 @@ fn apply_rate(converter: Converter, rate: Option(PositiveFloat)) -> Converter {
 /// Determines the amount input's rate-change color by comparing the previous
 /// and new rates. Returns `NoChange` for equal rates or when the previous rate
 /// is absent. With a previous rate and no new rate, returns `None`.
-pub fn border_color_from_rate_change(
+fn border_color_from_rate_change(
   previous_rate: Option(PositiveFloat),
   new_rate: Option(PositiveFloat),
 ) -> Option(RateChangeColor) {
@@ -279,8 +304,8 @@ pub fn border_color_from_rate_change(
     Some(x), Some(y) if x == y -> Some(NoChange)
     Some(x), Some(y) ->
       case positive_float.is_less_than(x, y) {
-        False -> Some(Decreased)
         True -> Some(Increased)
+        False -> Some(Decreased)
       }
     None, _ -> Some(NoChange)
     Some(_), None -> None
@@ -396,35 +421,33 @@ pub fn with_selected_currency(
   }
 }
 
-/// Updates the specified currency selector's focused option using the supplied
-/// callback. The index is zero-based, and `None` clears focus.
-pub fn with_focused_index(
+/// Updates the specified currency selector's focused option. The index is
+/// zero-based, and `None` clears focus.
+fn with_focused_index(
   converter: Converter,
   side: Side,
-  get_next_index: fn() -> Option(Int),
+  index: Option(Int),
 ) -> Converter {
-  map_currency_selector(converter, side, fn(selector) {
-    currency_selector.with_focused_index(selector, get_next_index())
-  })
+  map_currency_selector(converter, side, currency_selector.with_focused_index(
+    _,
+    index,
+  ))
 }
 
 /// Rebuilds the options of the specified currency selector using the master
-/// currency list, excluding its selected currency. Uses the default picker for
-/// an empty filter or the supplied matcher for non-empty text.
-pub fn with_filtered_currencies(
+/// currency list, excluding its selected currency.
+fn with_filtered_currencies(
   converter: Converter,
   side: Side,
   filter_text: String,
-  currency_matcher: fn(Currency, String) -> Bool,
-  default_currency_picker: fn(List(Currency)) -> List(Currency),
 ) -> Converter {
   map_currency_selector(converter, side, fn(selector) {
     currency_selector.with_filtered_currencies(
       selector,
       converter.master_currency_list,
       filter_text,
-      currency_matcher,
-      default_currency_picker,
+      currency_filtering.currency_matches_filter,
+      currency_filtering.get_default_currencies,
     )
   })
 }
@@ -462,7 +485,7 @@ fn converter_with_mapped_inputs(
 
 /// Applies a function to one input in a left-right input pair and returns the
 /// updated pair.
-pub fn map_converter_inputs(
+fn map_converter_inputs(
   inputs: #(ConverterInput, ConverterInput),
   side: Side,
   apply: fn(ConverterInput) -> ConverterInput,
@@ -473,8 +496,34 @@ pub fn map_converter_inputs(
   }
 }
 
-/// Returns the converter input for the specified side.
-pub fn get_converter_input(converter: Converter, side: Side) {
+/// Returns the unique identifier of the converter.
+pub fn get_id(converter: Converter) -> String {
+  converter.id
+}
+
+/// Returns the side whose amount drives the conversion.
+pub fn get_last_edited(converter: Converter) -> Side {
+  converter.last_edited
+}
+
+/// Returns the stored left-to-right exchange rate, if available. A failed
+/// request may retain the last known rate.
+pub fn get_rate(converter: Converter) -> Option(PositiveFloat) {
+  converter.rate
+}
+
+/// Returns the exchange rate status for the selected currency pair.
+pub fn get_rate_status(converter: Converter) -> RateStatus {
+  converter.rate_status
+}
+
+/// Returns the full list of currencies known to the converter.
+pub fn get_master_currency_list(converter: Converter) -> List(Currency) {
+  converter.master_currency_list
+}
+
+/// Returns a snapshot of the converter input for the specified side.
+pub fn get_converter_input(converter: Converter, side: Side) -> ConverterInput {
   case side {
     Left -> converter.inputs.0
     Right -> converter.inputs.1
@@ -497,7 +546,7 @@ pub fn get_parsed_amount(
 
 /// Builds a rate request from the selected left currency to the selected right
 /// currency, regardless of which side was last edited.
-pub fn to_rate_request(converter: Converter) {
+pub fn to_rate_request(converter: Converter) -> RateRequest {
   let from =
     get_converter_input(converter, Left).currency_selector.selected_currency
   let to =
@@ -514,6 +563,16 @@ pub fn has_pending_amount_edit(converter: Converter) -> Bool {
   })
 }
 
+fn finish_amount_edits(converter: Converter) -> Converter {
+  list.fold([Left, Right], converter, fn(converter, side) {
+    let amount = get_converter_input(converter, side).amount_input
+    case amount_input.get_edit_draft(amount) {
+      None -> converter
+      Some(draft) -> finish_amount_edit(converter, side, draft).0
+    }
+  })
+}
+
 fn finish_amount_edit(
   converter: Converter,
   side: Side,
@@ -526,16 +585,6 @@ fn finish_amount_edit(
     False -> map_amount_input(converter, side, fn(_) { amount })
   }
   #(converter, committed)
-}
-
-fn finish_amount_edits(converter: Converter) -> Converter {
-  list.fold([Left, Right], converter, fn(converter, side) {
-    let amount = get_converter_input(converter, side).amount_input
-    case amount_input.get_edit_draft(amount) {
-      None -> converter
-      Some(draft) -> finish_amount_edit(converter, side, draft).0
-    }
-  })
 }
 
 /// Events that can update a converter's amount inputs or currency selectors.
@@ -629,14 +678,8 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
 
     UserClickedCurrencySelector(side) -> {
       let converter =
-        with_filtered_currencies(
-          converter,
-          side,
-          "",
-          currency_filtering.currency_matches_filter,
-          currency_filtering.get_default_currencies,
-        )
-        |> with_focused_index(side, fn() { None })
+        with_filtered_currencies(converter, side, "")
+        |> with_focused_index(side, None)
         |> with_toggled_dropdown(side)
 
       let effect = {
@@ -652,14 +695,7 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
     }
 
     UserFilteredCurrencies(side, filter_text) -> {
-      let converter =
-        with_filtered_currencies(
-          converter,
-          side,
-          filter_text,
-          currency_filtering.currency_matches_filter,
-          currency_filtering.get_default_currencies,
-        )
+      let converter = with_filtered_currencies(converter, side, filter_text)
 
       let effect = {
         let currency_selector =

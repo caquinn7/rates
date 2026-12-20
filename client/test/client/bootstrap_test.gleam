@@ -39,7 +39,9 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
 
   assert saved_state() == ClientState(data.converters)
   assert client.model_to_client_state(initial) == saved_state()
-  assert list.map(initial.converters, fn(target) { target.rate_status })
+  assert list.map(initial.converters, fn(target) {
+      converter.get_rate_status(target)
+    })
     == [Waiting(1, False), Waiting(2, False), Waiting(3, False)]
   assert initial.next_loading_token == 4
   assert !has_spinner(initial)
@@ -53,7 +55,9 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
   assert take_messages() == []
   advance_time(1)
   let visible = deliver_messages(initial)
-  assert list.map(visible.converters, fn(target) { target.rate_status })
+  assert list.map(visible.converters, fn(target) {
+      converter.get_rate_status(target)
+    })
     == [Waiting(1, True), Waiting(2, True), Waiting(3, True)]
   assert has_spinner(visible)
   assert saved_state() == ClientState(data.converters)
@@ -84,13 +88,13 @@ pub fn startup_quotes_settle_rows_independently_test() {
     ))
 
   let assert [current, untracked, waiting] = settled.converters
-  assert current.rate_status == Current
-  assert untracked.rate_status == NotTracked
+  assert converter.get_rate_status(current) == Current
+  assert converter.get_rate_status(untracked) == NotTracked
   assert amount_input.get_display_text(
       converter.get_converter_input(untracked, Right).amount_input,
     )
     == "price not tracked"
-  assert waiting.rate_status == Waiting(3, False)
+  assert converter.get_rate_status(waiting) == Waiting(3, False)
 
   advance_time(300)
   let visible = deliver_messages(settled)
@@ -98,7 +102,7 @@ pub fn startup_quotes_settle_rows_independently_test() {
     visible.converters
   assert still_current == current
   assert still_untracked == untracked
-  assert still_waiting.rate_status == Waiting(3, True)
+  assert converter.get_rate_status(still_waiting) == Waiting(3, True)
 }
 
 pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test() {
@@ -119,7 +123,7 @@ pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test(
       ),
     )
   let assert [target, ..] = loaded.converters
-  assert target.rate_status == Current
+  assert converter.get_rate_status(target) == Current
 
   let disconnected = update(loaded, FromWebSocket(OnClose(1001)))
   assert disconnected.converters == loaded.converters
@@ -162,7 +166,7 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
       ),
     )
   let assert [target, ..] = loaded.converters
-  assert target.rate_status == Current
+  assert converter.get_rate_status(target) == Current
   assert converter.get_parsed_amount(target, Right) == Some(amount(0.00000002))
   assert saved_state() == ClientState(data.converters)
 }
@@ -181,7 +185,7 @@ pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
       SubscriptionFailed(id, RateRequest(1, 2781), RateUnavailable),
     )
   let assert [target, ..] = failed.converters
-  assert target.rate_status == Failed(RateUnavailable)
+  assert converter.get_rate_status(target) == Failed(RateUnavailable)
   assert converter.get_parsed_amount(target, Left) == Some(amount(0.00000001))
   assert amount_input.get_display_text(
       converter.get_converter_input(target, Right).amount_input,
@@ -199,7 +203,7 @@ pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
       SubscriptionUpdate(id, quote(1, 2781, Some(rate(2.0)))),
     )
   let assert [target, ..] = recovered.converters
-  assert target.rate_status == Current
+  assert converter.get_rate_status(target) == Current
   assert converter.get_parsed_amount(target, Right) == Some(amount(0.00000002))
   assert !string.contains(render(recovered), "Rate unavailable")
   assert client.model_to_client_state(recovered) == ClientState(data.converters)
@@ -237,15 +241,15 @@ pub fn startup_loading_timer_does_not_affect_a_reused_converter_id_test() {
   let removed = update(initial, UserClickedDeleteConverter("converter-1"))
   let added = update(removed, UserClickedAddConverter)
   let assert [target] = added.converters
-  assert target.id == "converter-1"
-  assert target.rate_status == Waiting(2, False)
+  assert converter.get_id(target) == "converter-1"
+  assert converter.get_rate_status(target) == Waiting(2, False)
 
   advance_time(200)
   assert deliver_messages(added) == added
   advance_time(100)
   let visible = deliver_messages(added)
   let assert [target] = visible.converters
-  assert target.rate_status == Waiting(2, True)
+  assert converter.get_rate_status(target) == Waiting(2, True)
 }
 
 pub fn waiting_converters_still_allow_adding_a_converter_test() {
@@ -260,11 +264,11 @@ pub fn waiting_converters_still_allow_adding_a_converter_test() {
   let updated = update(connected, UserClickedAddConverter)
   let assert [first, second, third, new_converter] = updated.converters
   assert [first, second, third] == connected.converters
-  assert new_converter.id == "converter-4"
+  assert converter.get_id(new_converter) == "converter-4"
   assert converter.get_selected_currency_id(new_converter, Left) == 1
   assert converter.get_selected_currency_id(new_converter, Right) == 2781
   assert converter.get_parsed_amount(new_converter, Left) == Some(amount(1.0))
-  assert new_converter.rate_status == Waiting(4, False)
+  assert converter.get_rate_status(new_converter) == Waiting(4, False)
 
   // Send one new subscription after the three startup subscriptions.
   let assert [_, _, _, subscription_message] = sent_messages()

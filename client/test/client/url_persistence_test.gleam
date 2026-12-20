@@ -1,7 +1,7 @@
 import client.{type Model, Model}
 import client/converter
 import client/converter/side.{Left, Right}
-import client/ui/button_dropdown.{Enter}
+import client/ui/button_dropdown.{ArrowDown, Enter}
 import client/websocket/websocket.{type WebSocket, OnTextMessage}
 import gleam/json
 import gleam/list
@@ -106,8 +106,12 @@ pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
           target,
           converter.UserFilteredCurrencies(selection_side, "ETH"),
         )
-      let target =
-        converter.with_focused_index(target, selection_side, fn() { Some(0) })
+      let #(target, focus_effect) =
+        converter.update(
+          target,
+          converter.UserPressedKeyInCurrencySelector(selection_side, ArrowDown),
+        )
+      assert focus_effect == converter.ScrollToOption(selection_side, 0)
       let initial = client.model_with_converter(initial, target)
       let initial = snapshot(initial)
       let previous_url = encoded_state()

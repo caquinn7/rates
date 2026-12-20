@@ -1,5 +1,5 @@
 import client.{type Model}
-import client/converter.{Converter, Waiting}
+import client/converter.{Waiting}
 import client/websocket/websocket.{OnTextMessage}
 import gleam/json
 import gleam/list
@@ -26,8 +26,8 @@ pub fn loading_spinner_replaces_equals_only_after_its_timer_fires_test() {
 
   let visible = deliver_loading_timer(pending, 1)
   let assert [target] = visible.converters
-  assert target.rate == None
-  assert target.rate_status == Waiting(1, True)
+  assert converter.get_rate(target) == None
+  assert converter.get_rate_status(target) == Waiting(1, True)
   assert has_loading_spinner(visible)
   assert !has_equal_sign(visible)
   assert !string.contains(render(visible), "Waiting for a rate")
@@ -106,7 +106,7 @@ fn loading_model(token: Int) -> Model {
       ),
     )
   let assert [target] = model.converters
-  let target = Converter(..target, rate_status: Waiting(token, False))
+  let assert Ok(target) = converter.arm_loading_indicator(target, token)
   client.Model(..model, converters: [target], next_loading_token: token + 1)
 }
 

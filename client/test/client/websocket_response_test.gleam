@@ -43,9 +43,13 @@ pub fn rate_failure_only_updates_the_matching_converter_test() {
   let updated_model = receive_response(initial_model, response)
   let assert [updated_bitcoin, updated_ethereum] = updated_model.converters
 
-  assert updated_bitcoin.rate_status == Failed(RateUnavailable)
-  assert updated_bitcoin.rate == initial_bitcoin.rate
-  assert updated_bitcoin.inputs == initial_bitcoin.inputs
+  assert converter.get_rate_status(updated_bitcoin) == Failed(RateUnavailable)
+  assert converter.get_rate(updated_bitcoin)
+    == converter.get_rate(initial_bitcoin)
+  assert converter.get_converter_input(updated_bitcoin, Left)
+    == converter.get_converter_input(initial_bitcoin, Left)
+  assert converter.get_converter_input(updated_bitcoin, Right)
+    == converter.get_converter_input(initial_bitcoin, Right)
   assert updated_ethereum == initial_ethereum
 
   let rendered_page =
@@ -106,8 +110,9 @@ pub fn failure_before_the_first_rate_preserves_the_entered_amount_test() {
   let updated_model = receive_response(waiting_model, response)
   let assert [failed_bitcoin, _] = updated_model.converters
 
-  assert failed_bitcoin.rate == None
-  assert failed_bitcoin.rate_status == Failed(CurrencyNotFound(bitcoin_id))
+  assert converter.get_rate(failed_bitcoin) == None
+  assert converter.get_rate_status(failed_bitcoin)
+    == Failed(CurrencyNotFound(bitcoin_id))
   assert_parsed_amount(failed_bitcoin, Left, 10.0)
   assert amount_input.get_display_text(amount_input(failed_bitcoin, Right))
     == ""
@@ -138,7 +143,7 @@ pub fn successful_rate_update_clears_the_error_test() {
     )
   let assert [recovered_bitcoin, _] = recovered_model.converters
 
-  assert recovered_bitcoin.rate_status == Current
+  assert converter.get_rate_status(recovered_bitcoin) == Current
   assert_parsed_amount(recovered_bitcoin, Right, 40.0)
 
   let rendered_converter =
@@ -165,7 +170,7 @@ pub fn missing_price_clears_the_error_and_shows_price_not_tracked_test() {
     )
   let assert [untracked_bitcoin, _] = updated_model.converters
 
-  assert untracked_bitcoin.rate_status == NotTracked
+  assert converter.get_rate_status(untracked_bitcoin) == NotTracked
   assert amount_input.get_display_text(amount_input(untracked_bitcoin, Right))
     == "price not tracked"
 }
@@ -191,7 +196,10 @@ pub fn rate_failure_preserves_pending_edits_and_stale_conversions_test() {
 
     let failed_model = receive_response(editing_model, response)
     let assert [failed_bitcoin, _] = failed_model.converters
-    assert failed_bitcoin.inputs == pending_bitcoin.inputs
+    assert converter.get_converter_input(failed_bitcoin, Left)
+      == converter.get_converter_input(pending_bitcoin, Left)
+    assert converter.get_converter_input(failed_bitcoin, Right)
+      == converter.get_converter_input(pending_bitcoin, Right)
 
     let #(committed_bitcoin, _) =
       converter.update(
@@ -199,7 +207,8 @@ pub fn rate_failure_preserves_pending_edits_and_stale_conversions_test() {
         converter.AmountCommitDue(edited_side, revision),
       )
 
-    assert committed_bitcoin.rate_status == Failed(RateUnavailable)
+    assert converter.get_rate_status(committed_bitcoin)
+      == Failed(RateUnavailable)
     assert_parsed_amount(committed_bitcoin, edited_side, 123.0)
     assert_parsed_amount(
       committed_bitcoin,
@@ -224,9 +233,9 @@ pub fn changing_currency_clears_rate_and_error_and_invalidates_edit_timer_test()
         Crypto(3, "Other", "OTH", None),
       )
 
-    assert changed_converter.rate == None
-    assert changed_converter.rate_status == Waiting(0, False)
-    assert changed_converter.last_edited == edited_side
+    assert converter.get_rate(changed_converter) == None
+    assert converter.get_rate_status(changed_converter) == Waiting(0, False)
+    assert converter.get_last_edited(changed_converter) == edited_side
     assert_parsed_amount(changed_converter, edited_side, 123.0)
     assert amount_input.get_display_text(amount_input(
         changed_converter,
@@ -251,8 +260,10 @@ pub fn selecting_the_same_currency_preserves_rate_and_error_test() {
       Crypto(bitcoin_id, "Bitcoin", "BTC", None),
     )
 
-  assert unchanged_converter.rate == failed_bitcoin.rate
-  assert unchanged_converter.rate_status == failed_bitcoin.rate_status
+  assert converter.get_rate(unchanged_converter)
+    == converter.get_rate(failed_bitcoin)
+  assert converter.get_rate_status(unchanged_converter)
+    == converter.get_rate_status(failed_bitcoin)
 }
 
 pub fn protocol_errors_are_visible_and_clear_after_a_valid_response_test() {

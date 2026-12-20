@@ -82,7 +82,7 @@ pub fn entered_digits_survive_blur_and_refocus_for_crypto_and_fiat_test() {
                 UserBlurredAmount(edited_side, input_event(retained)),
               )
             assert effect == NoEffect
-            assert reblurred.last_edited == edited_side
+            assert converter.get_last_edited(reblurred) == edited_side
             assert amount_input.get_display_text(amount_input(
                 reblurred,
                 edited_side,
@@ -180,7 +180,7 @@ pub fn editing_the_calculated_side_replaces_the_previous_entered_text_test() {
       )
     let calculated_side = side.opposite_side(edited_side)
     let inspected = focus(entered, calculated_side)
-    assert inspected.last_edited == edited_side
+    assert converter.get_last_edited(inspected) == edited_side
     let #(unmodified, _) =
       converter.update(
         inspected,
@@ -189,7 +189,7 @@ pub fn editing_the_calculated_side_replaces_the_previous_entered_text_test() {
           input_event(draft_text(inspected, calculated_side)),
         ),
       )
-    assert unmodified.last_edited == edited_side
+    assert converter.get_last_edited(unmodified) == edited_side
     assert amount_input.get_entered_text(amount_input(unmodified, edited_side))
       == Some("1.2300")
 
@@ -200,7 +200,7 @@ pub fn editing_the_calculated_side_replaces_the_previous_entered_text_test() {
         pending,
         UserBlurredAmount(calculated_side, input_event("5.6700")),
       )
-    assert reversed.last_edited == calculated_side
+    assert converter.get_last_edited(reversed) == calculated_side
     assert amount_input.get_display_text(amount_input(reversed, calculated_side))
       == "5.6700"
     assert amount_input.get_entered_text(amount_input(reversed, calculated_side))
@@ -403,7 +403,8 @@ pub fn focus_reveals_ungrouped_value_without_changing_driver_test() {
     assert draft_text(focused, edited_side) == expected_draft
     assert amount_input.get_parsed(amount_input(focused, edited_side))
       == amount_input.get_parsed(amount_input(original, edited_side))
-    assert focused.last_edited == original.last_edited
+    assert converter.get_last_edited(focused)
+      == converter.get_last_edited(original)
   })
 }
 
@@ -533,7 +534,8 @@ pub fn focus_preserves_full_stored_precision_and_magnitude_test() {
       assert effect == NoEffect
       assert amount_input.get_parsed(amount_input(blurred, edited_side))
         == amount_input.get_parsed(amount_input(original, edited_side))
-      assert blurred.last_edited == original.last_edited
+      assert converter.get_last_edited(blurred)
+        == converter.get_last_edited(original)
     })
   })
 }
@@ -692,7 +694,8 @@ pub fn immediate_untouched_blur_preserves_full_precision_test() {
     assert effect == NoEffect
     assert amount_input.get_parsed(amount_input(blurred, edited_side))
       == amount_input.get_parsed(amount_input(original, edited_side))
-    assert blurred.last_edited == original.last_edited
+    assert converter.get_last_edited(blurred)
+      == converter.get_last_edited(original)
   })
 }
 
@@ -712,7 +715,7 @@ pub fn untouched_focus_blur_does_not_replace_live_updated_amount_test() {
     )
 
   assert effect == NoEffect
-  assert blurred.last_edited == Left
+  assert converter.get_last_edited(blurred) == Left
   assert amount_input.get_display_text(amount_input(blurred, Right)) == "3,000"
   assert_parsed_amount(blurred, Right, 3000.0)
 }
@@ -752,7 +755,7 @@ pub fn switching_focus_finishes_previous_pending_edit_test() {
 
   assert amount_input.get_edit_draft(amount_input(focused_right, Left)) == None
   assert draft_text(focused_right, Right) == "246"
-  assert focused_right.last_edited == Left
+  assert converter.get_last_edited(focused_right) == Left
   assert converter.update(focused_right, AmountCommitDue(Left, revision))
     == #(focused_right, NoEffect)
 }

@@ -1,12 +1,11 @@
 import client/converter.{
-  AmountCommitDue, AmountCommitted, Converter, ConverterInput, Current,
-  EmptyCurrencyList, FocusOnCurrencyFilter, NoEffect, NotTracked,
-  RequestCurrencies, RequestRate, ScheduleAmountCommit, ScrollToOption,
-  SelectedCurrencyNotFound, UserClickedCurrencySelector, UserEnteredAmount,
-  UserFilteredCurrencies, UserFocusedAmount, UserPressedKeyInCurrencySelector,
+  AmountCommitDue, AmountCommitted, EmptyCurrencyList, FocusOnCurrencyFilter,
+  NoEffect, NotTracked, RequestCurrencies, RequestRate, ScheduleAmountCommit,
+  ScrollToOption, SelectedCurrencyNotFound, UserClickedCurrencySelector,
+  UserEnteredAmount, UserFilteredCurrencies, UserFocusedAmount,
+  UserPressedKeyInCurrencySelector, Waiting,
 }
 import client/converter/amount_input.{Decreased, Increased, NoChange}
-import client/converter/currency_selector.{CurrencySelector}
 import client/converter/side.{Left, Right}
 import client/currency/collection as currency_collection
 import client/currency/formatting as currency_formatting
@@ -18,6 +17,7 @@ import shared/currency.{Crypto}
 import shared/numbers/non_negative_float
 import shared/numbers/positive_float
 import shared/rates/rate_request.{RateRequest}
+import shared/websocket_response.{RateUnavailable}
 
 // new
 
@@ -61,18 +61,19 @@ pub fn new_returns_ok_with_valid_inputs_test() {
   let right_converter_input = converter.get_converter_input(converter, Right)
   let right_currency_selector = right_converter_input.currency_selector
 
-  assert converter.id == "my-converter"
-  assert converter.last_edited == Left
+  assert converter.get_id(converter) == "my-converter"
+  assert converter.get_last_edited(converter) == Left
 
   assert left_currency_selector.id == "currency-selector-my-converter-left"
   assert right_currency_selector.id == "currency-selector-my-converter-right"
 
-  assert converter.master_currency_list == currencies
+  assert converter.get_master_currency_list(converter) == currencies
 
   assert left_currency_selector.selected_currency.id == 1
   assert right_currency_selector.selected_currency.id == 2
 
-  assert converter.rate == None
+  assert converter.get_rate(converter) == None
+  assert converter.get_rate_status(converter) == NotTracked
   assert amount_input.get_parsed(right_converter_input.amount_input) == None
 
   assert amount_input.get_parsed(left_converter_input.amount_input)
@@ -83,14 +84,9 @@ pub fn new_returns_ok_with_valid_inputs_test() {
 
 pub fn with_master_currency_list_updates_master_list_test() {
   let target =
-    Converter(
-      "test-id",
-      [],
-      #(empty_converter_input(), empty_converter_input()),
-      Some(positive_float.from_float_unsafe(100.0)),
-      Right,
-      Current,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(100.0)))
 
   let new_currencies = [
     Crypto(1, "BTC", "Bitcoin", None),
@@ -99,7 +95,7 @@ pub fn with_master_currency_list_updates_master_list_test() {
 
   let result = converter.with_master_currency_list(target, new_currencies)
 
-  assert result.master_currency_list == new_currencies
+  assert converter.get_master_currency_list(result) == new_currencies
 }
 
 pub fn with_master_currency_list_refilters_both_sides_test() {
@@ -109,42 +105,41 @@ pub fn with_master_currency_list_refilters_both_sides_test() {
     Crypto(3, "Litecoin", "LTC", Some(3)),
   ]
 
-  // Set up converter with filter text on left side and different selected currencies
-  let converter_with_mixed_state =
-    Converter(..empty_converter(), inputs: #(
-      ConverterInput(
-        ..empty_converter_input(),
-        currency_selector: CurrencySelector(
-          ..empty_converter_input().currency_selector,
-          currency_filter: "bit",
-          // Has filter text
-          selected_currency: Crypto(4, "Ripple", "XRP", Some(4)),
-          // Won't match "bit" filter
-        ),
-      ),
-      ConverterInput(
-        ..empty_converter_input(),
-        currency_selector: CurrencySelector(
-          ..empty_converter_input().currency_selector,
-          selected_currency: Crypto(2, "Ethereum", "ETH", Some(2)),
-        ),
-      ),
-    ))
+  let assert Ok(target) =
+    converter.new(
+      "test",
+      [
+        Crypto(2, "Ethereum", "ETH", Some(2)),
+        Crypto(4, "Ripple", "XRP", Some(4)),
+        Crypto(5, "Bitcoin Cash", "BCH", Some(5)),
+      ],
+      #(4, 2),
+      "",
+    )
+  let #(converter_with_mixed_state, _) =
+    converter.update(target, UserFilteredCurrencies(Left, "bit"))
 
   let result =
     converter.with_master_currency_list(converter_with_mixed_state, currencies)
 
   // Should update master list
-  assert result.master_currency_list == currencies
+  assert converter.get_master_currency_list(result) == currencies
 
-  // Both sides should have been re-filtered (both should have currencies)
+  // Both sides should have been re-filtered using the updated list.
   let left_currencies =
     converter.get_converter_input(result, Left).currency_selector.currencies
   let right_currencies =
     converter.get_converter_input(result, Right).currency_selector.currencies
 
-  assert currency_collection.length(left_currencies) > 0
-  assert currency_collection.length(right_currencies) > 0
+  assert currency_collection.flatten(left_currencies)
+    == [
+      Crypto(1, "Bitcoin", "BTC", Some(1)),
+    ]
+  assert currency_collection.flatten(right_currencies)
+    == [
+      Crypto(1, "Bitcoin", "BTC", Some(1)),
+      Crypto(3, "Litecoin", "LTC", Some(3)),
+    ]
 
   // Filter text should be preserved
   assert converter.get_converter_input(result, Left).currency_selector.currency_filter
@@ -159,22 +154,69 @@ pub fn with_master_currency_list_refilters_both_sides_test() {
     == 2
 }
 
+// loading indicator
+
+pub fn arm_loading_indicator_accepts_positive_tokens_while_waiting_test() {
+  let waiting =
+    empty_converter()
+    |> converter.with_amount(Right, "100")
+    |> converter.waiting_for_rate
+  assert converter.get_rate_status(waiting) == Waiting(0, False)
+
+  assert converter.arm_loading_indicator(waiting, 0) == Error(Nil)
+  assert converter.arm_loading_indicator(waiting, -1) == Error(Nil)
+  let assert Ok(armed) = converter.arm_loading_indicator(waiting, 1)
+  assert converter.get_rate_status(armed) == Waiting(1, False)
+  assert converter.get_rate(armed) == None
+  assert converter.get_last_edited(armed) == Right
+  assert converter.get_converter_input(armed, Left)
+    == converter.get_converter_input(waiting, Left)
+  assert converter.get_converter_input(armed, Right)
+    == converter.get_converter_input(waiting, Right)
+}
+
+pub fn show_loading_indicator_requires_the_current_armed_token_test() {
+  let waiting = converter.waiting_for_rate(empty_converter())
+  assert converter.show_loading_indicator(waiting, 0) == Error(Nil)
+  assert converter.show_loading_indicator(waiting, -1) == Error(Nil)
+  assert converter.show_loading_indicator(waiting, 1) == Error(Nil)
+
+  let assert Ok(armed) = converter.arm_loading_indicator(waiting, 1)
+  let assert Ok(visible) = converter.show_loading_indicator(armed, 1)
+  assert converter.get_rate_status(visible) == Waiting(1, True)
+  assert converter.show_loading_indicator(visible, 1) == Ok(visible)
+
+  let assert Ok(rearmed) = converter.arm_loading_indicator(visible, 2)
+  assert converter.get_rate_status(rearmed) == Waiting(2, False)
+  assert converter.show_loading_indicator(rearmed, 1) == Error(Nil)
+  let assert Ok(visible) = converter.show_loading_indicator(rearmed, 2)
+  assert converter.get_rate_status(visible) == Waiting(2, True)
+
+  let waiting = converter.waiting_for_rate(visible)
+  assert converter.get_rate_status(waiting) == Waiting(0, False)
+  assert converter.show_loading_indicator(waiting, 2) == Error(Nil)
+}
+
+pub fn loading_indicator_operations_reject_settled_rate_statuses_test() {
+  let waiting = converter.waiting_for_rate(empty_converter())
+  let assert Ok(armed) = converter.arm_loading_indicator(waiting, 1)
+  let settled = [
+    converter.with_rate(armed, Some(positive_float.from_float_unsafe(2.0))),
+    converter.with_rate(armed, None),
+    converter.with_rate_error(armed, RateUnavailable),
+  ]
+  list.each(settled, fn(target) {
+    assert converter.arm_loading_indicator(target, 2) == Error(Nil)
+    assert converter.show_loading_indicator(target, 1) == Error(Nil)
+  })
+}
+
 // with_rate
 
 pub fn with_rate_calculates_right_side_when_left_edited_test() {
-  // Set up converter with valid amount on left side
-  let left_input =
-    ConverterInput(
-      parsed_amount_input(100.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, empty_converter_input()),
-      last_edited: Left,
-    )
+    empty_converter()
+    |> converter.with_amount(Left, "100")
 
   let rate = Some(positive_float.from_float_unsafe(2.5))
   let result = converter.with_rate(target, rate)
@@ -196,26 +238,16 @@ pub fn with_rate_calculates_right_side_when_left_edited_test() {
     == Some(non_negative_float.from_float_unsafe(250.0))
 
   // Rate should be updated
-  assert result.rate == rate
+  assert converter.get_rate(result) == rate
 
   // Other state should be preserved
-  assert result.last_edited == Left
+  assert converter.get_last_edited(result) == Left
 }
 
 pub fn with_rate_calculates_left_side_when_right_edited_test() {
-  // Set up converter with valid amount on right side
-  let right_input =
-    ConverterInput(
-      parsed_amount_input(500.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(empty_converter_input(), right_input),
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "500")
 
   let rate = Some(positive_float.from_float_unsafe(4.0))
   let result = converter.with_rate(target, rate)
@@ -237,28 +269,16 @@ pub fn with_rate_calculates_left_side_when_right_edited_test() {
     == Some(non_negative_float.from_float_unsafe(125.0))
 
   // Rate should be updated
-  assert result.rate == rate
+  assert converter.get_rate(result) == rate
 
   // Other state should be preserved
-  assert result.last_edited == Right
+  assert converter.get_last_edited(result) == Right
 }
 
 pub fn with_rate_no_conversion_when_no_parsed_amount_test() {
-  // Set up converter with no valid parsed amount on the last edited side
-  let left_input =
-    ConverterInput(
-      amount_input.new()
-        |> amount_input.with_amount(Crypto(0, "", "", None), "invalid"),
-      // Raw input but no parsed value
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, empty_converter_input()),
-      last_edited: Left,
-    )
+    empty_converter()
+    |> converter.with_amount(Left, "invalid")
 
   let rate = Some(positive_float.from_float_unsafe(2.5))
   let result = converter.with_rate(target, rate)
@@ -283,27 +303,17 @@ pub fn with_rate_no_conversion_when_no_parsed_amount_test() {
     == None
 
   // Rate should still be updated
-  assert result.rate == rate
+  assert converter.get_rate(result) == rate
 
   // Other state should be preserved
-  assert result.last_edited == Left
+  assert converter.get_last_edited(result) == Left
 }
 
 pub fn with_rate_handles_none_rate_when_left_side_is_last_edited_test() {
-  // Set up converter with valid amount on left side
-  let left_input =
-    ConverterInput(
-      parsed_amount_input(100.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, empty_converter_input()),
-      rate: Some(positive_float.from_float_unsafe(1.0)),
-      last_edited: Left,
-    )
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
 
   let result = converter.with_rate(target, None)
 
@@ -324,27 +334,17 @@ pub fn with_rate_handles_none_rate_when_left_side_is_last_edited_test() {
   assert amount_input.get_parsed(right_amount_input) == None
 
   // Rate should be updated to None
-  assert result.rate == None
+  assert converter.get_rate(result) == None
 
   // Other state should be preserved
-  assert result.last_edited == Left
+  assert converter.get_last_edited(result) == Left
 }
 
 pub fn with_rate_handles_none_rate_when_right_side_is_last_edited_test() {
-  // Set up converter with valid amount on right side
-  let right_input =
-    ConverterInput(
-      parsed_amount_input(250.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(empty_converter_input(), right_input),
-      rate: Some(positive_float.from_float_unsafe(1.0)),
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "250")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
 
   let result = converter.with_rate(target, None)
 
@@ -364,32 +364,17 @@ pub fn with_rate_handles_none_rate_when_right_side_is_last_edited_test() {
   assert amount_input.get_parsed(left_amount_input) == None
 
   // Rate should be updated to None
-  assert result.rate == None
+  assert converter.get_rate(result) == None
 
   // Other state should be preserved
-  assert result.last_edited == Right
+  assert converter.get_last_edited(result) == Right
 }
 
 pub fn with_rate_transitions_from_none_to_some_test() {
-  // Set up converter with None rate and "price not tracked" showing
-  let left_input =
-    ConverterInput(
-      parsed_amount_input(100.0),
-      empty_converter_input().currency_selector,
-    )
-
-  let right_input =
-    ConverterInput(
-      amount_input.new() |> amount_input.with_untracked_price,
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, right_input),
-      last_edited: Left,
-    )
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(None)
 
   // Transition to valid rate
   let rate = Some(positive_float.from_float_unsafe(3.0))
@@ -412,24 +397,13 @@ pub fn with_rate_transitions_from_none_to_some_test() {
     == Some(non_negative_float.from_float_unsafe(300.0))
 
   // Rate should be updated
-  assert result.rate == rate
+  assert converter.get_rate(result) == rate
 }
 
 pub fn with_rate_sets_border_color_to_none_when_no_parsed_amount_test() {
-  // Set up converter with no valid parsed amount
-  let left_input =
-    ConverterInput(
-      amount_input.new()
-        |> amount_input.with_amount(Crypto(0, "", "", None), "invalid"),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, empty_converter_input()),
-      last_edited: Left,
-    )
+    empty_converter()
+    |> converter.with_amount(Left, "invalid")
 
   let rate = Some(positive_float.from_float_unsafe(2.5))
   let result = converter.with_rate(target, rate)
@@ -442,19 +416,9 @@ pub fn with_rate_sets_border_color_to_none_when_no_parsed_amount_test() {
 }
 
 pub fn with_rate_sets_border_color_to_none_when_rate_is_none_test() {
-  // Set up converter with valid amount
-  let left_input =
-    ConverterInput(
-      parsed_amount_input(100.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, empty_converter_input()),
-      last_edited: Left,
-    )
+    empty_converter()
+    |> converter.with_amount(Left, "100")
 
   let result = converter.with_rate(target, None)
 
@@ -466,18 +430,9 @@ pub fn with_rate_sets_border_color_to_none_when_rate_is_none_test() {
 }
 
 pub fn with_rate_sets_right_border_color_to_some_when_left_side_edited_test() {
-  let left_input =
-    ConverterInput(
-      parsed_amount_input(50.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, empty_converter_input()),
-      last_edited: Left,
-    )
+    empty_converter()
+    |> converter.with_amount(Left, "50")
 
   let rate = Some(positive_float.from_float_unsafe(3.0))
   let result = converter.with_rate(target, rate)
@@ -495,23 +450,14 @@ pub fn with_rate_sets_right_border_color_to_some_when_left_side_edited_test() {
 }
 
 pub fn with_rate_sets_left_border_color_to_some_when_right_side_edited_test() {
-  let right_input =
-    ConverterInput(
-      parsed_amount_input(200.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(empty_converter_input(), right_input),
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "200")
 
   let rate = Some(positive_float.from_float_unsafe(5.0))
   let result = converter.with_rate(target, rate)
 
-  // // Left side should glow
+  // Left side should glow
   assert amount_input.get_border_color(
       converter.get_converter_input(result, Left).amount_input,
     )
@@ -523,58 +469,83 @@ pub fn with_rate_sets_left_border_color_to_some_when_right_side_edited_test() {
     == None
 }
 
-// border_color_from_rate_change
+// rate change colors
 
-pub fn border_color_from_rate_change_returns_no_change_when_rates_equal_test() {
-  let prev = Some(positive_float.from_float_unsafe(2.0))
-  let new = Some(positive_float.from_float_unsafe(2.0))
+pub fn with_rate_border_color_returns_no_change_when_rates_equal_test() {
+  let target =
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
 
-  assert converter.border_color_from_rate_change(prev, new) == Some(NoChange)
+  let result =
+    converter.with_rate(target, Some(positive_float.from_float_unsafe(2.0)))
+  assert amount_input.get_border_color(
+      converter.get_converter_input(result, Right).amount_input,
+    )
+    == Some(NoChange)
 }
 
-pub fn border_color_from_rate_change_returns_increased_when_rate_increases_test() {
-  let prev = Some(positive_float.from_float_unsafe(2.0))
-  let new = Some(positive_float.from_float_unsafe(3.0))
+pub fn with_rate_border_color_returns_increased_when_rate_increases_test() {
+  let target =
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
 
-  assert converter.border_color_from_rate_change(prev, new) == Some(Increased)
+  let result =
+    converter.with_rate(target, Some(positive_float.from_float_unsafe(3.0)))
+  assert amount_input.get_border_color(
+      converter.get_converter_input(result, Right).amount_input,
+    )
+    == Some(Increased)
 }
 
-pub fn border_color_from_rate_change_returns_decreased_when_rate_decreases_test() {
-  let prev = Some(positive_float.from_float_unsafe(3.0))
-  let new = Some(positive_float.from_float_unsafe(2.0))
+pub fn with_rate_border_color_returns_decreased_when_rate_decreases_test() {
+  let target =
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(3.0)))
 
-  assert converter.border_color_from_rate_change(prev, new) == Some(Decreased)
+  let result =
+    converter.with_rate(target, Some(positive_float.from_float_unsafe(2.0)))
+  assert amount_input.get_border_color(
+      converter.get_converter_input(result, Right).amount_input,
+    )
+    == Some(Decreased)
 }
 
-pub fn border_color_from_rate_change_returns_no_change_when_no_previous_rate_test() {
-  let prev = None
-  let new = Some(positive_float.from_float_unsafe(2.0))
+pub fn with_rate_border_color_returns_no_change_when_no_previous_rate_test() {
+  let target =
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(None)
 
-  assert converter.border_color_from_rate_change(prev, new) == Some(NoChange)
+  let result =
+    converter.with_rate(target, Some(positive_float.from_float_unsafe(2.0)))
+  assert amount_input.get_border_color(
+      converter.get_converter_input(result, Right).amount_input,
+    )
+    == Some(NoChange)
 }
 
-pub fn border_color_from_rate_change_returns_none_when_new_rate_is_none_test() {
-  let prev = Some(positive_float.from_float_unsafe(2.0))
-  let new = None
+pub fn with_rate_border_color_returns_none_when_new_rate_is_none_test() {
+  let target =
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
 
-  assert converter.border_color_from_rate_change(prev, new) == None
+  let result = converter.with_rate(target, None)
+  assert amount_input.get_border_color(
+      converter.get_converter_input(result, Right).amount_input,
+    )
+    == None
 }
 
 // with_glow_cleared
 
 pub fn with_glow_cleared_sets_border_color_to_none_test() {
-  let left_input =
-    ConverterInput(
-      parsed_amount_input(50.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, empty_converter_input()),
-      last_edited: Left,
-    )
+    empty_converter()
+    |> converter.with_amount(Left, "50")
     |> converter.with_rate(Some(positive_float.from_float_unsafe(3.0)))
 
   assert amount_input.get_border_color(
@@ -593,14 +564,10 @@ pub fn with_glow_cleared_sets_border_color_to_none_test() {
 // with_amount
 
 pub fn with_amount_successful_parse_with_rate_left_to_right_test() {
-  // Set up converter with a valid rate
   let target =
-    Converter(
-      ..empty_converter(),
-      rate: Some(positive_float.from_float_unsafe(2.5)),
-      // Different from the side we'll edit
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.5)))
 
   let result = converter.with_amount(target, Left, "100")
 
@@ -625,21 +592,17 @@ pub fn with_amount_successful_parse_with_rate_left_to_right_test() {
     == Some(expected_converted_amount)
 
   // last_edited should be updated to the edited side
-  assert result.last_edited == Left
+  assert converter.get_last_edited(result) == Left
 
   // Rate should remain unchanged
-  assert result.rate == Some(positive_float.from_float_unsafe(2.5))
+  assert converter.get_rate(result)
+    == Some(positive_float.from_float_unsafe(2.5))
 }
 
 pub fn with_amount_successful_parse_with_rate_right_to_left_test() {
-  // Set up converter with a valid rate
   let target =
-    Converter(
-      ..empty_converter(),
-      rate: Some(positive_float.from_float_unsafe(4.0)),
-      // Different from the side we'll edit
-      last_edited: Left,
-    )
+    empty_converter()
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(4.0)))
 
   let result = converter.with_amount(target, Right, "200")
 
@@ -664,15 +627,17 @@ pub fn with_amount_successful_parse_with_rate_right_to_left_test() {
     == Some(expected_converted_amount)
 
   // last_edited should be updated to the edited side
-  assert result.last_edited == Right
+  assert converter.get_last_edited(result) == Right
 
   // Rate should remain unchanged
-  assert result.rate == Some(positive_float.from_float_unsafe(4.0))
+  assert converter.get_rate(result)
+    == Some(positive_float.from_float_unsafe(4.0))
 }
 
 pub fn with_amount_successful_parse_without_rate_test() {
-  // Set up converter with no rate
-  let target = Converter(..empty_converter(), rate: None, last_edited: Right)
+  let target =
+    empty_converter()
+    |> converter.with_amount(Right, "")
 
   let result = converter.with_amount(target, Left, "100")
 
@@ -688,33 +653,17 @@ pub fn with_amount_successful_parse_without_rate_test() {
   assert amount_input.get_parsed(right_input.amount_input) == None
 
   // last_edited should be updated to the edited side
-  assert result.last_edited == Left
+  assert converter.get_last_edited(result) == Left
 
   // Rate should remain None
-  assert result.rate == None
+  assert converter.get_rate(result) == None
 }
 
 pub fn with_amount_failed_parse_clears_opposite_side_test() {
-  // Set up converter with existing amounts on both sides
-  let left_input =
-    ConverterInput(
-      parsed_amount_input(50.0),
-      empty_converter_input().currency_selector,
-    )
-
-  let right_input =
-    ConverterInput(
-      parsed_amount_input(100.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, right_input),
-      rate: Some(positive_float.from_float_unsafe(2.0)),
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
 
   // Enter invalid input that will fail to parse
   let result = converter.with_amount(target, Left, "invalid_input")
@@ -731,15 +680,17 @@ pub fn with_amount_failed_parse_clears_opposite_side_test() {
   assert amount_input.get_parsed(right_result.amount_input) == None
 
   // last_edited should be updated to the edited side
-  assert result.last_edited == Left
+  assert converter.get_last_edited(result) == Left
 
   // Rate should remain unchanged
-  assert result.rate == Some(positive_float.from_float_unsafe(2.0))
+  assert converter.get_rate(result)
+    == Some(positive_float.from_float_unsafe(2.0))
 }
 
 pub fn with_amount_failed_parse_preserves_raw_input_test() {
-  // Test that the raw input is preserved even when parsing fails
-  let target = Converter(..empty_converter(), last_edited: Right)
+  let target =
+    empty_converter()
+    |> converter.with_amount(Right, "")
 
   let result = converter.with_amount(target, Left, "not_a_number")
 
@@ -755,30 +706,14 @@ pub fn with_amount_failed_parse_preserves_raw_input_test() {
   assert amount_input.get_parsed(right_input.amount_input) == None
 
   // State management should work correctly
-  assert result.last_edited == Left
+  assert converter.get_last_edited(result) == Left
 }
 
 pub fn with_amount_empty_string_clears_both_sides_test() {
-  // Set up converter with existing amounts on both sides
-  let left_input =
-    ConverterInput(
-      parsed_amount_input(100.0),
-      empty_converter_input().currency_selector,
-    )
-
-  let right_input =
-    ConverterInput(
-      parsed_amount_input(250.0),
-      empty_converter_input().currency_selector,
-    )
-
   let target =
-    Converter(
-      ..empty_converter(),
-      inputs: #(left_input, right_input),
-      rate: Some(positive_float.from_float_unsafe(2.5)),
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "250")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.5)))
 
   // Enter empty string (user clearing the field)
   let result = converter.with_amount(target, Left, "")
@@ -794,20 +729,18 @@ pub fn with_amount_empty_string_clears_both_sides_test() {
   assert amount_input.get_parsed(right_result.amount_input) == None
 
   // last_edited should be updated to the edited side
-  assert result.last_edited == Left
+  assert converter.get_last_edited(result) == Left
 
   // Rate should remain unchanged
-  assert result.rate == Some(positive_float.from_float_unsafe(2.5))
+  assert converter.get_rate(result)
+    == Some(positive_float.from_float_unsafe(2.5))
 }
 
 pub fn with_amount_zero_input_converts_correctly_test() {
-  // Set up converter with a valid rate
   let target =
-    Converter(
-      ..empty_converter(),
-      rate: Some(positive_float.from_float_unsafe(2.5)),
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.5)))
 
   let result = converter.with_amount(target, Left, "0")
 
@@ -832,20 +765,18 @@ pub fn with_amount_zero_input_converts_correctly_test() {
     == Some(expected_converted_amount)
 
   // last_edited should be updated to the edited side
-  assert result.last_edited == Left
+  assert converter.get_last_edited(result) == Left
 
   // Rate should remain unchanged
-  assert result.rate == Some(positive_float.from_float_unsafe(2.5))
+  assert converter.get_rate(result)
+    == Some(positive_float.from_float_unsafe(2.5))
 }
 
 pub fn with_amount_accepts_valid_comma_grouping_test() {
-  // Set up converter with a valid rate
   let target =
-    Converter(
-      ..empty_converter(),
-      rate: Some(positive_float.from_float_unsafe(2.0)),
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
 
   // The parser validates the comma grouping before removing separators.
   let result = converter.with_amount(target, Left, "1,000")
@@ -864,13 +795,10 @@ pub fn with_amount_accepts_valid_comma_grouping_test() {
 }
 
 pub fn with_amount_rejects_invalid_comma_placement_test() {
-  // Set up converter with a valid rate
   let target =
-    Converter(
-      ..empty_converter(),
-      rate: Some(positive_float.from_float_unsafe(2.0)),
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
 
   // Invalid grouping must not be silently interpreted as a different amount.
   let result = converter.with_amount(target, Left, "1,00")
@@ -888,11 +816,9 @@ pub fn with_amount_rejects_invalid_comma_placement_test() {
 
 pub fn with_amount_rejects_malformed_numbers_on_both_sides_test() {
   let target =
-    Converter(
-      ..empty_converter(),
-      rate: Some(positive_float.from_float_unsafe(1.0)),
-    )
+    empty_converter()
     |> converter.with_amount(Left, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
 
   list.each([Left, Right], fn(edited_side) {
     list.each([",123", "1,00", "1,234.5,6", "1.2.", "1..", ".."], fn(input) {
@@ -908,18 +834,17 @@ pub fn with_amount_rejects_malformed_numbers_on_both_sides_test() {
       assert amount_input.get_parsed(edited.amount_input) == None
       assert amount_input.get_display_text(opposite.amount_input) == ""
       assert amount_input.get_parsed(opposite.amount_input) == None
-      assert result.last_edited == edited_side
-      assert result.rate == target.rate
+      assert converter.get_last_edited(result) == edited_side
+      assert converter.get_rate(result) == converter.get_rate(target)
     })
   })
 }
 
 pub fn with_amount_reparses_large_formatted_amounts_test() {
   let target =
-    Converter(
-      ..empty_converter(),
-      rate: Some(positive_float.from_float_unsafe(1.0)),
-    )
+    empty_converter()
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
+
   let expected = Some(non_negative_float.from_float_unsafe(1.0e21))
   let formatted = "1,000,000,000,000,000,000,000"
 
@@ -929,23 +854,30 @@ pub fn with_amount_reparses_large_formatted_amounts_test() {
       |> converter.with_amount(edited_side, "1000000000000000000000")
       |> converter.with_amount(edited_side, formatted)
 
-    assert amount_input.get_display_text(result.inputs.0.amount_input)
+    assert amount_input.get_display_text(
+        converter.get_converter_input(result, Left).amount_input,
+      )
       == formatted
-    assert amount_input.get_display_text(result.inputs.1.amount_input)
+    assert amount_input.get_display_text(
+        converter.get_converter_input(result, Right).amount_input,
+      )
       == formatted
-    assert amount_input.get_parsed(result.inputs.0.amount_input) == expected
-    assert amount_input.get_parsed(result.inputs.1.amount_input) == expected
+    assert amount_input.get_parsed(
+        converter.get_converter_input(result, Left).amount_input,
+      )
+      == expected
+    assert amount_input.get_parsed(
+        converter.get_converter_input(result, Right).amount_input,
+      )
+      == expected
   })
 }
 
 pub fn with_amount_handles_multiple_commas_test() {
-  // Set up converter with a valid rate
   let target =
-    Converter(
-      ..empty_converter(),
-      rate: Some(positive_float.from_float_unsafe(1.0)),
-      last_edited: Right,
-    )
+    empty_converter()
+    |> converter.with_amount(Right, "")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
 
   // User types "1,234,567" which should parse correctly
   let result = converter.with_amount(target, Left, "1,234,567")
@@ -975,26 +907,10 @@ pub fn with_toggled_dropdown_toggles_dropdown_visibility_from_false_to_true_test
 }
 
 pub fn with_toggled_dropdown_toggles_dropdown_visibility_from_true_to_false_test() {
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        show_dropdown: True,
-      ),
-    )
-
-  let right_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        show_dropdown: True,
-      ),
-    )
-
   let target =
-    Converter(..empty_converter(), inputs: #(left_input, right_input))
+    empty_converter()
+    |> converter.with_toggled_dropdown(Left)
+    |> converter.with_toggled_dropdown(Right)
 
   let result = converter.with_toggled_dropdown(target, Left)
 
@@ -1017,118 +933,76 @@ pub fn with_selected_currency_sets_selected_currency_test() {
     == converter.get_converter_input(empty_converter(), Right)
 }
 
-// with_focused_index
+// keyboard focus
 
-pub fn with_focused_index_sets_focused_index_to_next_focused_index_test() {
-  let get_next_index = fn() { Some(1) }
-
-  let result =
-    converter.with_focused_index(empty_converter(), Left, get_next_index)
+pub fn update_user_pressed_key_arrow_down_moves_to_next_focused_index_test() {
+  let #(target, _) =
+    converter.update(empty_converter(), UserClickedCurrencySelector(Left))
+  let #(target, _) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
+  let #(result, effect) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
 
   assert converter.get_converter_input(result, Left).currency_selector.focused_index
     == Some(1)
+  assert effect == ScrollToOption(Left, 1)
 }
 
 // get_converter_input
 
 pub fn get_converter_input_returns_correct_side_test() {
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        id: "selector-1",
-      ),
-    )
+  let target = empty_converter()
 
-  let right_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        id: "selector-2",
-      ),
-    )
+  let left = converter.get_converter_input(target, Left)
+  let right = converter.get_converter_input(target, Right)
 
-  let target =
-    Converter(..empty_converter(), inputs: #(left_input, right_input))
-
-  assert converter.get_converter_input(target, Left) == left_input
-  assert converter.get_converter_input(target, Right) == right_input
+  assert left.currency_selector.id == "currency-selector-test-left"
+  assert right.currency_selector.id == "currency-selector-test-right"
+  assert left.currency_selector.selected_currency.id == 3
+  assert right.currency_selector.selected_currency.id == 2
 }
 
 // to_rate_request
 
 pub fn to_rate_request_extracts_currency_ids_test() {
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        selected_currency: Crypto(1, "", "", None),
-      ),
+  let assert Ok(target) =
+    converter.new(
+      "test",
+      [
+        Crypto(1, "Bitcoin", "BTC", None),
+        Crypto(2, "Ethereum", "ETH", None),
+      ],
+      #(1, 2),
+      "",
     )
-
-  let right_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        selected_currency: Crypto(2, "", "", None),
-      ),
-    )
-
-  let target =
-    Converter(..empty_converter(), inputs: #(left_input, right_input))
 
   assert converter.to_rate_request(target) == RateRequest(1, 2)
 }
 
-// map_converter_inputs
+// update - UserFocusedAmount
 
-pub fn map_converter_inputs_only_updates_targeted_side_test() {
-  let left_input =
-    ConverterInput(
-      parsed_amount_input(100.0),
-      CurrencySelector(
-        "left-selector",
-        True,
-        "filter-text",
-        currency_collection.from_list([]),
-        Crypto(1, "Bitcoin", "BTC", None),
-        Some(2),
-      ),
-    )
+pub fn update_user_focused_amount_only_updates_targeted_side_test() {
+  let target =
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
+  let #(target, _) = converter.update(target, UserClickedCurrencySelector(Left))
+  let #(target, _) =
+    converter.update(target, UserFilteredCurrencies(Left, "bit"))
+  let #(target, _) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
 
-  let right_input =
-    ConverterInput(
-      parsed_amount_input(200.0),
-      CurrencySelector(
-        "right-selector",
-        False,
-        "",
-        currency_collection.from_list([]),
-        Crypto(2, "Ethereum", "ETH", None),
-        None,
-      ),
-    )
+  let original_left = converter.get_converter_input(target, Left)
+  let original_right = converter.get_converter_input(target, Right)
+  let event = InputEvent(value: "100", selection_start: 3, selection_end: 3)
+  let #(result, _) = converter.update(target, UserFocusedAmount(Left, event))
 
-  let original_inputs = #(left_input, right_input)
-
-  // Update only the left side - change the amount to "150"
-  let updated_inputs =
-    converter.map_converter_inputs(original_inputs, Left, fn(input) {
-      ConverterInput(..input, amount_input: parsed_amount_input(150.0))
-    })
-
-  // Left side should be updated
-  assert amount_input.get_display_text({ updated_inputs.0 }.amount_input)
-    == "150"
-  assert amount_input.get_parsed({ updated_inputs.0 }.amount_input)
-    == Some(non_negative_float.from_float_unsafe(150.0))
-
-  // Right side should remain completely unchanged
-  assert updated_inputs.1 == right_input
+  let left = converter.get_converter_input(result, Left)
+  assert left.currency_selector == original_left.currency_selector
+  assert amount_input.get_edit_draft(left.amount_input) == Some("100")
+  assert amount_input.get_parsed(left.amount_input)
+    == Some(non_negative_float.from_float_unsafe(100.0))
+  assert converter.get_converter_input(result, Right) == original_right
 }
 
 // update - UserEnteredAmount
@@ -1161,21 +1035,11 @@ pub fn update_user_entered_amount_schedules_conversion_test() {
 // update - UserClickedCurrencySelector
 
 pub fn update_user_clicked_currency_selector_resets_filter_to_empty_test() {
-  // Start with some filter text
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        currency_filter: "some_filter_text",
-      ),
+  let #(target, _) =
+    converter.update(
+      empty_converter(),
+      UserFilteredCurrencies(Left, "some_filter_text"),
     )
-
-  let target =
-    Converter(..empty_converter(), inputs: #(
-      left_input,
-      empty_converter_input(),
-    ))
 
   let #(result_converter, _) =
     converter.update(target, UserClickedCurrencySelector(Left))
@@ -1186,21 +1050,12 @@ pub fn update_user_clicked_currency_selector_resets_filter_to_empty_test() {
 }
 
 pub fn update_user_clicked_currency_selector_resets_focused_index_test() {
-  // Start with some focused index
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        focused_index: Some(5),
-      ),
-    )
-
-  let target =
-    Converter(..empty_converter(), inputs: #(
-      left_input,
-      empty_converter_input(),
-    ))
+  let #(target, _) =
+    converter.update(empty_converter(), UserClickedCurrencySelector(Left))
+  let #(target, _) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
+  assert converter.get_converter_input(target, Left).currency_selector.focused_index
+    == Some(0)
 
   let #(result_converter, _) =
     converter.update(target, UserClickedCurrencySelector(Left))
@@ -1230,21 +1085,7 @@ pub fn update_user_clicked_currency_selector_returns_focus_effect_when_opening_t
 }
 
 pub fn update_user_clicked_currency_selector_returns_no_effect_when_closing_test() {
-  // Start with dropdown open
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        show_dropdown: True,
-      ),
-    )
-
-  let target =
-    Converter(..empty_converter(), inputs: #(
-      left_input,
-      empty_converter_input(),
-    ))
+  let target = converter.with_toggled_dropdown(empty_converter(), Left)
 
   let #(result_converter, effect) =
     converter.update(target, UserClickedCurrencySelector(Left))
@@ -1258,27 +1099,19 @@ pub fn update_user_clicked_currency_selector_returns_no_effect_when_closing_test
 
 // update - UserFilteredCurrencies
 
-pub fn update_user_filtered_currencies_calls_with_filtered_currencies_test() {
-  let target =
-    Converter(..empty_converter(), master_currency_list: [
-      Crypto(1, "Bitcoin", "BTC", None),
-      Crypto(2, "Ethereum", "ETH", None),
-    ])
+pub fn update_user_filtered_currencies_updates_filter_text_test() {
+  let target = empty_converter()
 
   let #(result_converter, _) =
     converter.update(target, UserFilteredCurrencies(Left, "bit"))
 
-  // Should call with_filtered_currencies and update the filter text
+  // Filter text should be updated
   assert converter.get_converter_input(result_converter, Left).currency_selector.currency_filter
     == "bit"
 }
 
 pub fn update_user_filtered_currencies_returns_no_effect_when_currencies_match_test() {
-  let target =
-    Converter(..empty_converter(), master_currency_list: [
-      Crypto(1, "Bitcoin", "BTC", None),
-      Crypto(2, "Ethereum", "ETH", None),
-    ])
+  let target = empty_converter()
 
   let #(result_converter, effect) =
     converter.update(target, UserFilteredCurrencies(Left, "bit"))
@@ -1295,11 +1128,7 @@ pub fn update_user_filtered_currencies_returns_no_effect_when_currencies_match_t
 }
 
 pub fn update_user_filtered_currencies_returns_request_currencies_when_no_match_test() {
-  let target =
-    Converter(..empty_converter(), master_currency_list: [
-      Crypto(1, "Bitcoin", "BTC", None),
-      Crypto(2, "Ethereum", "ETH", None),
-    ])
+  let target = empty_converter()
 
   let #(result_converter, effect) =
     converter.update(target, UserFilteredCurrencies(Left, "nonexistent"))
@@ -1316,24 +1145,15 @@ pub fn update_user_filtered_currencies_returns_request_currencies_when_no_match_
 }
 
 pub fn update_user_filtered_currencies_excludes_selected_currency_test() {
-  // Set up converter where the selected currency would match the filter
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        selected_currency: Crypto(1, "Bitcoin", "BTC", None),
-      ),
-    )
-
-  let target =
-    Converter(
-      ..empty_converter(),
-      master_currency_list: [
+  let assert Ok(target) =
+    converter.new(
+      "test",
+      [
         Crypto(1, "Bitcoin", "BTC", None),
         Crypto(2, "Ethereum", "ETH", None),
       ],
-      inputs: #(left_input, empty_converter_input()),
+      #(1, 2),
+      "",
     )
 
   let #(result_converter, effect) =
@@ -1353,32 +1173,12 @@ pub fn update_user_filtered_currencies_excludes_selected_currency_test() {
 // update - UserPressedKeyInCurrencySelector
 
 pub fn update_user_pressed_key_arrow_down_updates_focused_index_test() {
-  // Set up converter with some currencies and no current focus
-  let currencies = [
-    Crypto(1, "Bitcoin", "BTC", None),
-    Crypto(2, "Ethereum", "ETH", None),
-  ]
-
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        currencies: currency_collection.from_list(currencies),
-        focused_index: None,
-      ),
-    )
-
-  let target =
-    Converter(..empty_converter(), inputs: #(
-      left_input,
-      empty_converter_input(),
-    ))
+  let #(target, _) =
+    converter.update(empty_converter(), UserClickedCurrencySelector(Left))
 
   let #(result_converter, effect) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
 
-  // Should call with_focused_index and update the focused index
   let focused_index =
     converter.get_converter_input(result_converter, Left).currency_selector.focused_index
 
@@ -1390,28 +1190,14 @@ pub fn update_user_pressed_key_arrow_down_updates_focused_index_test() {
 }
 
 pub fn update_user_pressed_key_arrow_up_updates_focused_index_test() {
-  // Set up converter with some currencies and current focus on second item
-  let currencies = [
-    Crypto(1, "Bitcoin", "BTC", None),
-    Crypto(2, "Ethereum", "ETH", None),
-  ]
-
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        currencies: currency_collection.from_list(currencies),
-        // Currently on second item
-        focused_index: Some(1),
-      ),
-    )
-
-  let target =
-    Converter(..empty_converter(), inputs: #(
-      left_input,
-      empty_converter_input(),
-    ))
+  let #(target, _) =
+    converter.update(empty_converter(), UserClickedCurrencySelector(Left))
+  let #(target, _) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
+  let #(target, _) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
+  assert converter.get_converter_input(target, Left).currency_selector.focused_index
+    == Some(1)
 
   let #(result_converter, effect) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowUp))
@@ -1426,30 +1212,14 @@ pub fn update_user_pressed_key_arrow_up_updates_focused_index_test() {
 }
 
 pub fn update_user_pressed_key_enter_selects_focused_currency_test() {
-  // Set up converter with currencies and focus on second item
-  let currencies = [
-    Crypto(1, "Bitcoin", "BTC", None),
-    Crypto(2, "Ethereum", "ETH", None),
-  ]
-
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        currencies: currency_collection.from_list(currencies),
-        // Focus on Ethereum
-        focused_index: Some(1),
-        // Dropdown is open
-        show_dropdown: True,
-      ),
-    )
-
-  let target =
-    Converter(..empty_converter(), inputs: #(
-      left_input,
-      empty_converter_input(),
-    ))
+  let #(target, _) =
+    converter.update(empty_converter(), UserClickedCurrencySelector(Left))
+  let #(target, _) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
+  let #(target, _) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
+  assert converter.get_converter_input(target, Left).currency_selector.focused_index
+    == Some(1)
 
   let #(result_converter, effect) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, Enter))
@@ -1465,32 +1235,19 @@ pub fn update_user_pressed_key_enter_selects_focused_currency_test() {
 }
 
 pub fn update_user_pressed_key_enter_with_no_focus_returns_no_effect_test() {
-  // Set up converter with currencies but no focused index
-  let currencies = [
-    Crypto(1, "Bitcoin", "BTC", None),
-    Crypto(2, "Ethereum", "ETH", None),
-  ]
-
   let original_currency = Crypto(99, "Original", "ORIG", None)
-
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        currencies: currency_collection.from_list(currencies),
-        // No focus
-        focused_index: None,
-        selected_currency: original_currency,
-        show_dropdown: True,
-      ),
+  let assert Ok(target) =
+    converter.new(
+      "test",
+      [
+        Crypto(1, "Bitcoin", "BTC", None),
+        Crypto(2, "Ethereum", "ETH", None),
+        original_currency,
+      ],
+      #(99, 2),
+      "",
     )
-
-  let target =
-    Converter(..empty_converter(), inputs: #(
-      left_input,
-      empty_converter_input(),
-    ))
+  let #(target, _) = converter.update(target, UserClickedCurrencySelector(Left))
 
   let #(result_converter, effect) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, Enter))
@@ -1519,22 +1276,11 @@ pub fn update_user_pressed_key_other_does_nothing_test() {
 }
 
 pub fn update_user_pressed_key_navigation_with_empty_list_returns_no_effect_test() {
-  // Set up converter with no currencies (empty list)
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        currencies: currency_collection.from_list([]),
-        focused_index: None,
-      ),
+  let #(target, _) =
+    converter.update(
+      empty_converter(),
+      UserFilteredCurrencies(Left, "nonexistent"),
     )
-
-  let target =
-    Converter(..empty_converter(), inputs: #(
-      left_input,
-      empty_converter_input(),
-    ))
 
   let #(result_converter, effect) =
     converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
@@ -1568,21 +1314,8 @@ pub fn update_user_selected_currency_calls_with_selected_currency_test() {
 }
 
 pub fn update_user_selected_currency_toggles_dropdown_test() {
-  // Start with dropdown open
-  let left_input =
-    ConverterInput(
-      ..empty_converter_input(),
-      currency_selector: CurrencySelector(
-        ..empty_converter_input().currency_selector,
-        show_dropdown: True,
-      ),
-    )
-
   let initial_converter =
-    Converter(..empty_converter(), inputs: #(
-      left_input,
-      empty_converter_input(),
-    ))
+    converter.with_toggled_dropdown(empty_converter(), Left)
 
   let new_currency = Crypto(888, "Another Currency", "ANOT", None)
 
@@ -1613,35 +1346,17 @@ pub fn update_user_selected_currency_returns_request_rate_effect_test() {
 
 // helper functions
 
-fn parsed_amount_input(value: Float) {
-  amount_input.new()
-  |> amount_input.with_parsed_amount(
-    Crypto(0, "", "", None),
-    non_negative_float.from_float_unsafe(value),
-  )
-}
-
 fn empty_converter() {
-  Converter(
-    id: "",
-    master_currency_list: [],
-    inputs: #(empty_converter_input(), empty_converter_input()),
-    rate: None,
-    last_edited: Left,
-    rate_status: NotTracked,
-  )
-}
-
-fn empty_converter_input() {
-  ConverterInput(
-    amount_input.new(),
-    CurrencySelector(
-      id: "",
-      show_dropdown: False,
-      currency_filter: "",
-      currencies: currency_collection.from_list([]),
-      selected_currency: Crypto(0, "", "", None),
-      focused_index: None,
-    ),
-  )
+  let assert Ok(target) =
+    converter.new(
+      "test",
+      [
+        Crypto(1, "Bitcoin", "BTC", Some(1)),
+        Crypto(2, "Ethereum", "ETH", Some(2)),
+        Crypto(3, "Litecoin", "LTC", Some(3)),
+      ],
+      #(3, 2),
+      "",
+    )
+  target
 }
