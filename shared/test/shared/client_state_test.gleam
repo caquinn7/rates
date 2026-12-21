@@ -130,6 +130,16 @@ pub fn converter_state_round_trips_small_and_existing_amounts_test() {
   })
 }
 
+pub fn converter_state_round_trips_large_finite_amounts_test() {
+  list.each([1.0e20, 1.0e21, 1.0e308, 1.7976931348623157e308], fn(amount) {
+    let state = ConverterState(1, 2781, amount)
+    assert state
+      |> client_state.encode_converter_state
+      |> client_state.decode_converter_state
+      == Ok(state)
+  })
+}
+
 // decode
 
 pub fn decode_returns_error_when_version_missing_test() {

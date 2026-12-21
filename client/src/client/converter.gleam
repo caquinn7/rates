@@ -149,7 +149,8 @@ pub fn with_master_currency_list(
 /// marks the pair as `NotTracked`. Displays "price not tracked" on the opposite
 /// side when a valid entered amount is available.
 ///
-/// Panics if an amount conversion overflows.
+/// If a conversion overflows, preserves the entered amount and rate and
+/// displays "amount too large" on the calculated side.
 pub fn with_rate(
   converter: Converter,
   rate: Option(PositiveFloat),
@@ -266,26 +267,30 @@ fn apply_rate(converter: Converter, rate: Option(PositiveFloat)) -> Converter {
 
     None, None | Some(_), None -> converter
 
-    Some(rate_value), Some(parsed_amount) -> {
-      // Compute the value for the *opposite* field using the new rate
-      let converted_amount =
-        convert_amount(parsed_amount, rate_value, edited_side)
+    Some(rate_value), Some(parsed_amount) ->
+      case convert_amount(parsed_amount, rate_value, edited_side) {
+        Ok(converted_amount) -> {
+          let currency =
+            currency_selector.get_selected_currency(
+              get_converter_input(converter, opposite_side).currency_selector,
+            )
 
-      // Update only the opposite side’s amount_input field with the converted value
-      let currency =
-        currency_selector.get_selected_currency(
-          get_converter_input(converter, opposite_side).currency_selector,
-        )
-
-      map_amount_input(converter, opposite_side, fn(input) {
-        input
-        |> amount_input.with_parsed_amount(currency, converted_amount)
-        |> amount_input.with_border_color(border_color_from_rate_change(
-          previous_rate,
-          rate,
-        ))
-      })
-    }
+          map_amount_input(converter, opposite_side, fn(input) {
+            input
+            |> amount_input.with_parsed_amount(currency, converted_amount)
+            |> amount_input.with_border_color(border_color_from_rate_change(
+              previous_rate,
+              rate,
+            ))
+          })
+        }
+        Error(Nil) ->
+          map_amount_input(
+            converter,
+            opposite_side,
+            amount_input.with_conversion_overflow,
+          )
+      }
   }
 
   Converter(..converter, rate:)
@@ -319,7 +324,9 @@ pub fn with_glow_cleared(converter: Converter, side: Side) -> Converter {
 /// drives conversion. Recalculates the opposite side when both a valid amount
 /// and an exchange rate are available, or clears the opposite side otherwise.
 ///
-/// Invalid input is retained as display text. Panics if the conversion overflows.
+/// Invalid input is retained as display text. If a conversion overflows,
+/// preserves the entered amount and rate and displays "amount too large" on
+/// the calculated side.
 pub fn with_amount(
   converter: Converter,
   side: Side,
@@ -345,19 +352,27 @@ fn apply_amount(
 
   // Calculate the opposite field when both the entered amount and rate exist.
   let converter = case amount_input.get_parsed(amount), converter.rate {
-    Some(parsed), Some(rate) -> {
-      let currency =
-        currency_selector.get_selected_currency(
-          get_converter_input(converter, opposite_side).currency_selector,
-        )
-      let converted = convert_amount(parsed, rate, side)
+    Some(parsed), Some(rate) ->
+      case convert_amount(parsed, rate, side) {
+        Ok(converted) -> {
+          let currency =
+            currency_selector.get_selected_currency(
+              get_converter_input(converter, opposite_side).currency_selector,
+            )
 
-      map_amount_input(
-        converter,
-        opposite_side,
-        amount_input.with_parsed_amount(_, currency, converted),
-      )
-    }
+          map_amount_input(
+            converter,
+            opposite_side,
+            amount_input.with_parsed_amount(_, currency, converted),
+          )
+        }
+        Error(Nil) ->
+          map_amount_input(
+            converter,
+            opposite_side,
+            amount_input.with_conversion_overflow,
+          )
+      }
     _, _ ->
       map_amount_input(
         converter,
@@ -373,18 +388,10 @@ fn convert_amount(
   amount: NonNegativeFloat,
   rate: PositiveFloat,
   edited_side: Side,
-) -> NonNegativeFloat {
+) -> Result(NonNegativeFloat, Nil) {
   case edited_side {
-    Left ->
-      case non_negative_float.multiply_by_positive(amount, rate) {
-        Ok(value) -> value
-        Error(_) -> panic as "multiplication overflow when converting amount"
-      }
-    Right ->
-      case non_negative_float.divide_by_positive(amount, rate) {
-        Ok(value) -> value
-        Error(_) -> panic as "division overflow when converting amount"
-      }
+    Left -> non_negative_float.multiply_by_positive(amount, rate)
+    Right -> non_negative_float.divide_by_positive(amount, rate)
   }
 }
 

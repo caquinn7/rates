@@ -46,13 +46,17 @@ fn encode_converter_states(converter_states: List(ConverterState)) -> String {
 /// Encodes a converter as `from-to` or `from-to-amount`.
 ///
 /// Omits amounts of `1.0` and negative amounts; omitted amounts decode as `1.0`.
-/// Whole-number amounts use integer notation; others use `float.to_string`.
+/// Whole-number amounts below `1.0e21` use integer notation; others use
+/// `float.to_string`.
 pub fn encode_converter_state(converter_state: ConverterState) -> String {
-  let ConverterState(from, to, amount) = converter_state
+  let ConverterState(from:, to:, amount:) = converter_state
 
   let amount_str = case amount {
     1.0 -> ""
     x if x <. 0.0 -> ""
+    // JavaScript's integer string representation uses exponential notation
+    // without a decimal point at this magnitude, which float.parse rejects.
+    x if x >=. 1.0e21 -> float.to_string(x)
     x -> {
       let truncated = float.truncate(x)
       case x == int.to_float(truncated) {

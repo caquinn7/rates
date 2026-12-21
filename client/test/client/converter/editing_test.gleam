@@ -126,6 +126,126 @@ pub fn entered_digits_survive_live_rates_errors_and_recovery_test() {
   })
 }
 
+pub fn overflowing_amount_commit_or_blur_preserves_entry_and_can_be_corrected_test() {
+  list.each([#(Left, 2.0), #(Right, 0.5)], fn(test_case) {
+    let #(edited_side, value) = test_case
+    let rate = positive_float.from_float_unsafe(value)
+    let calculated_side = side.opposite_side(edited_side)
+
+    list.each([False, True], fn(commit_before_blur) {
+      let initial =
+        new_mixed_converter()
+        |> converter.with_amount(edited_side, "1000")
+        |> converter.with_rate(Some(rate))
+      assert_calculated_display(initial, calculated_side)
+      assert amount_input.get_border_color(amount_input(
+          initial,
+          calculated_side,
+        ))
+        != None
+
+      let #(pending, revision) =
+        enter_text(focus(initial, edited_side), edited_side, "1.0e308")
+      let pending = case commit_before_blur {
+        True -> {
+          let committed = commit_draft(pending, edited_side, revision)
+          assert_conversion_overflow(committed, edited_side, rate)
+          assert draft_text(committed, edited_side) == "1.0e308"
+          committed
+        }
+        False -> pending
+      }
+      let #(overflowed, effects) =
+        converter.update(
+          pending,
+          UserBlurredAmount(edited_side, input_event("1.0e308")),
+        )
+      assert effects
+        == case commit_before_blur {
+          True -> []
+          False -> [AmountCommitted]
+        }
+      assert_conversion_overflow(overflowed, edited_side, rate)
+      assert converter.update(
+          overflowed,
+          AmountCommitDue(edited_side, revision),
+        )
+        == #(overflowed, [])
+
+      let focused = focus(overflowed, edited_side)
+      assert draft_text(focused, edited_side) == "1.0e308"
+      let #(pending, revision) = enter_text(focused, edited_side, "10.00")
+      let corrected = commit_draft(pending, edited_side, revision)
+      assert_parsed_amount(corrected, edited_side, 10.0)
+      assert_parsed_amount(corrected, calculated_side, 20.0)
+      assert_calculated_display(corrected, calculated_side)
+      assert amount_input.get_entered_text(amount_input(corrected, edited_side))
+        == Some("10.00")
+    })
+  })
+}
+
+pub fn live_rate_overflow_preserves_entry_and_recovers_with_a_valid_rate_test() {
+  let safe_rate = positive_float.from_float_unsafe(1.0)
+  list.each([#(Left, 2.0), #(Right, 0.5)], fn(test_case) {
+    let #(edited_side, value) = test_case
+    let overflowing_rate = positive_float.from_float_unsafe(value)
+    let calculated_side = side.opposite_side(edited_side)
+    let initial = converter.with_rate(new_mixed_converter(), Some(safe_rate))
+    let #(pending, revision) =
+      enter_text(focus(initial, edited_side), edited_side, "1.0e308")
+    let committed = commit_draft(pending, edited_side, revision)
+    let committed = converter.with_rate(committed, Some(safe_rate))
+    assert_parsed_amount(committed, calculated_side, 1.0e308)
+    assert amount_input.get_border_color(amount_input(
+        committed,
+        calculated_side,
+      ))
+      != None
+
+    let #(overflowed, effects) =
+      converter.update(committed, RateReceived(Some(overflowing_rate)))
+    assert effects == []
+    assert_conversion_overflow(overflowed, edited_side, overflowing_rate)
+    assert draft_text(overflowed, edited_side) == "1.0e308"
+
+    let #(recovered, effects) =
+      converter.update(overflowed, RateReceived(Some(safe_rate)))
+    assert effects
+      == case edited_side {
+        Left -> []
+        Right -> [LeftAmountRestored]
+      }
+    assert_parsed_amount(recovered, edited_side, 1.0e308)
+    assert_parsed_amount(recovered, calculated_side, 1.0e308)
+    assert_calculated_display(recovered, calculated_side)
+    assert draft_text(recovered, edited_side) == "1.0e308"
+    assert amount_input.get_entered_text(amount_input(recovered, edited_side))
+      == Some("1.0e308")
+  })
+}
+
+pub fn pending_overflowing_amount_uses_latest_rate_test() {
+  let safe_rate = positive_float.from_float_unsafe(1.0)
+  list.each([#(Left, 2.0), #(Right, 0.5)], fn(test_case) {
+    let #(edited_side, value) = test_case
+    let overflowing_rate = positive_float.from_float_unsafe(value)
+    let initial = converter.with_rate(new_mixed_converter(), Some(safe_rate))
+    let #(pending, revision) =
+      enter_text(focus(initial, edited_side), edited_side, "1.0e308")
+    let calculated_side = side.opposite_side(edited_side)
+    let #(rate_updated, effects) =
+      converter.update(pending, RateReceived(Some(overflowing_rate)))
+    assert effects == []
+    assert amount_input(rate_updated, calculated_side)
+      == amount_input(pending, calculated_side)
+    assert amount_input.has_pending_edit(amount_input(rate_updated, edited_side))
+
+    let committed = commit_draft(rate_updated, edited_side, revision)
+    assert_conversion_overflow(committed, edited_side, overflowing_rate)
+  })
+}
+
 pub fn finalizing_edits_for_currency_changes_or_rate_loss_preserves_digits_test() {
   list.each([Left, Right], fn(edited_side) {
     list.each([False, True], fn(commit_before_change) {
@@ -945,4 +1065,27 @@ fn assert_calculated_display(converter: Converter, side: Side) -> Nil {
       amount,
     )
   assert amount_input.get_entered_text(input.amount_input) == None
+}
+
+fn assert_conversion_overflow(
+  converter: Converter,
+  edited_side: Side,
+  rate: positive_float.PositiveFloat,
+) -> Nil {
+  let calculated_side = side.opposite_side(edited_side)
+  let calculated = amount_input(converter, calculated_side)
+  assert converter.get_last_edited(converter) == edited_side
+  assert converter.get_rate(converter) == Some(rate)
+  assert converter.get_rate_status(converter) == converter.Current
+  assert_parsed_amount(converter, edited_side, 1.0e308)
+  assert amount_input.get_display_text(amount_input(converter, edited_side))
+    == "1.0e308"
+  assert amount_input.get_entered_text(amount_input(converter, edited_side))
+    == Some("1.0e308")
+  assert_rendered_amount(converter, edited_side, "1.0e308")
+  assert amount_input.get_parsed(calculated) == None
+  assert amount_input.get_entered_text(calculated) == None
+  assert amount_input.get_border_color(calculated) == None
+  assert amount_input.get_display_text(calculated) == "amount too large"
+  assert_rendered_amount(converter, calculated_side, "amount too large")
 }

@@ -75,6 +75,14 @@ pub fn with_untracked_price(input: AmountInput) -> AmountInput {
   |> with_border_color(None)
 }
 
+/// Displays the conversion overflow message and clears the parsed amount,
+/// retained entered text and rate-change border color. Preserves the active edit.
+pub fn with_conversion_overflow(input: AmountInput) -> AmountInput {
+  input
+  |> with_unparsed_amount("amount too large")
+  |> with_border_color(None)
+}
+
 fn with_unparsed_amount(
   input: AmountInput,
   display_text: String,

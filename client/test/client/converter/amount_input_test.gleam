@@ -42,13 +42,16 @@ pub fn placeholder_operations_preserve_pending_edit_test() {
 
   let cleared = amount_input.with_cleared_amount(pending)
   let untracked = amount_input.with_untracked_price(pending)
+  let overflowed = amount_input.with_conversion_overflow(pending)
 
   assert amount_input.get_display_text(cleared) == ""
   assert amount_input.get_border_color(cleared) == Some(Increased)
   assert amount_input.get_display_text(untracked) == "price not tracked"
   assert amount_input.get_border_color(untracked) == None
+  assert amount_input.get_display_text(overflowed) == "amount too large"
+  assert amount_input.get_border_color(overflowed) == None
 
-  list.each([cleared, untracked], fn(input) {
+  list.each([cleared, untracked, overflowed], fn(input) {
     assert amount_input.get_parsed(input) == None
     assert amount_input.get_entered_text(input) == None
     assert amount_input.get_edit_draft(input) == Some("12345.600")

@@ -241,6 +241,77 @@ pub fn ordinary_live_rate_updates_do_not_rewrite_the_url_test() {
   assert url_write_count() == previous_writes
 }
 
+pub fn overflowing_left_amount_survives_url_snapshot_and_restoration_test() {
+  use <- with_browser
+  let initial = model_with_left_amount()
+  let assert [target] = initial.converters
+  let overflowed = converter.with_amount(target, Left, "1.0e308")
+  assert converter.get_parsed_amount(overflowed, Left) == Some(amount(1.0e308))
+  assert converter.get_parsed_amount(overflowed, Right) == None
+
+  let initial =
+    initial
+    |> client.model_with_converter(overflowed)
+    |> snapshot
+  let saved = saved_state()
+  assert saved == ClientState([ConverterState(bitcoin_id, usd_id, 1.0e308)])
+
+  let restored =
+    client.model_from_page_data(PageData(
+      currencies: initial.currencies,
+      converters: saved.converters,
+    ))
+  let restored =
+    receive_response(
+      restored,
+      SubscriptionUpdate(
+        subscription_id.from_string_unsafe(converter_id),
+        rate_response(RateRequest(bitcoin_id, usd_id), Some(rate(2.0))),
+      ),
+    )
+  let assert [target] = restored.converters
+  assert converter.get_parsed_amount(target, Left) == Some(amount(1.0e308))
+  assert converter.get_parsed_amount(target, Right) == None
+  assert converter.get_rate_status(target) == converter.Current
+  let _ = snapshot(restored)
+  assert saved_state() == saved
+}
+
+pub fn right_amount_overflow_defers_url_snapshot_until_recovery_test() {
+  use <- with_browser
+  let initial = snapshot(model_with_right_amount())
+  let previous_url = encoded_state()
+  let previous_writes = url_write_count()
+  let request = RateRequest(bitcoin_id, usd_id)
+  let id = subscription_id.from_string_unsafe(converter_id)
+
+  let updated =
+    receive_response(
+      initial,
+      SubscriptionUpdate(id, rate_response(request, Some(rate(0.5)))),
+    )
+  let assert [target] = updated.converters
+  let overflowed = converter.with_amount(target, Right, "1.0e308")
+  assert converter.get_parsed_amount(overflowed, Right) == Some(amount(1.0e308))
+  assert converter.get_parsed_amount(overflowed, Left) == None
+  let overflowed =
+    updated |> client.model_with_converter(overflowed) |> snapshot
+  assert encoded_state() == previous_url
+  assert url_write_count() == previous_writes
+
+  let recovered =
+    receive_response(
+      overflowed,
+      SubscriptionUpdate(id, rate_response(request, Some(rate(2.0)))),
+    )
+  let assert [target] = recovered.converters
+  assert converter.get_parsed_amount(target, Left) == Some(amount(5.0e307))
+  assert converter.get_parsed_amount(target, Right) == Some(amount(1.0e308))
+  assert saved_state()
+    == ClientState([ConverterState(bitcoin_id, usd_id, 5.0e307)])
+  assert url_write_count() == previous_writes + 1
+}
+
 pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
   use <- with_browser
   let initial = model_with_right_amount()
