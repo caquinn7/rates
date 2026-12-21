@@ -1,7 +1,7 @@
 import client/converter.{
   AmountCommitDue, AmountCommitted, EmptyCurrencyList, FocusOnCurrencyFilter,
   NotTracked, RequestCurrencies, RequestRate, ScheduleAmountCommit,
-  ScrollToOption, SelectedCurrencyNotFound, UserClickedCurrencySelector,
+  ScrollToFocusedOption, SelectedCurrencyNotFound, UserClickedCurrencySelector,
   UserEnteredAmount, UserFilteredCurrencies, UserFocusedAmount,
   UserPressedKeyInCurrencySelector, Waiting,
 }
@@ -184,7 +184,7 @@ pub fn with_master_currency_list_clears_focus_before_enter_test() {
     converter.update(empty_converter(), UserClickedCurrencySelector(Left))
   let #(focused, effect) =
     converter.update(opened, UserPressedKeyInCurrencySelector(Left, ArrowUp))
-  assert effect == [ScrollToOption(Left, 1)]
+  assert effect == [ScrollToFocusedOption(Left)]
 
   assert converter.with_master_currency_list(
       focused,
@@ -1013,7 +1013,7 @@ pub fn update_user_pressed_key_arrow_down_moves_to_next_focused_index_test() {
       converter.get_converter_input(result, Left).currency_selector,
     )
     == Some(1)
-  assert effect == [ScrollToOption(Left, 1)]
+  assert effect == [ScrollToFocusedOption(Left)]
 }
 
 // get_converter_input
@@ -1264,7 +1264,7 @@ pub fn update_user_filtered_currencies_clears_focus_before_enter_test() {
     converter.update(empty_converter(), UserClickedCurrencySelector(Left))
   let #(focused, effect) =
     converter.update(opened, UserPressedKeyInCurrencySelector(Left, ArrowUp))
-  assert effect == [ScrollToOption(Left, 1)]
+  assert effect == [ScrollToFocusedOption(Left)]
 
   list.each(["bit", "nonexistent"], fn(filter_text) {
     let #(filtered, _) =
@@ -1298,8 +1298,7 @@ pub fn update_user_pressed_key_arrow_down_updates_focused_index_test() {
   // First item should be focused
   assert focused_index == Some(0)
 
-  // Should return ScrollToOption effect
-  assert effect == [ScrollToOption(Left, 0)]
+  assert effect == [ScrollToFocusedOption(Left)]
 }
 
 pub fn update_user_pressed_key_arrow_up_updates_focused_index_test() {
@@ -1325,7 +1324,7 @@ pub fn update_user_pressed_key_arrow_up_updates_focused_index_test() {
 
   assert focused_index == Some(0)
 
-  assert effect == [ScrollToOption(Left, 0)]
+  assert effect == [ScrollToFocusedOption(Left)]
 }
 
 pub fn update_user_pressed_key_enter_selects_focused_currency_test() {

@@ -1,5 +1,10 @@
 import client/ui/button_dropdown.{ArrowDown, ArrowUp, Enter, Other}
+import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
+import lustre/effect.{type Effect}
+import lustre/element
+import lustre/element/html
 
 pub fn calculate_next_focused_index_arrow_down_from_none_test() {
   assert Some(0)
@@ -67,3 +72,92 @@ pub fn calculate_next_focused_index_single_item_list_test() {
   assert Some(0)
     == button_dropdown.calculate_next_focused_index(Some(0), ArrowUp, 1)
 }
+
+pub fn deferred_focus_and_scroll_ignore_missing_elements_test() {
+  assert run_before_paint(button_dropdown.focus_filter("picker"), []) == []
+  assert run_before_paint(
+      button_dropdown.scroll_to_focused_option("picker"),
+      [],
+    )
+    == []
+}
+
+pub fn deferred_focus_and_scroll_ignore_hidden_dropdown_test() {
+  // The input and highlighted option still exist in the hidden dropdown.
+  let hidden = [
+    #("#picker input", "filter"),
+    #("#picker .dd-option-focused", "option"),
+    #("#picker .dd-dropdown input", "filter"),
+    #("#picker .dd-dropdown .dd-option-focused", "option"),
+  ]
+
+  assert run_before_paint(button_dropdown.focus_filter("picker"), hidden) == []
+  assert run_before_paint(
+      button_dropdown.scroll_to_focused_option("picker"),
+      hidden,
+    )
+    == []
+}
+
+pub fn deferred_effects_use_the_current_rendered_elements_test() {
+  let focus = button_dropdown.focus_filter("picker")
+  let scroll = button_dropdown.scroll_to_focused_option("picker")
+  let filter_selector = "#picker .dd-dropdown:not([hidden]) input"
+  let focused_selector = "#picker .dd-dropdown:not([hidden]) .dd-option-focused"
+
+  assert run_before_paint(focus, [#(filter_selector, "filter")])
+    == [#("focus", "filter")]
+
+  // The same scheduled effect can run against different render results.
+  assert run_before_paint(scroll, [#(focused_selector, "first")])
+    == [#("scroll", "first")]
+  assert run_before_paint(scroll, [#(focused_selector, "second")])
+    == [#("scroll", "second")]
+  assert run_before_paint(scroll, []) == []
+}
+
+pub fn rendered_dropdown_marks_only_the_focused_option_test() {
+  list.each([button_dropdown.Flat, button_dropdown.Grouped], fn(mode) {
+    let dropdown =
+      button_dropdown.ButtonDropdown(
+        id: "picker",
+        button: button_dropdown.Button("Select", Nil),
+        dropdown: button_dropdown.Dropdown(
+          filter: "",
+          options: [
+            #("First", [
+              button_dropdown.DropdownOption("1", html.text("One"), False),
+            ]),
+            #("Second", [
+              button_dropdown.DropdownOption("2", html.text("Two"), True),
+            ]),
+          ],
+          mode:,
+          on_filter: fn(_) { Nil },
+          on_keydown: fn(_) { Nil },
+          on_option_click: fn(_) { Nil },
+        ),
+        show_dropdown: True,
+      )
+
+    let rendered =
+      dropdown
+      |> button_dropdown.view
+      |> element.to_string
+
+    assert string.contains(rendered, "class=\"dd-dropdown ")
+    assert list.length(string.split(rendered, "dd-option-focused")) == 2
+    assert string.contains(
+      rendered,
+      "dd-option-focused bg-base-content text-secondary-content\">Two",
+    )
+  })
+}
+
+/// Runs Lustre's before-paint callbacks with a document that represents the
+/// matching elements at the time of execution. Records focus and scroll calls.
+@external(javascript, "./button_dropdown_test_ffi.mjs", "runBeforePaint")
+fn run_before_paint(
+  effect: Effect(Nil),
+  matches: List(#(String, String)),
+) -> List(#(String, String))

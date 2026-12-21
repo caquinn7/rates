@@ -1,7 +1,6 @@
 import client/browser/document
 import client/browser/element as browser_element
 import gleam/bool
-import gleam/javascript/array
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/pair
@@ -117,22 +116,35 @@ pub fn calculate_next_focused_index(
 }
 
 /// Focuses the dropdown's filter input after rendering and before paint.
-/// The dropdown must be present in the DOM when the effect runs.
+/// Does nothing if the dropdown or filter is missing or the dropdown is hidden.
 pub fn focus_filter(id: String) -> Effect(msg) {
-  effect.before_paint(fn(_, _) {
-    let assert Ok(filter_elem) = document.query_selector("#" <> id <> " input")
-    browser_element.focus(filter_elem)
-  })
+  with_visible_dropdown_element(id, "input", browser_element.focus)
 }
 
-/// Scrolls to an option after rendering and before paint. The zero-based
-/// index refers to all rendered options in order, across any groups.
-pub fn scroll_to_option(id: String, index: Int) -> Effect(msg) {
+/// Scrolls to the option that is focused after rendering and before paint.
+/// Does nothing if the dropdown is hidden or there is no focused option.
+pub fn scroll_to_focused_option(id: String) -> Effect(msg) {
+  with_visible_dropdown_element(
+    id,
+    ".dd-option-focused",
+    browser_element.scroll_into_view,
+  )
+}
+
+fn with_visible_dropdown_element(
+  id: String,
+  selector: String,
+  action: fn(browser_element.Element) -> Nil,
+) -> Effect(msg) {
   effect.before_paint(fn(_, _) {
-    let option_elems =
-      document.query_selector_all("#" <> id <> " .options-container .dd-option")
-    let assert Ok(target_option_elem) = array.get(option_elems, index)
-    browser_element.scroll_into_view(target_option_elem)
+    case
+      document.query_selector(
+        "#" <> id <> " .dd-dropdown:not([hidden]) " <> selector,
+      )
+    {
+      Ok(element) -> action(element)
+      Error(Nil) -> Nil
+    }
   })
 }
 
@@ -209,6 +221,7 @@ fn dropdown(dropdown: Dropdown(msg), visible: Bool) -> Element(msg) {
 
   html.div(
     [
+      attribute.class("dd-dropdown"),
       attribute.class(
         "absolute z-10 border rounded-lg shadow-lg bg-base-100 max-h-64 overflow-y-auto",
       ),
@@ -300,8 +313,11 @@ fn option(
       attribute.class("dd-option px-6 py-1 cursor-pointer"),
       attribute.class("hover:bg-base-content hover:text-secondary-content"),
       case option.is_focused {
+        True ->
+          attribute.class(
+            "dd-option-focused bg-base-content text-secondary-content",
+          )
         False -> attribute.none()
-        True -> attribute.class("bg-base-content text-secondary-content")
       },
       event.on_click(on_click(option.value)),
     ],

@@ -338,11 +338,11 @@ fn handle_converter_effect(
         |> button_dropdown.focus_filter,
     )
 
-    converter.ScrollToOption(side, index) -> #(
+    converter.ScrollToFocusedOption(side) -> #(
       model,
       converter.get_converter_input(target, side).currency_selector
         |> currency_selector.get_id
-        |> button_dropdown.scroll_to_option(index),
+        |> button_dropdown.scroll_to_focused_option,
     )
 
     converter.RequestCurrencies(symbol) -> #(

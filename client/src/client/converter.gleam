@@ -615,7 +615,7 @@ pub type Effect {
   /// Focus the filter field in the specified currency dropdown.
   FocusOnCurrencyFilter(Side)
   /// Scroll the specified dropdown so that its focused option is visible.
-  ScrollToOption(side: Side, index: Int)
+  ScrollToFocusedOption(Side)
   /// Request the exchange rate for the selected currency pair.
   RequestRate
   /// Request currencies matching filter text when no local options are found.
@@ -740,7 +740,7 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
             )
 
           let effects = case focused_index {
-            Some(index) -> [ScrollToOption(side, index)]
+            Some(_) -> [ScrollToFocusedOption(side)]
             None -> []
           }
 
