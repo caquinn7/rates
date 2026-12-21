@@ -111,17 +111,6 @@ pub fn index_map(
   |> pair.first
 }
 
-/// Finds the first currency with the given ID in collection order.
-/// Returns `Ok(currency)` if found, or `Error(Nil)` if no currency matches.
-pub fn find_by_id(
-  collection: CurrencyCollection,
-  id: Int,
-) -> Result(Currency, Nil) {
-  collection
-  |> flatten
-  |> list.find(fn(currency) { currency.id == id })
-}
-
 /// Compares two currencies for sorting purposes.
 ///
 /// Sorting rules:

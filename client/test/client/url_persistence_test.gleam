@@ -1,11 +1,14 @@
 import client.{type Model, Model}
-import client/side.{Left, Right}
-import client/ui/button_dropdown.{Enter}
-import client/ui/converter
-import client/websocket/websocket.{type WebSocket, OnTextMessage}
+import client/browser/websocket.{type WebSocket, OnTextMessage}
+import client/converter
+import client/converter/side.{Left, Right}
+import client/network/rates
+import client/ui/button_dropdown.{ArrowDown, Enter}
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import lustre/dev/query
+import lustre/dev/simulate
 import shared/client_state.{type ClientState, ClientState, ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/non_negative_float
@@ -106,15 +109,19 @@ pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
           target,
           converter.UserFilteredCurrencies(selection_side, "ETH"),
         )
-      let target =
-        converter.with_focused_index(target, selection_side, fn() { Some(0) })
+      let #(target, focus_effect) =
+        converter.update(
+          target,
+          converter.UserPressedKeyInCurrencySelector(selection_side, ArrowDown),
+        )
+      assert focus_effect == [converter.ScrollToFocusedOption(selection_side)]
       let initial = client.model_with_converter(initial, target)
       let initial = snapshot(initial)
       let previous_url = encoded_state()
       let previous_writes = url_write_count()
 
       let pending =
-        update(initial, client.FromConverter(converter_id, selection))
+        update(initial, client.ConverterMessage(converter_id, selection))
       assert encoded_state() == previous_url
       assert url_write_count() == previous_writes
 
@@ -217,6 +224,81 @@ pub fn left_amount_is_saved_immediately_when_changing_currency_test() {
   assert url_write_count() == previous_writes + 1
 }
 
+pub fn clicking_currency_option_saves_url_in_both_dropdown_modes_test() {
+  use <- with_browser
+  let app = simulate.simple(fn(model) { model }, update, client.view)
+  let option_query =
+    query.descendant(
+      of: query.element(query.id("currency-selector-converter-1-left")),
+      matching: query.class("dd-option")
+        |> query.and(query.text("ETH - Ethereum")),
+    )
+
+  list.each(["", "ETH"], fn(filter) {
+    let initial = snapshot(model_with_left_amount())
+    let previous_writes = url_write_count()
+    let pending =
+      app
+      |> simulate.start(initial)
+      |> simulate.message(client.ConverterMessage(
+        converter_id,
+        converter.UserClickedCurrencySelector(Left),
+      ))
+      |> simulate.message(client.ConverterMessage(
+        converter_id,
+        converter.UserFilteredCurrencies(Left, filter),
+      ))
+      |> simulate.click(option_query)
+      |> simulate.model
+
+    let assert [target] = pending.converters
+    assert converter.get_selected_currency_id(target, Left) == ethereum_id
+    assert saved_state()
+      == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
+    assert url_write_count() == previous_writes + 1
+  })
+}
+
+pub fn enter_only_saves_url_when_a_currency_is_focused_test() {
+  use <- with_browser
+  let initial = snapshot(model_with_left_amount())
+  let previous_writes = url_write_count()
+  let opened =
+    update(
+      initial,
+      client.ConverterMessage(
+        converter_id,
+        converter.UserClickedCurrencySelector(Left),
+      ),
+    )
+  let enter =
+    client.ConverterMessage(
+      converter_id,
+      converter.UserPressedKeyInCurrencySelector(Left, Enter),
+    )
+
+  assert update(opened, enter) == opened
+  assert url_write_count() == previous_writes
+
+  let selected =
+    opened
+    |> update(client.ConverterMessage(
+      converter_id,
+      converter.UserFilteredCurrencies(Left, "ETH"),
+    ))
+    |> update(client.ConverterMessage(
+      converter_id,
+      converter.UserPressedKeyInCurrencySelector(Left, ArrowDown),
+    ))
+    |> update(enter)
+
+  let assert [target] = selected.converters
+  assert converter.get_selected_currency_id(target, Left) == ethereum_id
+  assert saved_state()
+    == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
+  assert url_write_count() == previous_writes + 1
+}
+
 pub fn ordinary_live_rate_updates_do_not_rewrite_the_url_test() {
   use <- with_browser
   let initial = snapshot(model_with_left_amount())
@@ -236,6 +318,77 @@ pub fn ordinary_live_rate_updates_do_not_rewrite_the_url_test() {
   assert url_write_count() == previous_writes
 }
 
+pub fn overflowing_left_amount_survives_url_snapshot_and_restoration_test() {
+  use <- with_browser
+  let initial = model_with_left_amount()
+  let assert [target] = initial.converters
+  let overflowed = converter.with_amount(target, Left, "1.0e308")
+  assert converter.get_parsed_amount(overflowed, Left) == Some(amount(1.0e308))
+  assert converter.get_parsed_amount(overflowed, Right) == None
+
+  let initial =
+    initial
+    |> client.model_with_converter(overflowed)
+    |> snapshot
+  let saved = saved_state()
+  assert saved == ClientState([ConverterState(bitcoin_id, usd_id, 1.0e308)])
+
+  let restored =
+    client.model_from_page_data(PageData(
+      currencies: initial.currencies,
+      converters: saved.converters,
+    ))
+  let restored =
+    receive_response(
+      restored,
+      SubscriptionUpdate(
+        subscription_id.from_string_unsafe(converter_id),
+        rate_response(RateRequest(bitcoin_id, usd_id), Some(rate(2.0))),
+      ),
+    )
+  let assert [target] = restored.converters
+  assert converter.get_parsed_amount(target, Left) == Some(amount(1.0e308))
+  assert converter.get_parsed_amount(target, Right) == None
+  assert converter.get_rate_status(target) == converter.Current
+  let _ = snapshot(restored)
+  assert saved_state() == saved
+}
+
+pub fn right_amount_overflow_defers_url_snapshot_until_recovery_test() {
+  use <- with_browser
+  let initial = snapshot(model_with_right_amount())
+  let previous_url = encoded_state()
+  let previous_writes = url_write_count()
+  let request = RateRequest(bitcoin_id, usd_id)
+  let id = subscription_id.from_string_unsafe(converter_id)
+
+  let updated =
+    receive_response(
+      initial,
+      SubscriptionUpdate(id, rate_response(request, Some(rate(0.5)))),
+    )
+  let assert [target] = updated.converters
+  let overflowed = converter.with_amount(target, Right, "1.0e308")
+  assert converter.get_parsed_amount(overflowed, Right) == Some(amount(1.0e308))
+  assert converter.get_parsed_amount(overflowed, Left) == None
+  let overflowed =
+    updated |> client.model_with_converter(overflowed) |> snapshot
+  assert encoded_state() == previous_url
+  assert url_write_count() == previous_writes
+
+  let recovered =
+    receive_response(
+      overflowed,
+      SubscriptionUpdate(id, rate_response(request, Some(rate(2.0)))),
+    )
+  let assert [target] = recovered.converters
+  assert converter.get_parsed_amount(target, Left) == Some(amount(5.0e307))
+  assert converter.get_parsed_amount(target, Right) == Some(amount(1.0e308))
+  assert saved_state()
+    == ClientState([ConverterState(bitcoin_id, usd_id, 5.0e307)])
+  assert url_write_count() == previous_writes + 1
+}
+
 pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
   use <- with_browser
   let initial = model_with_right_amount()
@@ -249,8 +402,13 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
   let second = converter.with_rate(second, Some(rate(4.0)))
   let second = converter.with_amount(second, Right, "100")
   let initial =
-    Model(..initial, converters: list.append(initial.converters, [second]))
-    |> snapshot
+    snapshot(
+      Model(
+        ..initial,
+        converters: list.append(initial.converters, [second]),
+        next_converter_id: 3,
+      ),
+    )
   let previous_url = encoded_state()
   let previous_writes = url_write_count()
 
@@ -258,7 +416,7 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
   let pending =
     update(
       pending,
-      client.FromConverter(
+      client.ConverterMessage(
         "converter-2",
         converter.UserSelectedCurrency(
           Left,
@@ -306,7 +464,14 @@ fn model_with_left_amount() -> Model {
       ),
     )
 
-  Model(..model, socket: Some(socket()))
+  {
+    let #(model, _) =
+      client.update(
+        model,
+        client.FromRates(rates.FromWebSocket(websocket.OnOpen(socket()))),
+      )
+    model
+  }
   |> receive_response(SubscriptionUpdate(
     subscription_id.from_string_unsafe(converter_id),
     rate_response(RateRequest(bitcoin_id, usd_id), Some(rate(2.0))),
@@ -325,7 +490,7 @@ fn model_with_right_amount() -> Model {
 fn select_ethereum(model: Model) -> Model {
   update(
     model,
-    client.FromConverter(
+    client.ConverterMessage(
       converter_id,
       converter.UserSelectedCurrency(
         Left,
@@ -350,7 +515,7 @@ fn receive_response(model, response) -> Model {
     |> websocket_response.encode
     |> json.to_string
 
-  update(model, client.FromWebSocket(OnTextMessage(payload)))
+  update(model, client.FromRates(rates.FromWebSocket(OnTextMessage(payload))))
 }
 
 fn rate_response(request: RateRequest, rate) {

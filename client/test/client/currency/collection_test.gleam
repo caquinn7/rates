@@ -59,33 +59,6 @@ pub fn from_list_when_list_is_empty_test() {
   assert [#(CryptoCurrency, []), #(FiatCurrency, [])] == result
 }
 
-pub fn find_by_id_when_currency_id_found_test() {
-  let currencies = [
-    Crypto(1, "", "", Some(1)),
-    Fiat(4, "b", "", ""),
-    Fiat(3, "a", "", ""),
-    Crypto(2, "", "", Some(2)),
-  ]
-
-  let result =
-    currencies
-    |> collection.from_list
-    |> collection.find_by_id(4)
-
-  assert Ok(Fiat(4, "b", "", "")) == result
-}
-
-pub fn find_by_id_when_currency_id_not_found_test() {
-  let currencies = [Crypto(1, "", "", Some(1)), Fiat(2, "b", "", "")]
-
-  let result =
-    currencies
-    |> collection.from_list
-    |> collection.find_by_id(3)
-
-  assert Error(Nil) == result
-}
-
 pub fn at_index_when_index_valid_test() {
   let currencies = [
     Crypto(1, "", "", Some(1)),

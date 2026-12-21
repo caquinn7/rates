@@ -6,7 +6,8 @@ import lustre/effect.{type Effect}
 pub type WebSocket
 
 pub type WebSocketEvent {
-  InvalidUrl
+  InvalidUrl(reason: String)
+  SocketInitFailed(reason: String)
   OnOpen(WebSocket)
   OnTextMessage(String)
   OnUnsupportedMessageType
@@ -18,23 +19,31 @@ pub type WebSocketEvent {
 /// Paths are resolved relative to `document.URL`. The browser converts HTTP
 /// and HTTPS URLs to WS and WSS respectively.
 pub fn init(path: String) -> Effect(WebSocketEvent) {
-  use dispatch <- effect.from
-  path
-  |> resolve_url
-  |> result.try(
-    do_init(
-      _,
-      fn(ws) { dispatch(OnOpen(ws)) },
-      fn(message) {
-        dispatch(case message {
-          Ok(text) -> OnTextMessage(text)
-          Error(Nil) -> OnUnsupportedMessageType
-        })
-      },
-      fn(code) { dispatch(OnClose(code)) },
-    ),
-  )
-  |> result.lazy_unwrap(or: fn() { dispatch(InvalidUrl) })
+  effect.from(fn(dispatch) {
+    let initialized =
+      path
+      |> resolve_url
+      |> result.map_error(InvalidUrl)
+      |> result.try(fn(url) {
+        do_init(
+          url,
+          fn(ws) { dispatch(OnOpen(ws)) },
+          fn(message) {
+            dispatch(case message {
+              Ok(text) -> OnTextMessage(text)
+              Error(Nil) -> OnUnsupportedMessageType
+            })
+          },
+          fn(code) { dispatch(OnClose(code)) },
+        )
+        |> result.map_error(SocketInitFailed)
+      })
+
+    case initialized {
+      Ok(Nil) -> Nil
+      Error(event) -> dispatch(event)
+    }
+  })
 }
 
 /// Send a text message over the web socket. This is asynchronous. There is no
@@ -45,7 +54,7 @@ pub fn send(ws: WebSocket, msg: String) -> Effect(a) {
 }
 
 @external(javascript, "./websocket_ffi.mjs", "resolveUrl")
-fn resolve_url(path: String) -> Result(String, Nil)
+fn resolve_url(path: String) -> Result(String, String)
 
 @external(javascript, "./websocket_ffi.mjs", "initSocket")
 fn do_init(
@@ -53,7 +62,7 @@ fn do_init(
   on_open: fn(WebSocket) -> Nil,
   on_message: fn(Result(String, Nil)) -> Nil,
   on_close: fn(Int) -> Nil,
-) -> Result(Nil, Nil)
+) -> Result(Nil, String)
 
 @external(javascript, "./websocket_ffi.mjs", "sendOverSocket")
 fn do_send(ws: WebSocket, msg: String) -> Nil

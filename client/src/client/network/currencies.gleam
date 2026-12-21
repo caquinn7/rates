@@ -1,8 +1,10 @@
+/// Currency search over HTTP.
 import gleam/dynamic/decode
 import lustre/effect.{type Effect}
 import rsvp
 import shared/currency.{type Currency}
 
+/// Search currencies by symbol.
 pub fn get_currencies(
   symbol: String,
   handler: fn(Result(List(Currency), rsvp.Error(String))) -> msg,

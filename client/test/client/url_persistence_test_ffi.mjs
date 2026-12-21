@@ -17,6 +17,7 @@ export function withBrowser(run) {
     messages: [],
     sent: [],
     sockets: [],
+    socketConstructorError: null,
   };
   activeBrowser = browser;
 
@@ -39,6 +40,9 @@ export function withBrowser(run) {
     configurable: true,
     value: class {
       constructor(url) {
+        if (browser.socketConstructorError) {
+          throw browser.socketConstructorError;
+        }
         if (url.includes("#")) {
           throw new DOMException("WebSocket URL cannot contain a fragment", "SyntaxError");
         }
@@ -115,6 +119,10 @@ export function sentMessages() {
 
 export function socketUrls() {
   return toList(activeBrowser.sockets.map(socket => socket.url));
+}
+
+export function setSocketConstructorError(name, message) {
+  activeBrowser.socketConstructorError = new DOMException(message, name);
 }
 
 export function openSocket() {
