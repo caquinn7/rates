@@ -126,16 +126,15 @@ pub fn rendered_dropdown_marks_only_the_focused_option_test() {
           filter: "",
           options: [
             #("First", [
-              button_dropdown.DropdownOption("1", html.text("One"), False),
+              button_dropdown.DropdownOption("1", html.text("One"), False, Nil),
             ]),
             #("Second", [
-              button_dropdown.DropdownOption("2", html.text("Two"), True),
+              button_dropdown.DropdownOption("2", html.text("Two"), True, Nil),
             ]),
           ],
           mode:,
           on_filter: fn(_) { Nil },
           on_keydown: fn(_) { Nil },
-          on_option_click: fn(_) { Nil },
         ),
         show_dropdown: True,
       )

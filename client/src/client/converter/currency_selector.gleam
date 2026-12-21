@@ -183,7 +183,7 @@ pub fn focused_currency(selector: CurrencySelector) -> Result(Currency, Nil) {
 
 /// Renders the selected currency button and its dropdown, using flat options
 /// for an empty filter and grouped options otherwise. Connects the supplied
-/// callbacks and translates keyboard events and option IDs into typed values.
+/// callbacks to keyboard events and currency selections.
 pub fn view(
   selector: CurrencySelector,
   on_btn_click: msg,
@@ -197,9 +197,10 @@ pub fn view(
       currency_collection.currency_type_to_string,
       fn(currency, index) {
         DropdownOption(
-          value: int.to_string(currency.id),
+          key: int.to_string(currency.id),
           display: html.text(currency.symbol <> " - " <> currency.name),
           is_focused: Some(index) == selector.focused_index,
+          on_click: on_select(currency),
         )
       },
     )
@@ -218,13 +219,6 @@ pub fn view(
     })
   }
 
-  let on_currency_selected = fn(currency_id_str) {
-    let assert Ok(currency_id) = int.parse(currency_id_str)
-    let assert Ok(currency) =
-      currency_collection.find_by_id(selector.currencies, currency_id)
-    on_select(currency)
-  }
-
   ButtonDropdown(
     id: selector.id,
     button: Button(selector.selected_currency.symbol, on_btn_click),
@@ -234,7 +228,6 @@ pub fn view(
       mode: dropdown_mode,
       on_filter:,
       on_keydown:,
-      on_option_click: on_currency_selected,
     ),
     show_dropdown: selector.show_dropdown,
   )

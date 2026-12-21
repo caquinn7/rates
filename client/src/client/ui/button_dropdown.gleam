@@ -50,20 +50,20 @@ pub type Dropdown(msg) {
     on_filter: fn(String) -> msg,
     /// Creates a message from the key reported by a keydown event on the filter.
     on_keydown: fn(String) -> msg,
-    /// Creates a message from the clicked option's value.
-    on_option_click: fn(String) -> msg,
   )
 }
 
 /// A selectable option in the dropdown.
 pub type DropdownOption(msg) {
   DropdownOption(
-    /// The option's identifier, used as its rendering key and click value.
-    value: String,
+    /// The option's identifier, used as its rendering key.
+    key: String,
     /// The content displayed for the option.
     display: Element(msg),
     /// Whether the option is highlighted for keyboard navigation.
     is_focused: Bool,
+    /// The message dispatched when the option is clicked.
+    on_click: msg,
   )
 }
 
@@ -210,12 +210,12 @@ fn dropdown(dropdown: Dropdown(msg), visible: Bool) -> Element(msg) {
     Flat ->
       dropdown.options
       |> list.flat_map(pair.second)
-      |> options_container(dropdown.on_option_click)
+      |> options_container
 
     Grouped ->
       dropdown.options
       |> list.filter(fn(group) { !list.is_empty(pair.second(group)) })
-      |> list.map(option_group(_, dropdown.on_option_click))
+      |> list.map(option_group)
       |> element.fragment
   }
 
@@ -277,10 +277,7 @@ fn filter_input(
   ])
 }
 
-fn option_group(
-  group: #(String, List(DropdownOption(msg))),
-  on_option_click: fn(String) -> msg,
-) -> Element(msg) {
+fn option_group(group: #(String, List(DropdownOption(msg)))) -> Element(msg) {
   let #(title, options) = group
 
   let group_title_div =
@@ -288,26 +285,17 @@ fn option_group(
       html.text(title),
     ])
 
-  html.div([], [group_title_div, options_container(options, on_option_click)])
+  html.div([], [group_title_div, options_container(options)])
 }
 
-fn options_container(
-  options: List(DropdownOption(msg)),
-  on_option_click: fn(String) -> msg,
-) -> Element(msg) {
+fn options_container(options: List(DropdownOption(msg))) -> Element(msg) {
   keyed.div(
     [attribute.class("options-container")],
-    list.map(options, fn(opt) {
-      let child = option(opt, on_option_click)
-      #(opt.value, child)
-    }),
+    list.map(options, fn(opt) { #(opt.key, option(opt)) }),
   )
 }
 
-fn option(
-  option: DropdownOption(msg),
-  on_click: fn(String) -> msg,
-) -> Element(msg) {
+fn option(option: DropdownOption(msg)) -> Element(msg) {
   html.div(
     [
       attribute.class("dd-option px-6 py-1 cursor-pointer"),
@@ -319,7 +307,7 @@ fn option(
           )
         False -> attribute.none()
       },
-      event.on_click(on_click(option.value)),
+      event.on_click(option.on_click),
     ],
     [option.display],
   )

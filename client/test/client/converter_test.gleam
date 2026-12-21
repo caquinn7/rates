@@ -1,9 +1,9 @@
 import client/converter.{
-  AmountCommitDue, AmountCommitted, EmptyCurrencyList, FocusOnCurrencyFilter,
-  NotTracked, RequestCurrencies, RequestRate, ScheduleAmountCommit,
-  ScrollToFocusedOption, SelectedCurrencyNotFound, UserClickedCurrencySelector,
-  UserEnteredAmount, UserFilteredCurrencies, UserFocusedAmount,
-  UserPressedKeyInCurrencySelector, Waiting,
+  AmountCommitDue, AmountCommitted, CurrencySelected, EmptyCurrencyList,
+  FocusOnCurrencyFilter, NotTracked, RequestCurrencies, RequestRate,
+  ScheduleAmountCommit, ScrollToFocusedOption, SelectedCurrencyNotFound,
+  UserClickedCurrencySelector, UserEnteredAmount, UserFilteredCurrencies,
+  UserFocusedAmount, UserPressedKeyInCurrencySelector, Waiting,
 }
 import client/converter/amount_input.{Decreased, Increased, NoChange}
 import client/converter/currency_selector
@@ -1353,7 +1353,7 @@ pub fn update_user_pressed_key_enter_selects_focused_currency_test() {
     converter.get_converter_input(result_converter, Left).currency_selector,
   )
 
-  assert effect == [RequestRate]
+  assert effect == [RequestRate, CurrencySelected]
 }
 
 pub fn update_user_pressed_key_enter_with_no_focus_returns_no_effect_test() {
@@ -1440,7 +1440,7 @@ pub fn update_user_selected_currency_calls_with_selected_currency_test() {
     )
     == new_currency
 
-  assert effect == [RequestRate]
+  assert effect == [RequestRate, CurrencySelected]
 }
 
 pub fn update_user_selected_currency_toggles_dropdown_test() {
@@ -1466,7 +1466,7 @@ pub fn update_user_selected_currency_toggles_dropdown_test() {
   )
 }
 
-pub fn update_user_selected_currency_returns_request_rate_effect_test() {
+pub fn update_user_selected_currency_returns_selection_effects_test() {
   let new_currency = Crypto(777, "Rate Currency", "RATE", None)
 
   let #(_, effect) =
@@ -1475,7 +1475,7 @@ pub fn update_user_selected_currency_returns_request_rate_effect_test() {
       converter.UserSelectedCurrency(Right, new_currency),
     )
 
-  assert effect == [RequestRate]
+  assert effect == [RequestRate, CurrencySelected]
 }
 
 // helper functions

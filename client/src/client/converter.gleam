@@ -116,7 +116,6 @@ pub fn new(
     Left,
     NotTracked,
   )
-  |> with_rate(None)
   |> with_amount(Left, left_amount)
   |> Ok
 }
@@ -619,6 +618,8 @@ pub type Effect {
   AmountCommitted
   /// A rate update made the previously unparsed left amount available.
   LeftAmountRestored
+  /// A currency was selected and the persisted state may need updating.
+  CurrencySelected
   /// Focus the filter field in the specified currency dropdown.
   FocusOnCurrencyFilter(Side)
   /// Scroll the specified dropdown so that its focused option is visible.
@@ -757,14 +758,8 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
         Enter -> {
           let selector = get_converter_input(converter, side).currency_selector
           case currency_selector.focused_currency(selector) {
-            Ok(currency) -> {
-              let converter =
-                converter
-                |> with_selected_currency(side, currency)
-                |> with_toggled_dropdown(side)
-
-              #(converter, [RequestRate])
-            }
+            Ok(currency) ->
+              update(converter, UserSelectedCurrency(side, currency))
             Error(Nil) -> #(converter, [])
           }
         }
@@ -779,7 +774,7 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
         |> with_selected_currency(side, currency)
         |> with_toggled_dropdown(side)
 
-      #(converter, [RequestRate])
+      #(converter, [RequestRate, CurrencySelected])
     }
   }
 }

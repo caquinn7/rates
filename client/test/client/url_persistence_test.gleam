@@ -7,6 +7,8 @@ import client/ui/button_dropdown.{ArrowDown, Enter}
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import lustre/dev/query
+import lustre/dev/simulate
 import shared/client_state.{type ClientState, ClientState, ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/non_negative_float
@@ -219,6 +221,81 @@ pub fn left_amount_is_saved_immediately_when_changing_currency_test() {
         rate_response(RateRequest(ethereum_id, usd_id), Some(rate(4.0))),
       ),
     )
+  assert url_write_count() == previous_writes + 1
+}
+
+pub fn clicking_currency_option_saves_url_in_both_dropdown_modes_test() {
+  use <- with_browser
+  let app = simulate.simple(fn(model) { model }, update, client.view)
+  let option_query =
+    query.descendant(
+      of: query.element(query.id("currency-selector-converter-1-left")),
+      matching: query.class("dd-option")
+        |> query.and(query.text("ETH - Ethereum")),
+    )
+
+  list.each(["", "ETH"], fn(filter) {
+    let initial = snapshot(model_with_left_amount())
+    let previous_writes = url_write_count()
+    let pending =
+      app
+      |> simulate.start(initial)
+      |> simulate.message(client.ConverterMessage(
+        converter_id,
+        converter.UserClickedCurrencySelector(Left),
+      ))
+      |> simulate.message(client.ConverterMessage(
+        converter_id,
+        converter.UserFilteredCurrencies(Left, filter),
+      ))
+      |> simulate.click(option_query)
+      |> simulate.model
+
+    let assert [target] = pending.converters
+    assert converter.get_selected_currency_id(target, Left) == ethereum_id
+    assert saved_state()
+      == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
+    assert url_write_count() == previous_writes + 1
+  })
+}
+
+pub fn enter_only_saves_url_when_a_currency_is_focused_test() {
+  use <- with_browser
+  let initial = snapshot(model_with_left_amount())
+  let previous_writes = url_write_count()
+  let opened =
+    update(
+      initial,
+      client.ConverterMessage(
+        converter_id,
+        converter.UserClickedCurrencySelector(Left),
+      ),
+    )
+  let enter =
+    client.ConverterMessage(
+      converter_id,
+      converter.UserPressedKeyInCurrencySelector(Left, Enter),
+    )
+
+  assert update(opened, enter) == opened
+  assert url_write_count() == previous_writes
+
+  let selected =
+    opened
+    |> update(client.ConverterMessage(
+      converter_id,
+      converter.UserFilteredCurrencies(Left, "ETH"),
+    ))
+    |> update(client.ConverterMessage(
+      converter_id,
+      converter.UserPressedKeyInCurrencySelector(Left, ArrowDown),
+    ))
+    |> update(enter)
+
+  let assert [target] = selected.converters
+  assert converter.get_selected_currency_id(target, Left) == ethereum_id
+  assert saved_state()
+    == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
   assert url_write_count() == previous_writes + 1
 }
 

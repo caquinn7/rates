@@ -8,7 +8,7 @@ import client/converter/side.{type Side, Left, Right}
 import client/network/currencies
 import client/network/rates
 import client/ui/auto_resize_input
-import client/ui/button_dropdown.{Enter}
+import client/ui/button_dropdown
 import client/ui/icons
 import client/url_state
 import gleam/dict
@@ -279,17 +279,7 @@ fn handle_converter_message(
   msg: converter.Msg,
 ) -> #(Model, Effect(Msg)) {
   case find_converter(model, converter_id) {
-    Ok(target) -> {
-      let #(model, app_effect) = update_converter(model, target, msg)
-      case msg {
-        converter.UserPressedKeyInCurrencySelector(_, Enter)
-        | converter.UserSelectedCurrency(_, _) ->
-          url_state.save(model.converters)
-
-        _ -> Nil
-      }
-      #(model, app_effect)
-    }
+    Ok(target) -> update_converter(model, target, msg)
     Error(_) -> #(model, effect.none())
   }
 }
@@ -329,7 +319,7 @@ fn handle_converter_effect(
 
     converter.AmountCommitted -> #(model, schedule_state_snapshot())
 
-    converter.LeftAmountRestored -> {
+    converter.LeftAmountRestored | converter.CurrencySelected -> {
       url_state.save(model.converters)
       #(model, effect.none())
     }
@@ -666,11 +656,11 @@ fn theme_controller() {
 }
 
 fn main_content(model: Model) -> Element(Msg) {
+  let converter_count = list.length(model.converters)
   let converter_rows =
     list.index_map(model.converters, fn(converter, index) {
-      let is_last_converter = list.length(model.converters) - 1 == index
-      let is_only_converter = list.length(model.converters) == 1
-      let row = converter_row(converter, is_last_converter, is_only_converter)
+      let is_last_converter = converter_count - 1 == index
+      let row = converter_row(converter, is_last_converter, converter_count > 1)
       #(converter.get_id(converter), row)
     })
 
@@ -714,7 +704,7 @@ fn converter_row(
   }
 
   let right_column = case show_delete {
-    False ->
+    True ->
       html.div([attribute.class("w-12 flex justify-center")], [
         button(
           "btn-warning",
@@ -722,8 +712,7 @@ fn converter_row(
           UserClickedDeleteConverter(converter.get_id(converter)),
         ),
       ])
-
-    True -> element.none()
+    False -> element.none()
   }
 
   html.div(
