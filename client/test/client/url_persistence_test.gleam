@@ -325,8 +325,13 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
   let second = converter.with_rate(second, Some(rate(4.0)))
   let second = converter.with_amount(second, Right, "100")
   let initial =
-    Model(..initial, converters: list.append(initial.converters, [second]))
-    |> snapshot
+    snapshot(
+      Model(
+        ..initial,
+        converters: list.append(initial.converters, [second]),
+        next_converter_id: 3,
+      ),
+    )
   let previous_url = encoded_state()
   let previous_writes = url_write_count()
 

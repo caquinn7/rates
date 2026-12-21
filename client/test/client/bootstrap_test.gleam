@@ -46,6 +46,7 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
       converter.get_rate_status(target)
     })
     == [Waiting(1, False), Waiting(2, False), Waiting(3, False)]
+  assert initial.next_converter_id == 4
   assert initial.next_loading_token == 4
   assert !has_spinner(initial)
   assert !string.contains(render(initial), "price not tracked")
@@ -356,7 +357,7 @@ pub fn fast_startup_responses_ignore_the_initial_loading_timer_test() {
   })
 }
 
-pub fn startup_loading_timer_does_not_affect_a_reused_converter_id_test() {
+pub fn startup_loading_timer_does_not_affect_a_replacement_converter_test() {
   use <- with_browser
   let data =
     PageData(..page_data(), converters: [ConverterState(1, 2781, 10.0)])
@@ -366,7 +367,7 @@ pub fn startup_loading_timer_does_not_affect_a_reused_converter_id_test() {
   let removed = update(initial, UserClickedDeleteConverter("converter-1"))
   let added = update(removed, UserClickedAddConverter)
   let assert [target] = added.converters
-  assert converter.get_id(target) == "converter-1"
+  assert converter.get_id(target) == "converter-2"
   assert converter.get_rate_status(target) == Waiting(2, False)
 
   advance_time(200)
@@ -375,6 +376,176 @@ pub fn startup_loading_timer_does_not_affect_a_reused_converter_id_test() {
   let visible = deliver_messages(added)
   let assert [target] = visible.converters
   assert converter.get_rate_status(target) == Waiting(2, True)
+}
+
+pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_test() {
+  use <- with_browser
+  let data =
+    PageData(..page_data(), converters: [
+      ConverterState(1, 2781, 10.0),
+      ConverterState(9999, 2781, 20.0),
+      ConverterState(1027, 2781, 30.0),
+      ConverterState(1, 9999, 40.0),
+    ])
+  let #(initial, effects) = client.init(data)
+  perform(effects)
+  open_socket()
+  let connected = deliver_messages(initial)
+  assert list.map(connected.converters, converter.get_id)
+    == ["converter-1", "converter-3"]
+  assert connected.next_converter_id == 5
+
+  let added = update(connected, UserClickedAddConverter)
+  assert list.map(added.converters, converter.get_id)
+    == ["converter-1", "converter-3", "converter-5"]
+
+  let final =
+    list.fold(
+      ["converter-6", "converter-7", "converter-8"],
+      added,
+      fn(model, id) {
+        let assert [_, _, last] = model.converters
+        let replaced =
+          model
+          |> update(UserClickedDeleteConverter(converter.get_id(last)))
+          |> update(UserClickedAddConverter)
+        assert list.map(replaced.converters, converter.get_id)
+          == ["converter-1", "converter-3", id]
+        replaced
+      },
+    )
+  assert final.next_converter_id == 9
+}
+
+pub fn deleted_converter_amount_timer_cannot_commit_replacement_edit_test() {
+  use <- with_browser
+  let original = two_current_converters()
+  let old_pending =
+    original
+    |> update(client.ConverterMessage(
+      "converter-2",
+      converter.UserFocusedAmount(Left, InputEvent("20", 2, 2)),
+    ))
+    |> update(client.ConverterMessage(
+      "converter-2",
+      converter.UserEnteredAmount(Left, InputEvent("25", 2, 2)),
+    ))
+  advance_time(100)
+
+  let replacement_id = "converter-3"
+  let replacement =
+    old_pending
+    |> update(UserClickedDeleteConverter("converter-2"))
+    |> update(UserClickedAddConverter)
+    |> receive_response(SubscriptionUpdate(
+      subscription_id.from_string_unsafe(replacement_id),
+      quote(1, 2781, Some(rate(2.0))),
+    ))
+  let pending =
+    replacement
+    |> update(client.ConverterMessage(
+      replacement_id,
+      converter.UserFocusedAmount(Left, InputEvent("1", 1, 1)),
+    ))
+    |> update(client.ConverterMessage(
+      replacement_id,
+      converter.UserEnteredAmount(Left, InputEvent("123", 3, 3)),
+    ))
+  let assert [_, target] = pending.converters
+  let input = converter.get_converter_input(target, Left).amount_input
+  assert converter.get_id(target) == replacement_id
+  assert amount_input.get_edit_draft(input) == Some("123")
+  assert amount_input.has_pending_edit(input)
+  assert converter.get_parsed_amount(target, Left) == Some(amount(1.0))
+  let previous_writes = url_write_count()
+
+  // Both edits have revision 2, but the first timer belongs to the deleted row.
+  advance_time(200)
+  let stale_messages = take_messages()
+  assert list.contains(
+    stale_messages,
+    client.ConverterMessage("converter-2", converter.AmountCommitDue(Left, 2)),
+  )
+  let unchanged = list.fold(stale_messages, pending, update)
+  assert unchanged == pending
+  assert url_write_count() == previous_writes
+
+  advance_time(99)
+  assert take_messages() == []
+  advance_time(1)
+  let messages = take_messages()
+  assert list.contains(
+    messages,
+    client.ConverterMessage(replacement_id, converter.AmountCommitDue(Left, 2)),
+  )
+  let committed = list.fold(messages, unchanged, update)
+  let assert [_, target] = committed.converters
+  assert converter.get_parsed_amount(target, Left) == Some(amount(123.0))
+  assert converter.get_parsed_amount(target, Right) == Some(amount(246.0))
+  assert !amount_input.has_pending_edit(
+    converter.get_converter_input(target, Left).amount_input,
+  )
+
+  advance_time(999)
+  assert take_messages() == []
+  advance_time(1)
+  let _ = deliver_messages(committed)
+  assert saved_state()
+    == ClientState([
+      ConverterState(1, 2781, 10.0),
+      ConverterState(1, 2781, 123.0),
+    ])
+  assert url_write_count() == previous_writes + 1
+}
+
+pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test() {
+  use <- with_browser
+  let original = two_current_converters()
+  advance_time(100)
+  let deleted_id = subscription_id.from_string_unsafe("converter-2")
+  let replacement_id = subscription_id.from_string_unsafe("converter-3")
+  let replacement =
+    original
+    |> update(UserClickedDeleteConverter("converter-2"))
+    |> update(UserClickedAddConverter)
+    |> receive_response(SubscriptionUpdate(
+      replacement_id,
+      quote(1, 2781, Some(rate(4.0))),
+    ))
+  let assert [_, target] = replacement.converters
+  assert converter.get_rate(target) == Some(rate(4.0))
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == Some(amount_input.NoChange)
+
+  list.each(
+    [
+      SubscriptionUpdate(deleted_id, quote(1, 2781, Some(rate(5.0)))),
+      SubscriptionFailed(deleted_id, RateRequest(1, 2781), RateUnavailable),
+    ],
+    fn(response) {
+      assert receive_response(replacement, response) == replacement
+    },
+  )
+
+  advance_time(2900)
+  let messages = take_messages()
+  assert list.contains(
+    messages,
+    client.AppScheduledRateChangeIndicatorReset("converter-2", Right),
+  )
+  let after_old_reset = list.fold(messages, replacement, update)
+  let assert [_, still_glowing] = after_old_reset.converters
+  assert still_glowing == target
+
+  advance_time(100)
+  let after_new_reset = deliver_messages(after_old_reset)
+  let assert [_, settled] = after_new_reset.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(settled, Right).amount_input,
+    )
+    == None
 }
 
 pub fn waiting_converters_still_allow_adding_a_converter_test() {
@@ -421,6 +592,26 @@ fn page_data() -> PageData {
       ConverterState(1, 2781, 30.0),
     ],
   )
+}
+
+fn two_current_converters() -> Model {
+  let data =
+    PageData(..page_data(), converters: [
+      ConverterState(1, 2781, 10.0),
+      ConverterState(1, 2781, 20.0),
+    ])
+  let #(initial, effects) = client.init(data)
+  perform(effects)
+  open_socket()
+  deliver_messages(initial)
+  |> receive_response(SubscriptionUpdate(
+    subscription_id.from_string_unsafe("converter-1"),
+    quote(1, 2781, Some(rate(2.0))),
+  ))
+  |> receive_response(SubscriptionUpdate(
+    subscription_id.from_string_unsafe("converter-2"),
+    quote(1, 2781, Some(rate(2.0))),
+  ))
 }
 
 fn quote(from, to, rate) -> RateResponse {

@@ -17,7 +17,6 @@ import gleam/function
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/pair
 import gleam/result
 import gleam/string
 import lustre
@@ -70,8 +69,11 @@ pub type Model {
     converters: List(Converter),
     /// The shared WebSocket connection and its reconnect state.
     rate_connection: rates.Connection,
+    /// The next converter ID suffix, which increases throughout the lifetime
+    /// of the application even when converters are deleted.
+    next_converter_id: Int,
     /// The next unique loading indicator token across all converters, used
-    /// to distinguish stale timers even when a converter ID is reused.
+    /// to distinguish successive requests and their timers.
     next_loading_token: Int,
   )
 }
@@ -136,6 +138,7 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
     currencies: page_data.currencies,
     converters:,
     rate_connection: rates.new(),
+    next_converter_id: list.length(page_data.converters) + 1,
     next_loading_token: 1,
   )
 }
@@ -367,7 +370,11 @@ fn add_converter(model: Model) -> #(Model, Effect(Msg)) {
   let new_converter = converter.waiting_for_rate(new_converter)
 
   let model =
-    Model(..model, converters: list.append(model.converters, [new_converter]))
+    Model(
+      ..model,
+      converters: list.append(model.converters, [new_converter]),
+      next_converter_id: model.next_converter_id + 1,
+    )
   let #(model, subscribe_effect) = request_converter_rate(model, new_converter)
 
   url_state.save(model.converters)
@@ -376,20 +383,7 @@ fn add_converter(model: Model) -> #(Model, Effect(Msg)) {
 }
 
 fn get_next_converter_id(model: Model) -> String {
-  let max_id =
-    model.converters
-    |> list.map(fn(converter) {
-      converter.get_id(converter)
-      |> string.split_once("-")
-      |> result.map(pair.second)
-      |> result.try(int.parse)
-      |> result.unwrap(0)
-    })
-    |> list.fold(0, int.max)
-
-  let next_id = max_id + 1
-
-  converter_id_prefix <> "-" <> int.to_string(next_id)
+  converter_id_prefix <> "-" <> int.to_string(model.next_converter_id)
 }
 
 fn delete_converter(
@@ -535,8 +529,7 @@ fn schedule_loading_indicator(
   model: Model,
   target: Converter,
 ) -> #(Model, Effect(Msg)) {
-  // Model-wide tokens distinguish requests even when a deleted converter ID
-  // is reused before its loading timer fires.
+  // Model-wide tokens distinguish successive requests for the same converter.
   let token = model.next_loading_token
   case converter.arm_loading_indicator(target, token) {
     Ok(target) -> {
