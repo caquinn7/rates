@@ -1,6 +1,6 @@
 import client/converter.{
   AmountCommitDue, AmountCommitted, EmptyCurrencyList, FocusOnCurrencyFilter,
-  NoEffect, NotTracked, RequestCurrencies, RequestRate, ScheduleAmountCommit,
+  NotTracked, RequestCurrencies, RequestRate, ScheduleAmountCommit,
   ScrollToOption, SelectedCurrencyNotFound, UserClickedCurrencySelector,
   UserEnteredAmount, UserFilteredCurrencies, UserFocusedAmount,
   UserPressedKeyInCurrencySelector, Waiting,
@@ -184,7 +184,7 @@ pub fn with_master_currency_list_clears_focus_before_enter_test() {
     converter.update(empty_converter(), UserClickedCurrencySelector(Left))
   let #(focused, effect) =
     converter.update(opened, UserPressedKeyInCurrencySelector(Left, ArrowUp))
-  assert effect == ScrollToOption(Left, 1)
+  assert effect == [ScrollToOption(Left, 1)]
 
   assert converter.with_master_currency_list(
       focused,
@@ -205,7 +205,7 @@ pub fn with_master_currency_list_clears_focus_before_enter_test() {
   let #(result, effect) =
     converter.update(refreshed, UserPressedKeyInCurrencySelector(Left, Enter))
   assert result == refreshed
-  assert effect == NoEffect
+  assert effect == []
 }
 
 // loading indicator
@@ -1013,7 +1013,7 @@ pub fn update_user_pressed_key_arrow_down_moves_to_next_focused_index_test() {
       converter.get_converter_input(result, Left).currency_selector,
     )
     == Some(1)
-  assert effect == ScrollToOption(Left, 1)
+  assert effect == [ScrollToOption(Left, 1)]
 }
 
 // get_converter_input
@@ -1091,7 +1091,7 @@ pub fn update_user_entered_amount_schedules_conversion_test() {
   let pending_amount = converter.get_converter_input(pending, Left).amount_input
   assert amount_input.get_edit_draft(pending_amount) == Some("123")
   assert amount_input.get_parsed(pending_amount) == None
-  let assert ScheduleAmountCommit(Left, revision) = schedule_effect
+  let assert [ScheduleAmountCommit(Left, revision)] = schedule_effect
 
   // The scheduled callback commits the amount using that revision.
   let #(committed, commit_effect) =
@@ -1100,7 +1100,7 @@ pub fn update_user_entered_amount_schedules_conversion_test() {
     converter.get_converter_input(committed, Left).amount_input
 
   assert amount_input.get_display_text(committed_amount) == "123"
-  assert commit_effect == AmountCommitted
+  assert commit_effect == [AmountCommitted]
 }
 
 // update - UserClickedCurrencySelector
@@ -1160,7 +1160,7 @@ pub fn update_user_clicked_currency_selector_returns_focus_effect_when_opening_t
   let #(_, effect) =
     converter.update(empty_converter(), UserClickedCurrencySelector(Left))
 
-  assert effect == FocusOnCurrencyFilter(Left)
+  assert effect == [FocusOnCurrencyFilter(Left)]
 }
 
 pub fn update_user_clicked_currency_selector_returns_no_effect_when_closing_test() {
@@ -1174,8 +1174,8 @@ pub fn update_user_clicked_currency_selector_returns_no_effect_when_closing_test
     converter.get_converter_input(result_converter, Left).currency_selector,
   )
 
-  // Should return NoEffect when closing dropdown
-  assert effect == NoEffect
+  // Should return no effects when closing dropdown
+  assert effect == []
 }
 
 // update - UserFilteredCurrencies
@@ -1208,8 +1208,8 @@ pub fn update_user_filtered_currencies_returns_no_effect_when_currencies_match_t
   let currency_list = currency_collection.flatten(currencies)
   assert !list.is_empty(currency_list)
 
-  // Should return NoEffect when currencies match
-  assert effect == NoEffect
+  // Should return no effects when currencies match
+  assert effect == []
 }
 
 pub fn update_user_filtered_currencies_returns_request_currencies_when_no_match_test() {
@@ -1228,7 +1228,7 @@ pub fn update_user_filtered_currencies_returns_request_currencies_when_no_match_
   assert list.is_empty(currency_list)
 
   // Should return RequestCurrencies effect with the filter text
-  assert effect == RequestCurrencies("nonexistent")
+  assert effect == [RequestCurrencies("nonexistent")]
 }
 
 pub fn update_user_filtered_currencies_excludes_selected_currency_test() {
@@ -1256,7 +1256,7 @@ pub fn update_user_filtered_currencies_excludes_selected_currency_test() {
   assert list.is_empty(currency_list)
 
   // Should return RequestCurrencies because no currencies are available after excluding selected
-  assert effect == RequestCurrencies("bit")
+  assert effect == [RequestCurrencies("bit")]
 }
 
 pub fn update_user_filtered_currencies_clears_focus_before_enter_test() {
@@ -1264,7 +1264,7 @@ pub fn update_user_filtered_currencies_clears_focus_before_enter_test() {
     converter.update(empty_converter(), UserClickedCurrencySelector(Left))
   let #(focused, effect) =
     converter.update(opened, UserPressedKeyInCurrencySelector(Left, ArrowUp))
-  assert effect == ScrollToOption(Left, 1)
+  assert effect == [ScrollToOption(Left, 1)]
 
   list.each(["bit", "nonexistent"], fn(filter_text) {
     let #(filtered, _) =
@@ -1277,7 +1277,7 @@ pub fn update_user_filtered_currencies_clears_focus_before_enter_test() {
     let #(result, effect) =
       converter.update(filtered, UserPressedKeyInCurrencySelector(Left, Enter))
     assert result == filtered
-    assert effect == NoEffect
+    assert effect == []
   })
 }
 
@@ -1299,7 +1299,7 @@ pub fn update_user_pressed_key_arrow_down_updates_focused_index_test() {
   assert focused_index == Some(0)
 
   // Should return ScrollToOption effect
-  assert effect == ScrollToOption(Left, 0)
+  assert effect == [ScrollToOption(Left, 0)]
 }
 
 pub fn update_user_pressed_key_arrow_up_updates_focused_index_test() {
@@ -1325,7 +1325,7 @@ pub fn update_user_pressed_key_arrow_up_updates_focused_index_test() {
 
   assert focused_index == Some(0)
 
-  assert effect == ScrollToOption(Left, 0)
+  assert effect == [ScrollToOption(Left, 0)]
 }
 
 pub fn update_user_pressed_key_enter_selects_focused_currency_test() {
@@ -1354,7 +1354,7 @@ pub fn update_user_pressed_key_enter_selects_focused_currency_test() {
     converter.get_converter_input(result_converter, Left).currency_selector,
   )
 
-  assert effect == RequestRate
+  assert effect == [RequestRate]
 }
 
 pub fn update_user_pressed_key_enter_with_no_focus_returns_no_effect_test() {
@@ -1386,8 +1386,8 @@ pub fn update_user_pressed_key_enter_with_no_focus_returns_no_effect_test() {
     converter.get_converter_input(result_converter, Left).currency_selector,
   )
 
-  // Should return NoEffect when no currency is focused (nothing changed)
-  assert effect == NoEffect
+  // Should return no effects when no currency is focused (nothing changed)
+  assert effect == []
 }
 
 pub fn update_user_pressed_key_other_does_nothing_test() {
@@ -1399,7 +1399,7 @@ pub fn update_user_pressed_key_other_does_nothing_test() {
   // Should not change the converter
   assert result_converter == target
 
-  assert effect == NoEffect
+  assert effect == []
 }
 
 pub fn update_user_pressed_key_navigation_with_empty_list_returns_no_effect_test() {
@@ -1420,8 +1420,8 @@ pub fn update_user_pressed_key_navigation_with_empty_list_returns_no_effect_test
 
   assert focused_index == None
 
-  // Should return NoEffect when no focused index is set
-  assert effect == NoEffect
+  // Should return no effects when no focused index is set
+  assert effect == []
 }
 
 // update - UserSelectedCurrency
@@ -1441,7 +1441,7 @@ pub fn update_user_selected_currency_calls_with_selected_currency_test() {
     )
     == new_currency
 
-  assert effect == RequestRate
+  assert effect == [RequestRate]
 }
 
 pub fn update_user_selected_currency_toggles_dropdown_test() {
@@ -1476,7 +1476,7 @@ pub fn update_user_selected_currency_returns_request_rate_effect_test() {
       converter.UserSelectedCurrency(Right, new_currency),
     )
 
-  assert effect == RequestRate
+  assert effect == [RequestRate]
 }
 
 // helper functions

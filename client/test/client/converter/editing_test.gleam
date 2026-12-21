@@ -1,6 +1,7 @@
 import client/converter.{
-  type Converter, AmountCommitDue, AmountCommitted, NoEffect,
-  ScheduleAmountCommit, UserBlurredAmount, UserEnteredAmount, UserFocusedAmount,
+  type Converter, AmountCommitDue, AmountCommitted, LeftAmountRestored,
+  RateReceived, ScheduleAmountCommit, UserBlurredAmount, UserEnteredAmount,
+  UserFocusedAmount,
 }
 import client/converter/amount_input.{type AmountInput}
 import client/converter/currency_selector
@@ -82,7 +83,7 @@ pub fn entered_digits_survive_blur_and_refocus_for_crypto_and_fiat_test() {
                 refocused,
                 UserBlurredAmount(edited_side, input_event(retained)),
               )
-            assert effect == NoEffect
+            assert effect == []
             assert converter.get_last_edited(reblurred) == edited_side
             assert amount_input.get_display_text(amount_input(
                 reblurred,
@@ -141,6 +142,12 @@ pub fn finalizing_edits_for_currency_changes_or_rate_loss_preserves_digits_test(
           Crypto(3, "Other", "OTH", None),
         )
       let rate_lost = converter.with_rate(pending, None)
+      let expected_effects = case commit_before_change {
+        True -> []
+        False -> [AmountCommitted]
+      }
+      assert converter.update(pending, RateReceived(None))
+        == #(rate_lost, expected_effects)
 
       list.each([currency_changed, rate_lost], fn(current) {
         assert amount_input.get_edit_draft(amount_input(current, edited_side))
@@ -150,7 +157,7 @@ pub fn finalizing_edits_for_currency_changes_or_rate_loss_preserves_digits_test(
         assert amount_input.get_entered_text(amount_input(current, edited_side))
           == Some("1234.567890")
         assert converter.update(current, AmountCommitDue(edited_side, revision))
-          == #(current, NoEffect)
+          == #(current, [])
 
         let recovered =
           converter.with_rate(
@@ -435,7 +442,7 @@ pub fn append_and_backspace_remain_valid_until_blur_test() {
         == expected_display
       assert amount_input.get_edit_draft(amount_input(blurred, edited_side))
         == None
-      assert effect == NoEffect
+      assert effect == []
     })
   })
 }
@@ -470,7 +477,7 @@ pub fn grouped_paste_is_validated_then_ungrouped_with_selection_test() {
     let #(pending, effect) =
       converter.update(focused, UserEnteredAmount(edited_side, pasted_text))
 
-    let assert ScheduleAmountCommit(_, revision) = effect
+    let assert [ScheduleAmountCommit(_, revision)] = effect
     let amount = amount_input(pending, edited_side)
 
     assert amount_input.get_edit_draft(amount) == Some("12345.600")
@@ -532,7 +539,7 @@ pub fn focus_preserves_full_stored_precision_and_magnitude_test() {
           UserBlurredAmount(edited_side, input_event(editing_text)),
         )
 
-      assert effect == NoEffect
+      assert effect == []
       assert amount_input.get_parsed(amount_input(blurred, edited_side))
         == amount_input.get_parsed(amount_input(original, edited_side))
       assert converter.get_last_edited(blurred)
@@ -553,12 +560,12 @@ pub fn blur_flushes_latest_dom_text_and_invalidates_pending_commit_test() {
         UserBlurredAmount(edited_side, input_event("123.")),
       )
 
-    assert effect == AmountCommitted
+    assert effect == [AmountCommitted]
     assert amount_input.get_display_text(amount_input(blurred, edited_side))
       == "123"
     assert_parsed_amount(blurred, edited_side, 123.0)
     assert converter.update(blurred, AmountCommitDue(edited_side, old_revision))
-      == #(blurred, NoEffect)
+      == #(blurred, [])
 
     let refocused = focus(blurred, edited_side)
     let #(new_pending, new_revision) = enter_text(refocused, edited_side, "456")
@@ -568,7 +575,7 @@ pub fn blur_flushes_latest_dom_text_and_invalidates_pending_commit_test() {
         new_pending,
         AmountCommitDue(edited_side, old_revision),
       )
-      == #(new_pending, NoEffect)
+      == #(new_pending, [])
 
     let committed = commit_draft(new_pending, edited_side, new_revision)
     assert draft_text(committed, edited_side) == "456"
@@ -583,7 +590,7 @@ pub fn only_latest_revision_commits_test() {
   let #(latest_edit, latest_revision) = enter_text(first_edit, Left, "200")
 
   assert converter.update(latest_edit, AmountCommitDue(Left, old_revision))
-    == #(latest_edit, NoEffect)
+    == #(latest_edit, [])
 
   let committed = commit_draft(latest_edit, Left, latest_revision)
   assert_parsed_amount(committed, Left, 200.0)
@@ -601,6 +608,11 @@ pub fn pending_draft_waits_for_debounce_and_uses_latest_rate_test() {
 
     let rate_updated =
       converter.with_rate(pending, Some(positive_float.from_float_unsafe(3.0)))
+    assert converter.update(
+        pending,
+        RateReceived(Some(positive_float.from_float_unsafe(3.0))),
+      )
+      == #(rate_updated, [])
 
     assert draft_text(rate_updated, edited_side) == "1200"
     assert amount_input(rate_updated, opposite_side)
@@ -664,7 +676,7 @@ pub fn committed_draft_and_selection_survive_live_rates_test() {
         UserBlurredAmount(edited_side, input_event("120.00")),
       )
 
-    assert effect == NoEffect
+    assert effect == []
     assert amount_input.get_display_text(amount_input(blurred, edited_side))
       == "120.00"
   })
@@ -674,7 +686,7 @@ pub fn unchanged_input_does_not_change_driver_or_schedule_commit_test() {
   let focused = focus(new_converter(), Right)
   let unchanged_input = UserEnteredAmount(Right, input_event("2000"))
 
-  assert converter.update(focused, unchanged_input) == #(focused, NoEffect)
+  assert converter.update(focused, unchanged_input) == #(focused, [])
 }
 
 pub fn immediate_untouched_blur_preserves_full_precision_test() {
@@ -692,7 +704,7 @@ pub fn immediate_untouched_blur_preserves_full_precision_test() {
         UserBlurredAmount(edited_side, input_event(displayed_text)),
       )
 
-    assert effect == NoEffect
+    assert effect == []
     assert amount_input.get_parsed(amount_input(blurred, edited_side))
       == amount_input.get_parsed(amount_input(original, edited_side))
     assert converter.get_last_edited(blurred)
@@ -715,7 +727,7 @@ pub fn untouched_focus_blur_does_not_replace_live_updated_amount_test() {
       UserBlurredAmount(Right, input_event("2000")),
     )
 
-  assert effect == NoEffect
+  assert effect == []
   assert converter.get_last_edited(blurred) == Left
   assert amount_input.get_display_text(amount_input(blurred, Right)) == "3,000"
   assert_parsed_amount(blurred, Right, 3000.0)
@@ -732,7 +744,79 @@ pub fn losing_rate_finishes_draft_before_disabling_input_test() {
   assert amount_input.get_display_text(amount_input(rate_removed, Right))
     == "price not tracked"
   assert converter.update(rate_removed, AmountCommitDue(Left, revision))
-    == #(rate_removed, NoEffect)
+    == #(rate_removed, [])
+}
+
+pub fn losing_rate_commits_invalid_pending_drafts_test() {
+  list.each([Left, Right], fn(edited_side) {
+    let focused = focus(new_converter(), edited_side)
+    let #(pending, revision) = enter_text(focused, edited_side, "1,00")
+    let #(rate_removed, effects) = converter.update(pending, RateReceived(None))
+
+    assert effects == [AmountCommitted]
+    assert converter.get_parsed_amount(rate_removed, edited_side) == None
+    assert amount_input.get_display_text(amount_input(rate_removed, edited_side))
+      == "1,00"
+    assert amount_input.get_edit_draft(amount_input(rate_removed, edited_side))
+      == None
+    assert converter.update(
+        rate_removed,
+        AmountCommitDue(edited_side, revision),
+      )
+      == #(rate_removed, [])
+  })
+}
+
+pub fn losing_rate_finishes_untouched_edit_without_commit_effect_test() {
+  list.each([Left, Right], fn(edited_side) {
+    let focused = focus(new_converter(), edited_side)
+    let #(rate_removed, effects) = converter.update(focused, RateReceived(None))
+
+    assert effects == []
+    assert amount_input.get_edit_draft(amount_input(rate_removed, edited_side))
+      == None
+  })
+}
+
+pub fn receiving_rate_reports_restored_left_amount_once_test() {
+  let rate_lost =
+    new_converter()
+    |> converter.with_amount(Right, "100")
+    |> converter.with_rate(None)
+  assert converter.get_parsed_amount(rate_lost, Left) == None
+
+  let #(recovered, effects) =
+    converter.update(
+      rate_lost,
+      RateReceived(Some(positive_float.from_float_unsafe(4.0))),
+    )
+  assert effects == [LeftAmountRestored]
+  assert_parsed_amount(recovered, Left, 25.0)
+
+  let #(updated, effects) =
+    converter.update(
+      recovered,
+      RateReceived(Some(positive_float.from_float_unsafe(2.0))),
+    )
+  assert effects == []
+  assert_parsed_amount(updated, Left, 50.0)
+}
+
+pub fn losing_rate_can_commit_edit_and_restore_left_amount_test() {
+  let invalid = converter.with_amount(new_converter(), Left, "1,00")
+  let focused = focus(invalid, Left)
+  let #(pending, revision) = enter_text(focused, Left, "25")
+  assert converter.get_parsed_amount(pending, Left) == None
+
+  let #(rate_removed, effects) = converter.update(pending, RateReceived(None))
+
+  assert effects == [LeftAmountRestored, AmountCommitted]
+  assert_parsed_amount(rate_removed, Left, 25.0)
+  assert converter.get_parsed_amount(rate_removed, Right) == None
+  assert converter.update(rate_removed, AmountCommitDue(Left, revision))
+    == #(rate_removed, [])
+  assert converter.update(rate_removed, RateReceived(None))
+    == #(rate_removed, [])
 }
 
 pub fn changing_currency_finishes_draft_and_invalidates_timer_test() {
@@ -746,7 +830,7 @@ pub fn changing_currency_finishes_draft_and_invalidates_timer_test() {
     == None
   assert_parsed_amount(currency_changed, Left, 123.0)
   assert converter.update(currency_changed, AmountCommitDue(Left, revision))
-    == #(currency_changed, NoEffect)
+    == #(currency_changed, [])
 }
 
 pub fn switching_focus_finishes_previous_pending_edit_test() {
@@ -758,7 +842,7 @@ pub fn switching_focus_finishes_previous_pending_edit_test() {
   assert draft_text(focused_right, Right) == "246"
   assert converter.get_last_edited(focused_right) == Left
   assert converter.update(focused_right, AmountCommitDue(Left, revision))
-    == #(focused_right, NoEffect)
+    == #(focused_right, [])
 }
 
 // The fixture starts with 1,000 BTC = 2,000 ETH, driven by the left field.
@@ -807,14 +891,14 @@ fn enter_text(
 ) -> #(Converter, Int) {
   let #(pending, effect) =
     converter.update(converter, UserEnteredAmount(side, input_event(text)))
-  let assert ScheduleAmountCommit(_, revision) = effect
+  let assert [ScheduleAmountCommit(_, revision)] = effect
   #(pending, revision)
 }
 
 fn commit_draft(converter: Converter, side: Side, revision: Int) -> Converter {
   let #(committed, effect) =
     converter.update(converter, AmountCommitDue(side, revision))
-  let assert AmountCommitted = effect
+  let assert [AmountCommitted] = effect
   committed
 }
 

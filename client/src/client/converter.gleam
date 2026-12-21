@@ -550,7 +550,7 @@ pub fn to_rate_request(converter: Converter) -> RateRequest {
 }
 
 /// Returns whether either amount input has a draft awaiting a commit.
-pub fn has_pending_amount_edit(converter: Converter) -> Bool {
+fn has_pending_amount_edit(converter: Converter) -> Bool {
   list.any([Left, Right], fn(side) {
     amount_input.has_pending_edit(
       get_converter_input(converter, side).amount_input,
@@ -582,8 +582,10 @@ fn finish_amount_edit(
   #(converter, committed)
 }
 
-/// Events that can update a converter's amount inputs or currency selectors.
+/// Events that can update a converter's amount inputs, currency selectors or rate.
 pub type Msg {
+  /// An updated exchange rate was received for the selected currency pair.
+  RateReceived(Option(PositiveFloat))
   /// An amount field received focus.
   UserFocusedAmount(Side, auto_resize_input.InputEvent)
   /// The text of an amount field changed during an edit.
@@ -604,12 +606,12 @@ pub type Msg {
 
 /// Effects returned by converter updates for the caller to interpret and perform.
 pub type Effect {
-  /// No action is required.
-  NoEffect
   /// Schedule a delayed `AmountCommitDue` message for a side and edit revision.
   ScheduleAmountCommit(Side, Int)
   /// An amount edit was committed and the persisted state may need updating.
   AmountCommitted
+  /// A rate update made the previously unparsed left amount available.
+  LeftAmountRestored
   /// Focus the filter field in the specified currency dropdown.
   FocusOnCurrencyFilter(Side)
   /// Scroll the specified dropdown so that its focused option is visible.
@@ -620,11 +622,31 @@ pub type Effect {
   RequestCurrencies(String)
 }
 
-/// Handles a converter event and returns the updated converter and an effect
-/// for the caller to perform. Coordinates amount edits, rate requests and
-/// dropdown interactions across the two inputs.
-pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
+/// Handles a converter event and returns the updated converter and any effects
+/// for the caller to perform. Coordinates amount edits, rate updates and
+/// dropdown interactions across the two inputs. An empty list means no effects.
+pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
   case msg {
+    RateReceived(rate) -> {
+      let finalized_edit =
+        option.is_none(rate) && has_pending_amount_edit(converter)
+      let updated_converter = with_rate(converter, rate)
+      let restored_left_amount =
+        option.is_none(get_parsed_amount(converter, Left))
+        && option.is_some(get_parsed_amount(updated_converter, Left))
+
+      let effects = case finalized_edit {
+        True -> [AmountCommitted]
+        False -> []
+      }
+      let effects = case restored_left_amount {
+        True -> [LeftAmountRestored, ..effects]
+        False -> effects
+      }
+
+      #(updated_converter, effects)
+    }
+
     UserFocusedAmount(side, input_event) -> {
       let changed = has_pending_amount_edit(converter)
       let converter = finish_amount_edits(converter)
@@ -634,8 +656,8 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
           input_event,
         ))
       #(converter, case changed {
-        True -> AmountCommitted
-        False -> NoEffect
+        True -> [AmountCommitted]
+        False -> []
       })
     }
 
@@ -644,30 +666,29 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
       case amount_input.update_draft(amount, input_event) {
         Ok(#(amount, revision)) -> {
           let converter = map_amount_input(converter, side, fn(_) { amount })
-          #(
-            Converter(..converter, last_edited: side),
+          #(Converter(..converter, last_edited: side), [
             ScheduleAmountCommit(side, revision),
-          )
+          ])
         }
-        Error(Nil) -> #(converter, NoEffect)
+        Error(Nil) -> #(converter, [])
       }
     }
 
     UserBlurredAmount(side, input_event) -> {
       let #(converter, changed) =
         finish_amount_edit(converter, side, input_event.value)
-      let effect = case changed {
-        True -> AmountCommitted
-        False -> NoEffect
+      let effects = case changed {
+        True -> [AmountCommitted]
+        False -> []
       }
-      #(converter, effect)
+      #(converter, effects)
     }
 
     AmountCommitDue(side, revision) -> {
       let amount = get_converter_input(converter, side).amount_input
       case amount_input.commit_pending_edit(amount, revision) {
-        Ok(amount) -> #(apply_amount(converter, side, amount), AmountCommitted)
-        Error(Nil) -> #(converter, NoEffect)
+        Ok(amount) -> #(apply_amount(converter, side, amount), [AmountCommitted])
+        Error(Nil) -> #(converter, [])
       }
     }
 
@@ -677,33 +698,31 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
         |> with_cleared_focus(side)
         |> with_toggled_dropdown(side)
 
-      let effect = {
+      let effects = {
         let dropdown_visible =
           currency_selector.is_dropdown_visible(
             get_converter_input(converter, side).currency_selector,
           )
         case dropdown_visible {
-          True -> FocusOnCurrencyFilter(side)
-          False -> NoEffect
+          True -> [FocusOnCurrencyFilter(side)]
+          False -> []
         }
       }
 
-      #(converter, effect)
+      #(converter, effects)
     }
 
     UserFilteredCurrencies(side, filter_text) -> {
       let converter = with_filtered_currencies(converter, side, filter_text)
-
-      let effect = {
+      let effects = {
         let currency_selector =
           get_converter_input(converter, side).currency_selector
         case currency_selector.has_matches(currency_selector) {
-          True -> NoEffect
-          False -> RequestCurrencies(filter_text)
+          True -> []
+          False -> [RequestCurrencies(filter_text)]
         }
       }
-
-      #(converter, effect)
+      #(converter, effects)
     }
 
     UserPressedKeyInCurrencySelector(side, key) -> {
@@ -720,12 +739,12 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
               get_converter_input(converter, side).currency_selector,
             )
 
-          let effect = case focused_index {
-            None -> NoEffect
-            Some(index) -> ScrollToOption(side, index)
+          let effects = case focused_index {
+            Some(index) -> [ScrollToOption(side, index)]
+            None -> []
           }
 
-          #(converter, effect)
+          #(converter, effects)
         }
 
         Enter -> {
@@ -737,13 +756,13 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
                 |> with_selected_currency(side, currency)
                 |> with_toggled_dropdown(side)
 
-              #(converter, RequestRate)
+              #(converter, [RequestRate])
             }
-            Error(Nil) -> #(converter, NoEffect)
+            Error(Nil) -> #(converter, [])
           }
         }
 
-        Other -> #(converter, NoEffect)
+        Other -> #(converter, [])
       }
     }
 
@@ -753,7 +772,7 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, Effect) {
         |> with_selected_currency(side, currency)
         |> with_toggled_dropdown(side)
 
-      #(converter, RequestRate)
+      #(converter, [RequestRate])
     }
   }
 }

@@ -17,7 +17,6 @@ import gleam/function
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option
 import gleam/pair
 import gleam/result
 import gleam/string
@@ -39,6 +38,28 @@ import shared/subscriptions/subscription_id
 const converter_id_prefix = "converter"
 
 const loading_indicator_delay_ms = 300
+
+/// Starts the client application using the page data embedded in the document.
+/// Registers the auto-resizing input, mounts the Lustre application and
+/// forwards document clicks to its update function.
+/// Panics if the application cannot be initialized.
+pub fn main() -> Nil {
+  let assert Ok(json_str) =
+    result.map(document.query_selector("#model"), browser_element.inner_text)
+  let assert Ok(page_data) = json.parse(json_str, page_data.decoder())
+
+  let assert Ok(_) = auto_resize_input.register()
+
+  let app = lustre.application(init, update, view)
+  let assert Ok(runtime) = lustre.start(app, "#app", page_data)
+
+  document.add_event_listener("click", fn(event) {
+    event
+    |> UserClickedInDocument
+    |> lustre.dispatch
+    |> lustre.send(runtime, _)
+  })
+}
 
 /// The current state of the client application.
 pub type Model {
@@ -68,28 +89,6 @@ pub fn model_with_converter(model: Model, converter: Converter) -> Model {
     })
 
   Model(..model, converters:)
-}
-
-/// Starts the client application using the page data embedded in the document.
-/// Registers the auto-resizing input, mounts the Lustre application and
-/// forwards document clicks to its update function.
-/// Panics if the application cannot be initialized.
-pub fn main() -> Nil {
-  let assert Ok(json_str) =
-    result.map(document.query_selector("#model"), browser_element.inner_text)
-  let assert Ok(page_data) = json.parse(json_str, page_data.decoder())
-
-  let assert Ok(_) = auto_resize_input.register()
-
-  let app = lustre.application(init, update, view)
-  let assert Ok(runtime) = lustre.start(app, "#app", page_data)
-
-  document.add_event_listener("click", fn(event) {
-    event
-    |> UserClickedInDocument
-    |> lustre.dispatch
-    |> lustre.send(runtime, _)
-  })
 }
 
 /// Initializes the Lustre model, saves its converter state to the URL and
@@ -255,19 +254,8 @@ fn handle_rate_update(
 
   case matching_converter(model, sub_id, RateRequest(from, to)) {
     Ok(converter) -> {
-      let finalized_edit =
-        option.is_none(rate) && converter.has_pending_amount_edit(converter)
-      let updated_converter = converter.with_rate(converter, rate)
-      let restored_left_amount =
-        option.is_none(converter.get_parsed_amount(converter, Left))
-        && option.is_some(converter.get_parsed_amount(updated_converter, Left))
-      let model = model_with_converter(model, updated_converter)
-
-      case restored_left_amount {
-        True -> url_state.save(model.converters)
-        False -> Nil
-      }
-
+      let #(model, app_effect) =
+        update_converter(model, converter, converter.RateReceived(rate))
       let reset_indicator_effect =
         schedule_message(
           AppScheduledRateChangeIndicatorReset(
@@ -276,13 +264,7 @@ fn handle_rate_update(
           ),
           3000,
         )
-
-      let snapshot_effect = case finalized_edit {
-        True -> schedule_state_snapshot()
-        False -> effect.none()
-      }
-
-      #(model, effect.batch([reset_indicator_effect, snapshot_effect]))
+      #(model, effect.batch([reset_indicator_effect, app_effect]))
     }
     Error(_) -> #(model, effect.none())
   }
@@ -295,11 +277,7 @@ fn handle_converter_message(
 ) -> #(Model, Effect(Msg)) {
   case find_converter(model, converter_id) {
     Ok(target) -> {
-      let #(target, converter_effect) = converter.update(target, msg)
-      let model = model_with_converter(model, target)
-      let #(model, app_effect) =
-        handle_converter_effect(model, target, converter_effect)
-
+      let #(model, app_effect) = update_converter(model, target, msg)
       case msg {
         converter.UserPressedKeyInCurrencySelector(_, Enter)
         | converter.UserSelectedCurrency(_, _) ->
@@ -307,11 +285,24 @@ fn handle_converter_message(
 
         _ -> Nil
       }
-
       #(model, app_effect)
     }
     Error(_) -> #(model, effect.none())
   }
+}
+
+fn update_converter(
+  model: Model,
+  target: Converter,
+  msg: converter.Msg,
+) -> #(Model, Effect(Msg)) {
+  let #(target, converter_effects) = converter.update(target, msg)
+  let model = model_with_converter(model, target)
+  let #(model, app_effects) =
+    list.map_fold(converter_effects, model, fn(model, converter_effect) {
+      handle_converter_effect(model, target, converter_effect)
+    })
+  #(model, effect.batch(app_effects))
 }
 
 fn handle_converter_effect(
@@ -320,8 +311,6 @@ fn handle_converter_effect(
   converter_effect: converter.Effect,
 ) -> #(Model, Effect(Msg)) {
   case converter_effect {
-    converter.NoEffect -> #(model, effect.none())
-
     converter.ScheduleAmountCommit(side, revision) -> {
       let commit_effect =
         schedule_message(
@@ -336,6 +325,11 @@ fn handle_converter_effect(
     }
 
     converter.AmountCommitted -> #(model, schedule_state_snapshot())
+
+    converter.LeftAmountRestored -> {
+      url_state.save(model.converters)
+      #(model, effect.none())
+    }
 
     converter.FocusOnCurrencyFilter(side) -> #(
       model,
@@ -599,21 +593,25 @@ fn schedule_message(msg: Msg, delay_ms: Int) -> Effect(Msg) {
 pub fn view(model: Model) -> Element(Msg) {
   element.fragment([
     header(model),
-    case rates.has_protocol_error(model.rate_connection) {
-      True ->
-        html.div(
-          [
-            attribute.role("alert"),
-            attribute.class(
-              "mx-auto max-w-4xl px-4 py-3 text-sm text-base-content",
-            ),
-          ],
-          [html.text("Unable to update live rates. Reload the page.")],
-        )
-      False -> element.none()
-    },
+    protocol_error_alert(model),
     main_content(model),
   ])
+}
+
+fn protocol_error_alert(model: Model) {
+  case rates.has_protocol_error(model.rate_connection) {
+    True ->
+      html.div(
+        [
+          attribute.role("alert"),
+          attribute.class(
+            "mx-auto max-w-4xl px-4 py-3 text-sm text-base-content",
+          ),
+        ],
+        [html.text("Unable to update live rates. Reload the page.")],
+      )
+    False -> element.none()
+  }
 }
 
 fn header(model: Model) -> Element(Msg) {

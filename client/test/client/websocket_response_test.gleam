@@ -246,7 +246,7 @@ pub fn changing_currency_clears_rate_and_error_and_invalidates_edit_timer_test()
 
     let outdated_timer = converter.AmountCommitDue(edited_side, revision)
     assert converter.update(changed_converter, outdated_timer)
-      == #(changed_converter, converter.NoEffect)
+      == #(changed_converter, [])
   })
 }
 
@@ -361,7 +361,7 @@ fn enter_pending_amount(
       target,
       converter.UserFocusedAmount(edited_side, input_event(displayed_amount)),
     )
-  let assert #(pending, converter.ScheduleAmountCommit(_, revision)) =
+  let assert #(pending, [converter.ScheduleAmountCommit(_, revision)]) =
     converter.update(
       focused,
       converter.UserEnteredAmount(edited_side, input_event(draft)),

@@ -7,6 +7,7 @@ import client/converter.{Current, Failed, NotTracked, Waiting}
 import client/converter/amount_input
 import client/converter/side.{Left, Right}
 import client/network/rates
+import client/ui/auto_resize_input.{InputEvent}
 import client/url_state
 import gleam/dynamic
 import gleam/json
@@ -271,6 +272,69 @@ pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
   assert saved_state() == ClientState(data.converters)
 }
 
+pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
+  use <- with_browser
+  let data =
+    PageData(..page_data(), converters: [ConverterState(1, 2781, 10.0)])
+  let #(initial, effects) = client.init(data)
+  perform(effects)
+  open_socket()
+  let connected = deliver_messages(initial)
+  let id = subscription_id.from_string_unsafe("converter-1")
+  let loaded =
+    receive_response(
+      connected,
+      SubscriptionUpdate(id, quote(1, 2781, Some(rate(2.0)))),
+    )
+  let assert [target] = loaded.converters
+  let invalid = converter.with_amount(target, Left, "1,00")
+  let pending =
+    loaded
+    |> client.model_with_converter(invalid)
+    |> update(client.ConverterMessage(
+      "converter-1",
+      converter.UserFocusedAmount(Left, InputEvent("1,00", 4, 4)),
+    ))
+    |> update(client.ConverterMessage(
+      "converter-1",
+      converter.UserEnteredAmount(Left, InputEvent("25", 2, 2)),
+    ))
+  let assert [target] = pending.converters
+  assert converter.get_parsed_amount(target, Left) == None
+  assert saved_state() == ClientState(data.converters)
+  let previous_writes = url_write_count()
+
+  let untracked =
+    receive_response(pending, SubscriptionUpdate(id, quote(1, 2781, None)))
+  let assert [target] = untracked.converters
+  assert converter.get_rate_status(target) == NotTracked
+  assert converter.get_parsed_amount(target, Left) == Some(amount(25.0))
+  let expected_state = ClientState([ConverterState(1, 2781, 25.0)])
+  assert saved_state() == expected_state
+  assert url_write_count() == previous_writes + 1
+
+  // The old commit timer is now stale and must not schedule another snapshot.
+  advance_time(300)
+  assert deliver_messages(untracked) == untracked
+  assert url_write_count() == previous_writes + 1
+  advance_time(699)
+  assert take_messages() == []
+  advance_time(1)
+  let assert [client.AppScheduledStateSnapshot] = take_messages()
+  let _ = update(untracked, client.AppScheduledStateSnapshot)
+  assert saved_state() == expected_state
+  assert url_write_count() == previous_writes + 2
+
+  advance_time(1999)
+  assert take_messages() == []
+  advance_time(1)
+  assert take_messages()
+    == [
+      client.AppScheduledRateChangeIndicatorReset("converter-1", Right),
+      client.AppScheduledRateChangeIndicatorReset("converter-1", Right),
+    ]
+}
+
 pub fn fast_startup_responses_ignore_the_initial_loading_timer_test() {
   list.each([Some(rate(2.0)), None], fn(price) {
     use <- with_browser
@@ -458,6 +522,9 @@ fn with_browser(run: fn() -> Nil) -> Nil
 /// when it is absent. Must be called within `with_browser`.
 @external(javascript, "./url_persistence_test_ffi.mjs", "encodedState")
 fn encoded_state() -> String
+
+@external(javascript, "./url_persistence_test_ffi.mjs", "urlWriteCount")
+fn url_write_count() -> Int
 
 /// Queues a message dispatched by an effect for later delivery to the model.
 /// Must be called within `with_browser`.

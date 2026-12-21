@@ -112,7 +112,7 @@ pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
           target,
           converter.UserPressedKeyInCurrencySelector(selection_side, ArrowDown),
         )
-      assert focus_effect == converter.ScrollToOption(selection_side, 0)
+      assert focus_effect == [converter.ScrollToOption(selection_side, 0)]
       let initial = client.model_with_converter(initial, target)
       let initial = snapshot(initial)
       let previous_url = encoded_state()
