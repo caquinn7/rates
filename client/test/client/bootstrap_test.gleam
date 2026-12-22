@@ -3,6 +3,7 @@ import client.{
   UserClickedDeleteConverter,
 }
 import client/browser/websocket.{OnClose, OnTextMessage}
+import client/browser_fixture
 import client/converter.{Current, Failed, NotTracked, Waiting}
 import client/converter/amount_input
 import client/converter/side.{Left, Right}
@@ -32,7 +33,7 @@ import shared/websocket_response.{
 }
 
 pub fn startup_preserves_rows_url_and_delayed_loading_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let encoded =
     page_data()
     |> page_data.encode
@@ -55,10 +56,10 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
   assert string.contains(render(initial), "btn-info")
 
   perform(effects)
-  assert pending_timer_count() == 3
-  advance_time(299)
-  assert take_messages() == []
-  advance_time(1)
+  assert browser_fixture.pending_timer_count() == 3
+  browser_fixture.advance_time(299)
+  assert browser_fixture.take_messages() == []
+  browser_fixture.advance_time(1)
   let visible = deliver_messages(initial)
   assert list.map(visible.converters, fn(target) {
       converter.get_rate_status(target)
@@ -69,7 +70,7 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
 }
 
 pub fn startup_quotes_settle_rows_independently_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let data =
     PageData(..page_data(), converters: [
       ConverterState(1, 2781, 10.0),
@@ -78,8 +79,8 @@ pub fn startup_quotes_settle_rows_independently_test() {
     ])
   let #(initial, effects) = client.init(data)
   perform(effects)
-  assert pending_timer_count() == 3
-  open_socket()
+  assert browser_fixture.pending_timer_count() == 3
+  browser_fixture.open_socket()
   let connected = deliver_messages(initial)
   let settled =
     connected
@@ -101,7 +102,7 @@ pub fn startup_quotes_settle_rows_independently_test() {
     == "price not tracked"
   assert converter.get_rate_status(waiting) == Waiting(3, False)
 
-  advance_time(300)
+  browser_fixture.advance_time(300)
   let visible = deliver_messages(settled)
   let assert [still_current, still_untracked, still_waiting] =
     visible.converters
@@ -111,14 +112,14 @@ pub fn startup_quotes_settle_rows_independently_test() {
 }
 
 pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let data = page_data()
   let #(initial, effects) = client.init(data)
   perform(effects)
-  open_socket()
+  browser_fixture.open_socket()
   let connected = deliver_messages(initial)
   assert connected.converters == initial.converters
-  assert_subscriptions(sent_messages())
+  assert_subscriptions(browser_fixture.sent_messages())
   let loaded =
     receive_response(
       connected,
@@ -134,23 +135,23 @@ pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test(
     update(loaded, FromRates(rates.FromWebSocket(OnClose(1001))))
   assert disconnected.converters == loaded.converters
   let reconnecting = update(disconnected, FromRates(rates.ReconnectDue))
-  open_socket()
+  browser_fixture.open_socket()
   let reconnected = deliver_messages(reconnecting)
   assert reconnected.converters == loaded.converters
-  assert_subscriptions(list.drop(sent_messages(), 3))
+  assert_subscriptions(list.drop(browser_fixture.sent_messages(), 3))
   assert saved_state() == ClientState(data.converters)
 }
 
 pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let #(initial, effects) = client.init(page_data())
   perform(effects)
-  open_socket()
+  browser_fixture.open_socket()
   let connected = deliver_messages(initial)
-  let initial_messages = sent_messages()
+  let initial_messages = browser_fixture.sent_messages()
   assert_subscriptions(initial_messages)
 
-  close_socket(1001)
+  browser_fixture.close_socket(1001)
   let disconnected = deliver_messages(connected)
   let updated =
     disconnected
@@ -169,7 +170,7 @@ pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_tes
     ))
 
   // Changes are persisted while disconnected, with no WebSocket traffic.
-  assert sent_messages() == initial_messages
+  assert browser_fixture.sent_messages() == initial_messages
   let expected_state =
     ClientState([
       ConverterState(1027, 2781, 0.00000001),
@@ -178,17 +179,20 @@ pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_tes
     ])
   assert saved_state() == expected_state
 
-  advance_time(1250)
+  browser_fixture.advance_time(1250)
   let reconnecting = deliver_messages(updated)
   assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
-  assert sent_messages() == initial_messages
+  assert browser_fixture.sent_messages() == initial_messages
 
-  open_socket()
+  browser_fixture.open_socket()
   let reconnected = deliver_messages(reconnecting)
 
   assert rates.get_status(reconnected.rate_connection) == rates.Connected
   assert reconnected.converters == reconnecting.converters
-  assert subscriptions(list.drop(sent_messages(), list.length(initial_messages)))
+  assert subscriptions(list.drop(
+      browser_fixture.sent_messages(),
+      list.length(initial_messages),
+    ))
     == [
       #("converter-1", RateRequest(1027, 2781)),
       #("converter-3", RateRequest(1, 2781)),
@@ -198,7 +202,7 @@ pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_tes
 }
 
 pub fn connection_failure_before_first_quote_recovers_without_losing_state_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let data = page_data()
   let #(initial, effects) = client.init(data)
   perform(effects)
@@ -207,19 +211,19 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
     update(initial, FromRates(rates.FromWebSocket(OnClose(1001))))
   assert disconnected.converters == initial.converters
   assert saved_state() == ClientState(data.converters)
-  assert sent_messages() == []
+  assert browser_fixture.sent_messages() == []
 
   // Include the first retry's maximum positive jitter.
-  advance_time(1250)
+  browser_fixture.advance_time(1250)
   let reconnecting = deliver_messages(disconnected)
   assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
   assert has_spinner(reconnecting)
   assert url_state.from_converters(reconnecting.converters)
     == ClientState(data.converters)
 
-  open_socket()
+  browser_fixture.open_socket()
   let connected = deliver_messages(reconnecting)
-  assert_subscriptions(sent_messages())
+  assert_subscriptions(browser_fixture.sent_messages())
   let loaded =
     receive_response(
       connected,
@@ -235,11 +239,11 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
 }
 
 pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let data = page_data()
   let #(initial, effects) = client.init(data)
   perform(effects)
-  open_socket()
+  browser_fixture.open_socket()
   let connected = deliver_messages(initial)
   let id = subscription_id.from_string_unsafe("converter-1")
   let failed =
@@ -275,12 +279,12 @@ pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
 }
 
 pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let data =
     PageData(..page_data(), converters: [ConverterState(1, 2781, 10.0)])
   let #(initial, effects) = client.init(data)
   perform(effects)
-  open_socket()
+  browser_fixture.open_socket()
   let connected = deliver_messages(initial)
   let id = subscription_id.from_string_unsafe("converter-1")
   let loaded =
@@ -304,7 +308,7 @@ pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
   let assert [target] = pending.converters
   assert converter.get_parsed_amount(target, Left) == None
   assert saved_state() == ClientState(data.converters)
-  let previous_writes = url_write_count()
+  let previous_writes = browser_fixture.url_write_count()
 
   let untracked =
     receive_response(pending, SubscriptionUpdate(id, quote(1, 2781, None)))
@@ -313,24 +317,25 @@ pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
   assert converter.get_parsed_amount(target, Left) == Some(amount(25.0))
   let expected_state = ClientState([ConverterState(1, 2781, 25.0)])
   assert saved_state() == expected_state
-  assert url_write_count() == previous_writes + 1
+  assert browser_fixture.url_write_count() == previous_writes + 1
 
   // The old commit timer is now stale and must not schedule another snapshot.
-  advance_time(300)
+  browser_fixture.advance_time(300)
   assert deliver_messages(untracked) == untracked
-  assert url_write_count() == previous_writes + 1
-  advance_time(699)
-  assert take_messages() == []
-  advance_time(1)
-  let assert [client.AppScheduledStateSnapshot] = take_messages()
+  assert browser_fixture.url_write_count() == previous_writes + 1
+  browser_fixture.advance_time(699)
+  assert browser_fixture.take_messages() == []
+  browser_fixture.advance_time(1)
+  let assert [client.AppScheduledStateSnapshot] =
+    browser_fixture.take_messages()
   let _ = update(untracked, client.AppScheduledStateSnapshot)
   assert saved_state() == expected_state
-  assert url_write_count() == previous_writes + 2
+  assert browser_fixture.url_write_count() == previous_writes + 2
 
-  advance_time(1999)
-  assert take_messages() == []
-  advance_time(1)
-  assert take_messages()
+  browser_fixture.advance_time(1999)
+  assert browser_fixture.take_messages() == []
+  browser_fixture.advance_time(1)
+  assert browser_fixture.take_messages()
     == [
       client.AppScheduledRateChangeIndicatorReset("converter-1", Right),
       client.AppScheduledRateChangeIndicatorReset("converter-1", Right),
@@ -339,7 +344,7 @@ pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
 
 pub fn fast_startup_responses_ignore_the_initial_loading_timer_test() {
   list.each([Some(rate(2.0)), None], fn(price) {
-    use <- with_browser
+    use <- browser_fixture.with_browser
     let data =
       PageData(..page_data(), converters: [ConverterState(1, 2781, 10.0)])
     let #(initial, effects) = client.init(data)
@@ -352,35 +357,35 @@ pub fn fast_startup_responses_ignore_the_initial_loading_timer_test() {
           quote(1, 2781, price),
         ),
       )
-    advance_time(300)
+    browser_fixture.advance_time(300)
     assert deliver_messages(settled) == settled
     assert !has_spinner(settled)
   })
 }
 
 pub fn startup_loading_timer_does_not_affect_a_replacement_converter_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let data =
     PageData(..page_data(), converters: [ConverterState(1, 2781, 10.0)])
   let #(initial, effects) = client.init(data)
   perform(effects)
-  advance_time(100)
+  browser_fixture.advance_time(100)
   let removed = update(initial, UserClickedDeleteConverter("converter-1"))
   let added = update(removed, UserClickedAddConverter)
   let assert [target] = added.converters
   assert converter.get_id(target) == "converter-2"
   assert converter.get_rate_status(target) == Waiting(2, False)
 
-  advance_time(200)
+  browser_fixture.advance_time(200)
   assert deliver_messages(added) == added
-  advance_time(100)
+  browser_fixture.advance_time(100)
   let visible = deliver_messages(added)
   let assert [target] = visible.converters
   assert converter.get_rate_status(target) == Waiting(2, True)
 }
 
 pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let data =
     PageData(..page_data(), converters: [
       ConverterState(1, 2781, 10.0),
@@ -390,7 +395,7 @@ pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_te
     ])
   let #(initial, effects) = client.init(data)
   perform(effects)
-  open_socket()
+  browser_fixture.open_socket()
   let connected = deliver_messages(initial)
   assert list.map(connected.converters, converter.get_id)
     == ["converter-1", "converter-3"]
@@ -419,7 +424,7 @@ pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_te
 }
 
 pub fn deleted_converter_amount_timer_cannot_commit_replacement_edit_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let original = two_current_converters()
   let old_pending =
     original
@@ -431,7 +436,7 @@ pub fn deleted_converter_amount_timer_cannot_commit_replacement_edit_test() {
       "converter-2",
       converter.UserEnteredAmount(Left, InputEvent("25", 2, 2)),
     ))
-  advance_time(100)
+  browser_fixture.advance_time(100)
 
   let replacement_id = "converter-3"
   let replacement =
@@ -458,23 +463,23 @@ pub fn deleted_converter_amount_timer_cannot_commit_replacement_edit_test() {
   assert amount_input.get_edit_draft(input) == Some("123")
   assert amount_input.has_pending_edit(input)
   assert converter.get_parsed_amount(target, Left) == Some(amount(1.0))
-  let previous_writes = url_write_count()
+  let previous_writes = browser_fixture.url_write_count()
 
   // Both edits have revision 2, but the first timer belongs to the deleted row.
-  advance_time(200)
-  let stale_messages = take_messages()
+  browser_fixture.advance_time(200)
+  let stale_messages = browser_fixture.take_messages()
   assert list.contains(
     stale_messages,
     client.ConverterMessage("converter-2", converter.AmountCommitDue(Left, 2)),
   )
   let unchanged = list.fold(stale_messages, pending, update)
   assert unchanged == pending
-  assert url_write_count() == previous_writes
+  assert browser_fixture.url_write_count() == previous_writes
 
-  advance_time(99)
-  assert take_messages() == []
-  advance_time(1)
-  let messages = take_messages()
+  browser_fixture.advance_time(99)
+  assert browser_fixture.take_messages() == []
+  browser_fixture.advance_time(1)
+  let messages = browser_fixture.take_messages()
   assert list.contains(
     messages,
     client.ConverterMessage(replacement_id, converter.AmountCommitDue(Left, 2)),
@@ -487,22 +492,22 @@ pub fn deleted_converter_amount_timer_cannot_commit_replacement_edit_test() {
     converter.get_converter_input(target, Left).amount_input,
   )
 
-  advance_time(999)
-  assert take_messages() == []
-  advance_time(1)
+  browser_fixture.advance_time(999)
+  assert browser_fixture.take_messages() == []
+  browser_fixture.advance_time(1)
   let _ = deliver_messages(committed)
   assert saved_state()
     == ClientState([
       ConverterState(1, 2781, 10.0),
       ConverterState(1, 2781, 123.0),
     ])
-  assert url_write_count() == previous_writes + 1
+  assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
 pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let original = two_current_converters()
-  advance_time(100)
+  browser_fixture.advance_time(100)
   let deleted_id = subscription_id.from_string_unsafe("converter-2")
   let replacement_id = subscription_id.from_string_unsafe("converter-3")
   let replacement =
@@ -530,8 +535,8 @@ pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test(
     },
   )
 
-  advance_time(2900)
-  let messages = take_messages()
+  browser_fixture.advance_time(2900)
+  let messages = browser_fixture.take_messages()
   assert list.contains(
     messages,
     client.AppScheduledRateChangeIndicatorReset("converter-2", Right),
@@ -540,7 +545,7 @@ pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test(
   let assert [_, still_glowing] = after_old_reset.converters
   assert still_glowing == target
 
-  advance_time(100)
+  browser_fixture.advance_time(100)
   let after_new_reset = deliver_messages(after_old_reset)
   let assert [_, settled] = after_new_reset.converters
   assert amount_input.get_border_color(
@@ -550,11 +555,11 @@ pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test(
 }
 
 pub fn waiting_converters_still_allow_adding_a_converter_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let data = page_data()
   let #(initial, effects) = client.init(data)
   perform(effects)
-  open_socket()
+  browser_fixture.open_socket()
   let connected = deliver_messages(initial)
 
   // Keep the existing rows and append a converter with the default state.
@@ -568,7 +573,7 @@ pub fn waiting_converters_still_allow_adding_a_converter_test() {
   assert converter.get_rate_status(new_converter) == Waiting(4, False)
 
   // Send one new subscription after the three startup subscriptions.
-  let assert [_, _, _, subscription_message] = sent_messages()
+  let assert [_, _, _, subscription_message] = browser_fixture.sent_messages()
   let assert Ok(Subscribe([subscription])) =
     json.parse(subscription_message, websocket_request.decoder())
   assert subscription_id.to_string(subscription.id) == "converter-4"
@@ -604,7 +609,7 @@ fn two_current_converters() -> Model {
     ])
   let #(initial, effects) = client.init(data)
   perform(effects)
-  open_socket()
+  browser_fixture.open_socket()
   deliver_messages(initial)
   |> receive_response(SubscriptionUpdate(
     subscription_id.from_string_unsafe("converter-1"),
@@ -629,7 +634,7 @@ fn amount(value: Float) -> NonNegativeFloat {
 }
 
 fn saved_state() -> ClientState {
-  let assert Ok(state) = client_state.decode(encoded_state())
+  let assert Ok(state) = client_state.decode(browser_fixture.encoded_state())
   state
 }
 
@@ -682,7 +687,7 @@ fn receive_response(model: Model, response: WebsocketResponse) -> Model {
 fn perform(effects: Effect(Msg)) -> Nil {
   effect.perform(
     effects,
-    record_message,
+    browser_fixture.record_message,
     fn(_, _) { Nil },
     fn(_) { Nil },
     dynamic.nil,
@@ -693,7 +698,7 @@ fn perform(effects: Effect(Msg)) -> Nil {
 }
 
 fn deliver_messages(model: Model) -> Model {
-  list.fold(take_messages(), model, update)
+  list.fold(browser_fixture.take_messages(), model, update)
 }
 
 fn render(model: Model) -> String {
@@ -705,51 +710,3 @@ fn render(model: Model) -> String {
 fn has_spinner(model: Model) -> Bool {
   string.contains(render(model), "aria-label=\"Loading rate\"")
 }
-
-/// Runs a synchronous test with isolated `window` and `history` stubs.
-/// Restores the previous globals when `run` returns or throws.
-@external(javascript, "./url_persistence_test_ffi.mjs", "withBrowser")
-fn with_browser(run: fn() -> Nil) -> Nil
-
-/// Returns the active test URL's `state` query parameter, or an empty string
-/// when it is absent. Must be called within `with_browser`.
-@external(javascript, "./url_persistence_test_ffi.mjs", "encodedState")
-fn encoded_state() -> String
-
-@external(javascript, "./url_persistence_test_ffi.mjs", "urlWriteCount")
-fn url_write_count() -> Int
-
-/// Queues a message dispatched by an effect for later delivery to the model.
-/// Must be called within `with_browser`.
-@external(javascript, "./url_persistence_test_ffi.mjs", "recordMessage")
-fn record_message(message: Msg) -> Nil
-
-/// Returns queued messages in dispatch order and clears the message queue.
-/// Must be called within `with_browser`.
-@external(javascript, "./url_persistence_test_ffi.mjs", "takeMessages")
-fn take_messages() -> List(Msg)
-
-/// Returns recorded outgoing WebSocket messages in send order without clearing them.
-/// Must be called within `with_browser`.
-@external(javascript, "./url_persistence_test_ffi.mjs", "sentMessages")
-fn sent_messages() -> List(String)
-
-/// Fires the open callback on the most recently created WebSocket stub.
-/// Must follow socket initialization within `with_browser`.
-@external(javascript, "./url_persistence_test_ffi.mjs", "openSocket")
-fn open_socket() -> Nil
-
-/// Fires the close callback on the most recently created WebSocket stub.
-@external(javascript, "./url_persistence_test_ffi.mjs", "closeSocket")
-fn close_socket(code: Int) -> Nil
-
-/// Returns the number of scheduled fake timers that have not fired.
-/// Must be called within `with_browser`.
-@external(javascript, "./url_persistence_test_ffi.mjs", "pendingTimerCount")
-fn pending_timer_count() -> Int
-
-/// Advances the fake clock by `milliseconds`, firing all due timers in order.
-/// Call `deliver_messages` afterward to apply any messages queued by the callbacks.
-/// Must be called within `with_browser`.
-@external(javascript, "./url_persistence_test_ffi.mjs", "advanceTime")
-fn advance_time(milliseconds: Int) -> Nil
