@@ -46,8 +46,8 @@ import server/integrations/kraken/price_store
 import server/market_feed
 import server/utils/logger.{type LoggerFactory}
 import server/web/listener
+import server/web/router
 import server/web/services.{Services}
-import shared/client_log_level.{type Level}
 
 const root_restart_intensity = 3
 
@@ -65,10 +65,9 @@ pub type Options {
   Options(
     bind: String,
     port: Int,
-    secret_key_base: String,
+    router_config: router.Config,
     cmc_api_key: String,
     logger_factory: LoggerFactory,
-    client_log_level: Level,
     market_feed_enabled: Bool,
     on_mist_started: Option(fn(Pid, Int) -> Nil),
     currency_child: fn(currency_service.RegistryHooks) ->
@@ -106,10 +105,12 @@ fn start(
     Options(
       bind: "0.0.0.0",
       port: 8080,
-      secret_key_base: config.secret_key_base,
+      router_config: router.Config(
+        secret_key_base: config.secret_key_base,
+        client_log_level: config.client_log_level,
+      ),
       cmc_api_key: config.cmc_api_key,
       logger_factory:,
-      client_log_level: config.client_log_level,
       market_feed_enabled: config.market_feed_enabled,
       on_mist_started: None,
       currency_child: currency_service.supervised(
@@ -228,8 +229,7 @@ fn start_runtime_supervisor(
       listener.start(
         options.bind,
         options.port,
-        options.secret_key_base,
-        options.client_log_level,
+        options.router_config,
         services,
         options.on_mist_started,
       )

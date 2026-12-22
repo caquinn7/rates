@@ -18,12 +18,21 @@ import shared/client_state
 import wisp
 import wisp/wisp_mist
 
+/// Runtime configuration used by the web router.
+pub type Config {
+  Config(
+    /// Secret key base supplied to Wisp.
+    secret_key_base: String,
+    /// Minimum log level for client console messages.
+    client_log_level: Level,
+  )
+}
+
 /// Routes `/ws/converter` and `/ws/market` directly to their Mist WebSocket
 /// handlers. All other requests pass through the Wisp HTTP middleware and router.
 pub fn route_request(
   req: request.Request(mist.Connection),
-  secret_key_base: String,
-  client_log_level: Level,
+  config: Config,
   services: Services,
 ) -> response.Response(mist.ResponseData) {
   case request.path_segments(req) {
@@ -39,14 +48,13 @@ pub fn route_request(
         services.market_feed,
         logger.with_source(services.logger_factory, "market_websocket"),
       )
-    _ -> handle_http_request(req, secret_key_base, client_log_level, services)
+    _ -> handle_http_request(req, config, services)
   }
 }
 
 fn handle_http_request(
   req: request.Request(mist.Connection),
-  secret_key_base: String,
-  client_log_level: Level,
+  config: Config,
   services: Services,
 ) -> response.Response(mist.ResponseData) {
   let handler =
@@ -55,9 +63,9 @@ fn handle_http_request(
         _,
         services.currency_repository,
         services.currency_symbol_cache,
-        client_log_level,
+        config.client_log_level,
       ),
-      secret_key_base,
+      config.secret_key_base,
     )
 
   handler(req)

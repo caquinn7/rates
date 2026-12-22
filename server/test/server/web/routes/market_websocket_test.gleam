@@ -42,9 +42,15 @@ import server/utils/time
 import server/web/router
 import server/web/routes/market_websocket
 import server/web/services.{type Services, Services}
-import shared/client_log_level
+import shared/client_log_level.{Warning}
 import shared/subscriptions/subscription_id
 import shared/websocket_response.{SubscriptionUpdate}
+
+const router_config =
+  router.Config(
+    secret_key_base: "market-test-secret",
+    client_log_level: Warning,
+  )
 
 pub fn market_websocket_logs_lifecycle_and_deliveries_test() {
   use kraken, _ <- kraken_fixture.with_kraken
@@ -56,8 +62,7 @@ pub fn market_websocket_logs_lifecycle_and_deliveries_test() {
   let services = Services(..services, logger_factory:)
   use url, _ <- websocket_fixture.with_http_application(router.route_request(
     _,
-    "market-test-secret",
-    client_log_level.Warning,
+    router_config,
     services,
   ))
 
@@ -398,13 +403,7 @@ pub fn market_upgrade_across_publisher_disappearance_closes_cleanly_and_reconnec
           logger.noop(),
           pause_after_monitor_installation,
         )
-      _ ->
-        router.route_request(
-          req,
-          "market-test-secret",
-          client_log_level.Warning,
-          services,
-        )
+      _ -> router.route_request(req, router_config, services)
     }
   })
   use converter, converter_frames <- websocket_fixture.with_browser(
@@ -735,12 +734,7 @@ fn with_market_application(
 ) -> a {
   use services <- with_market_services(kraken, feed)
   websocket_fixture.with_http_application(
-    router.route_request(
-      _,
-      "market-test-secret",
-      client_log_level.Warning,
-      services,
-    ),
+    router.route_request(_, router_config, services),
     run,
   )
 }

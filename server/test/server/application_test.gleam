@@ -41,7 +41,8 @@ import server/support/websocket_fixture
 import server/utils/logger.{type LogEntry}
 import server/utils/retry
 import server/utils/time
-import shared/client_log_level
+import server/web/router
+import shared/client_log_level.{Debug}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float
 import shared/websocket_response.{SubscriptionUpdate}
@@ -667,10 +668,12 @@ fn with_app(
     application.Options(
       bind: "127.0.0.1",
       port: 0,
-      secret_key_base: "test-secret-key-base",
+      router_config: router.Config(
+        secret_key_base: "test-secret-key-base",
+        client_log_level: Debug,
+      ),
       cmc_api_key: "test-cmc-key",
       logger_factory: test_logger_factory,
-      client_log_level: client_log_level.Debug,
       market_feed_enabled: config.market_feed_enabled,
       on_mist_started: Some(fn(pid, port) {
         process.send(mist_starts, #(pid, port))
