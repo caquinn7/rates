@@ -3,7 +3,39 @@ import { toList } from "../gleam.mjs";
 let activeBrowser;
 
 export function withBrowser(run) {
-  const previousGlobals = ["window", "history", "document", "WebSocket"].map(
+  const cleanup = setupBrowser();
+  try {
+    return run();
+  } finally {
+    cleanup();
+  }
+}
+
+export async function withBrowserAsync(run) {
+  const cleanup = setupBrowser();
+  const browser = activeBrowser;
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("Browser test timed out waiting for HTTP dispatch")),
+        5000,
+      );
+    });
+    await Promise.race([Promise.resolve().then(run), timeout]);
+    if (browser.requests.some(request => request.pending)) {
+      throw new Error("Outstanding HTTP requests");
+    }
+  } finally {
+    clearTimeout(timer);
+    cleanup();
+  }
+}
+
+function setupBrowser() {
+  const previousGlobals = [
+    "window", "history", "document", "WebSocket", "location", "fetch"
+  ].map(
     name => [name, Object.getOwnPropertyDescriptor(globalThis, name)],
   );
   const previousBrowser = activeBrowser;
@@ -18,6 +50,7 @@ export function withBrowser(run) {
     sent: [],
     sockets: [],
     socketConstructorError: null,
+    requests: [],
   };
   activeBrowser = browser;
 
@@ -66,14 +99,32 @@ export function withBrowser(run) {
     },
   });
 
-  try {
-    return run();
-  } finally {
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    get() { return browser.url; },
+  });
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value(request) {
+      return new Promise((resolve, reject) => {
+        browser.requests.push({
+          id: browser.requests.length + 1,
+          method: request.method,
+          url: request.url,
+          resolve,
+          reject,
+          pending: true,
+        });
+      });
+    },
+  });
+
+  return () => {
     for (const [name, descriptor] of previousGlobals) {
       restoreGlobal(name, descriptor);
     }
     activeBrowser = previousBrowser;
-  }
+  };
 }
 
 function restoreGlobal(name, descriptor) {
@@ -83,6 +134,33 @@ function restoreGlobal(name, descriptor) {
     delete globalThis[name];
   }
 }
+
+export function requests() {
+  return toList(
+    activeBrowser.requests.map(({ id, method, url }) => [id, method, url]),
+  );
+}
+
+export function completeRequest(id, status, contentType, body) {
+  pendingRequest(id).resolve(new Response(body, {
+    status,
+    headers: { "content-type": contentType },
+  }));
+}
+
+export function rejectRequest(id) {
+  pendingRequest(id).reject(new Error("Network failure"));
+}
+
+function pendingRequest(id) {
+  const request = activeBrowser.requests.find(request => request.id === id && request.pending);
+  if (!request) {
+    throw new Error(`No pending HTTP request ${id}`);
+  }
+  request.pending = false;
+  return request;
+}
+
 
 export function encodedState() {
   return activeBrowser.url.searchParams.get("state") ?? "";

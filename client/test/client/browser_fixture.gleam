@@ -2,6 +2,7 @@
 //// Call the fixture helpers inside the callback passed to `with_browser`.
 
 import client/browser/websocket.{type WebSocket}
+import gleam/javascript/promise.{type Promise}
 
 /// Runs a synchronous test with isolated `window`, `document`, `history`, and
 /// `WebSocket` stubs. Restores the previous globals when `run` returns or throws.
@@ -77,3 +78,24 @@ pub fn pending_timer_count() -> Int
 /// Use `take_messages` afterward to retrieve any messages queued by the callbacks.
 @external(javascript, "./browser_fixture_ffi.mjs", "advanceTime")
 pub fn advance_time(milliseconds: Int) -> Nil
+
+/// Runs an asynchronous test with isolated browser globals and deferred fetches.
+@external(javascript, "./browser_fixture_ffi.mjs", "withBrowserAsync")
+pub fn with_browser_async(run: fn() -> Promise(Nil)) -> Promise(Nil)
+
+/// Returns request IDs, methods, and URLs in dispatch order.
+@external(javascript, "./browser_fixture_ffi.mjs", "requests")
+pub fn requests() -> List(#(Int, String, String))
+
+/// Completes a pending HTTP request with a response.
+@external(javascript, "./browser_fixture_ffi.mjs", "completeRequest")
+pub fn complete_request(
+  id: Int,
+  status: Int,
+  content_type: String,
+  body: String,
+) -> Nil
+
+/// Rejects a pending HTTP request as a network failure.
+@external(javascript, "./browser_fixture_ffi.mjs", "rejectRequest")
+pub fn reject_request(id: Int) -> Nil
