@@ -10,6 +10,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 import lustre/element
+import shared/client_log_level.{Warning}
 import shared/client_state.{ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/non_negative_float
@@ -272,7 +273,7 @@ pub fn protocol_errors_are_visible_and_clear_after_a_valid_response_test() {
   let #(unsupported_message_model, _) =
     client.update(
       initial_model,
-      client.FromRates(rates.FromWebSocket(OnUnsupportedMessageType)),
+      client.FromRates(rates.FromWebSocket(OnUnsupportedMessageType("Blob"))),
     )
   let models_with_errors = [
     receive_response(initial_model, ProtocolError),
@@ -312,6 +313,7 @@ fn model_with_two_converters() -> Model {
   // Simple fixture rates: 10 BTC = 20 USD, and 20 ETH = 60 USD.
   let page_data =
     PageData(
+      client_log_level: Warning,
       currencies: [
         Crypto(bitcoin_id, "Bitcoin", "BTC", None),
         Crypto(ethereum_id, "Ethereum", "ETH", None),

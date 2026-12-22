@@ -2,17 +2,20 @@ import client
 import client/converter.{Waiting}
 import client/converter/amount_input
 import client/converter/side.{Left, Right}
+import client/logger
 import client/network/rates
 import client/url_state
 import gleam/list
 import gleam/option.{None, Some}
 import gleeunit
+import shared/client_log_level.{Warning}
 import shared/client_state.{ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/non_negative_float
 import shared/page_data.{PageData}
 
 pub fn main() {
+  logger.set_level(client_log_level.Off)
   gleeunit.main()
 }
 
@@ -26,7 +29,12 @@ pub fn model_from_page_data_constructs_waiting_converters_test() {
     ConverterState(from: 1, to: 2, amount: 100.0),
     ConverterState(from: 2, to: 3, amount: 2.5),
   ]
-  let data = PageData(currencies:, converters: converter_states)
+  let data =
+    PageData(
+      currencies:,
+      converters: converter_states,
+      client_log_level: Warning,
+    )
 
   let model = client.model_from_page_data(data)
 
@@ -70,6 +78,7 @@ pub fn model_from_page_data_preserves_duplicate_pairs_and_small_amounts_test() {
         Fiat(2781, "United States Dollar", "USD", "$"),
       ],
       converters: converter_states,
+      client_log_level: Warning,
     )
 
   let model = client.model_from_page_data(data)

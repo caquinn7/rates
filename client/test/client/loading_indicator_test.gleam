@@ -7,6 +7,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import lustre/element
+import shared/client_log_level
 import shared/client_state.{ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float
@@ -99,6 +100,7 @@ fn loading_model(token: Int) -> Model {
   let model =
     client.model_from_page_data(
       PageData(
+        client_log_level: client_log_level.Warning,
         currencies: [
           Crypto(1, "Bitcoin", "BTC", None),
           Fiat(2781, "US Dollar", "USD", "$"),

@@ -41,6 +41,8 @@ import server/support/websocket_fixture
 import server/utils/logger.{type LogEntry}
 import server/utils/retry
 import server/utils/time
+import server/web/router
+import shared/client_log_level.{Debug}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float
 import shared/websocket_response.{SubscriptionUpdate}
@@ -114,7 +116,13 @@ pub fn feed_disabled_serves_converter_and_returns_503_for_market_test() {
   let url = base_url(port)
 
   assert market_upgrade_status(url) == 503
-  assert http_status(url <> "/") == 200
+  let assert Ok(req) = request.to(url <> "/")
+  let assert Ok(home_response) =
+    httpc.configure()
+    |> httpc.timeout(2000)
+    |> httpc.dispatch(req)
+  assert home_response.status == 200
+  assert string.contains(home_response.body, "\"client_log_level\":\"debug\"")
   assert http_status(url <> "/api/currencies?symbol=BTC") == 200
   assert http_status(url <> "/ws") == 404
 
@@ -660,7 +668,10 @@ fn with_app(
     application.Options(
       bind: "127.0.0.1",
       port: 0,
-      secret_key_base: "test-secret-key-base",
+      router_config: router.Config(
+        secret_key_base: "test-secret-key-base",
+        client_log_level: Debug,
+      ),
       cmc_api_key: "test-cmc-key",
       logger_factory: test_logger_factory,
       market_feed_enabled: config.market_feed_enabled,

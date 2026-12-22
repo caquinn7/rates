@@ -11,12 +11,12 @@ import server/web/services.{type Services}
 pub fn start(
   bind: String,
   port: Int,
-  secret_key_base: String,
+  config: router.Config,
   services: Services,
   on_started: Option(fn(Pid, Int) -> Nil),
 ) -> actor.StartResult(Supervisor) {
   let builder =
-    router.route_request(_, secret_key_base, services)
+    router.route_request(_, config, services)
     |> mist.new
     |> mist.bind(bind)
     |> mist.port(port)

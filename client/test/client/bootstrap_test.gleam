@@ -16,6 +16,7 @@ import gleam/option.{None, Some}
 import gleam/string
 import lustre/effect.{type Effect}
 import lustre/element
+import shared/client_log_level.{Warning}
 import shared/client_state.{type ClientState, ClientState, ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/non_negative_float.{type NonNegativeFloat}
@@ -581,6 +582,7 @@ pub fn waiting_converters_still_allow_adding_a_converter_test() {
 
 fn page_data() -> PageData {
   PageData(
+    client_log_level: Warning,
     currencies: [
       Crypto(1, "Bitcoin", "BTC", Some(1)),
       Crypto(1027, "Ethereum", "ETH", Some(2)),

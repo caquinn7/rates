@@ -5,6 +5,7 @@ import client/browser/window
 import client/converter.{type Converter}
 import client/converter/currency_selector
 import client/converter/side.{type Side, Left, Right}
+import client/logger
 import client/network/currencies
 import client/network/rates
 import client/ui/auto_resize_input
@@ -46,6 +47,7 @@ pub fn main() -> Nil {
   let assert Ok(json_str) =
     result.map(document.query_selector("#model"), browser_element.inner_text)
   let assert Ok(page_data) = json.parse(json_str, page_data.decoder())
+  logger.set_level(page_data.client_log_level)
 
   let assert Ok(_) = auto_resize_input.register()
 
@@ -128,8 +130,7 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
       )
       |> result.map(converter.waiting_for_rate)
       |> result.map_error(fn(err) {
-        echo "error building converter: " <> string.inspect(err)
-        Nil
+        logger.warning("error building converter: " <> string.inspect(err))
       })
     })
     |> list.filter_map(function.identity)
@@ -186,7 +187,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     UserClickedInDocument(event) -> close_external_dropdowns(model, event)
 
     ApiReturnedMatchedCurrencies(Error(err)) -> {
-      echo "error fetching currencies: " <> string.inspect(err)
+      logger.warning("error fetching currencies: " <> string.inspect(err))
       #(model, effect.none())
     }
 

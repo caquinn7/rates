@@ -36,6 +36,7 @@ them in your shell.
 | `CRYPTO_LIMIT` | `100` | Maximum results requested per CoinMarketCap cryptocurrency map lookup, including startup and symbol searches. |
 | `SUPPORTED_FIAT_SYMBOLS` | `USD` | Comma-separated fiat symbols to include in the catalog. |
 | `LOG_LEVEL` | `info` | Minimum log level. Values are `error`, `warn`, `info`, and `debug`. |
+| `CLIENT_LOG_LEVEL` | `warning` | Minimum browser console log level. Values are `debug`, `info`, `warning` (or `warn`), `error`, and `off`. Unrecognized values use `warning`. |
 | `MARKET_FEED_ENABLED` | `false` | Set to `true` to start the shared USD catalog and serve `/ws/market`. |
 | `MARKET_CATALOG_CMC_REFRESH_INTERVAL_MS` | `300000` | Positive delay in milliseconds from the end of one market listings fetch attempt to the start of the next. |
 

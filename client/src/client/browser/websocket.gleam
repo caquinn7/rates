@@ -10,7 +10,7 @@ pub type WebSocketEvent {
   SocketInitFailed(reason: String)
   OnOpen(WebSocket)
   OnTextMessage(String)
-  OnUnsupportedMessageType
+  OnUnsupportedMessageType(message_type: String)
   OnClose(code: Int)
 }
 
@@ -31,7 +31,7 @@ pub fn init(path: String) -> Effect(WebSocketEvent) {
           fn(message) {
             dispatch(case message {
               Ok(text) -> OnTextMessage(text)
-              Error(Nil) -> OnUnsupportedMessageType
+              Error(message_type) -> OnUnsupportedMessageType(message_type)
             })
           },
           fn(code) { dispatch(OnClose(code)) },
@@ -60,7 +60,7 @@ fn resolve_url(path: String) -> Result(String, String)
 fn do_init(
   url: String,
   on_open: fn(WebSocket) -> Nil,
-  on_message: fn(Result(String, Nil)) -> Nil,
+  on_message: fn(Result(String, String)) -> Nil,
   on_close: fn(Int) -> Nil,
 ) -> Result(Nil, String)
 

@@ -9,6 +9,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import lustre/dev/query
 import lustre/dev/simulate
+import shared/client_log_level.{Warning}
 import shared/client_state.{type ClientState, ClientState, ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/non_negative_float
@@ -57,7 +58,11 @@ pub fn small_amount_survives_url_and_page_data_restoration_test() {
   assert saved == ClientState([ConverterState(bitcoin_id, usd_id, 0.00000001)])
 
   let seed =
-    PageData(currencies: initial.currencies, converters: saved.converters)
+    PageData(
+      currencies: initial.currencies,
+      converters: saved.converters,
+      client_log_level: Warning,
+    )
     |> page_data.encode
     |> json.to_string
 
@@ -143,6 +148,7 @@ pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
         client.model_from_page_data(PageData(
           currencies: settled.currencies,
           converters: saved.converters,
+          client_log_level: Warning,
         ))
       let assert [waiting] = restored.converters
       assert converter.get_parsed_amount(waiting, Left) == Some(amount(25.0))
@@ -337,6 +343,7 @@ pub fn overflowing_left_amount_survives_url_snapshot_and_restoration_test() {
     client.model_from_page_data(PageData(
       currencies: initial.currencies,
       converters: saved.converters,
+      client_log_level: Warning,
     ))
   let restored =
     receive_response(
@@ -453,16 +460,15 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
 
 fn model_with_left_amount() -> Model {
   let model =
-    client.model_from_page_data(
-      PageData(
-        currencies: [
-          Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),
-          Crypto(ethereum_id, "Ethereum", "ETH", Some(2)),
-          Fiat(usd_id, "US Dollar", "USD", "$"),
-        ],
-        converters: [ConverterState(bitcoin_id, usd_id, 10.0)],
-      ),
-    )
+    client.model_from_page_data(PageData(
+      currencies: [
+        Crypto(bitcoin_id, "Bitcoin", "BTC", Some(1)),
+        Crypto(ethereum_id, "Ethereum", "ETH", Some(2)),
+        Fiat(usd_id, "US Dollar", "USD", "$"),
+      ],
+      converters: [ConverterState(bitcoin_id, usd_id, 10.0)],
+      client_log_level: Warning,
+    ))
 
   {
     let #(model, _) =

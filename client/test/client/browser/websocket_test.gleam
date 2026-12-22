@@ -80,8 +80,8 @@ pub fn init_dispatches_text_and_rejects_binary_messages_test() {
   assert take_messages()
     == [
       OnTextMessage("hello"),
-      OnUnsupportedMessageType,
-      OnUnsupportedMessageType,
+      OnUnsupportedMessageType("Blob"),
+      OnUnsupportedMessageType("ArrayBuffer"),
       OnTextMessage(""),
     ]
 }

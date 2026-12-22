@@ -5,6 +5,7 @@ import gleam/string
 import lustre/attribute
 import lustre/element.{type Element}
 import lustre/element/html
+import shared/client_log_level.{type Level}
 import shared/client_state.{type ClientState, type ConverterState, ClientState}
 import shared/currency.{type Currency}
 import shared/page_data.{type PageData, PageData}
@@ -13,8 +14,9 @@ import wisp.{type Response}
 pub fn get(
   currencies: List(Currency),
   client_state: Option(ClientState),
+  client_log_level: Level,
 ) -> Response {
-  resolve_page_data(currencies, client_state)
+  resolve_page_data(currencies, client_state, client_log_level)
   |> page_data.encode
   |> json.to_string
   |> page_scaffold
@@ -25,6 +27,7 @@ pub fn get(
 pub fn resolve_page_data(
   currencies: List(Currency),
   client_state: Option(ClientState),
+  client_log_level: Level,
 ) -> PageData {
   let client_state = case client_state {
     Some(state) -> state
@@ -38,7 +41,7 @@ pub fn resolve_page_data(
       _ -> validated
     }
   }
-  PageData(currencies:, converters:)
+  PageData(currencies:, converters:, client_log_level:)
 }
 
 fn filter_valid_converters(
