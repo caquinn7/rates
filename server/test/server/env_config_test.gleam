@@ -2,6 +2,7 @@ import gleam/dict.{type Dict}
 import gleam/option.{None, Some}
 import gleam/result
 import server/env_config.{type EnvConfig, EnvConfig}
+import shared/client_log_level
 
 const all_vars = [
   #("SECRET_KEY_BASE", "secret_key"),
@@ -9,6 +10,7 @@ const all_vars = [
   #("CRYPTO_LIMIT", "50"),
   #("SUPPORTED_FIAT_SYMBOLS", "USD,EUR,GBP"),
   #("LOG_LEVEL", "debug"),
+  #("CLIENT_LOG_LEVEL", "error"),
   #("MARKET_FEED_ENABLED", "true"),
   #("MARKET_CATALOG_CMC_REFRESH_INTERVAL_MS", "60000"),
 ]
@@ -25,6 +27,7 @@ pub fn load_returns_all_values_when_all_values_are_set_test() {
       50,
       ["USD", "EUR", "GBP"],
       "debug",
+      client_log_level.Error,
       True,
       Some(60_000),
     )
@@ -72,19 +75,16 @@ pub fn load_preserves_credentials_verbatim_test() {
 
 pub fn load_returns_default_crypto_limit_when_not_set_test() {
   let assert Ok(config) = load_without("CRYPTO_LIMIT")
-
   assert 100 == config.crypto_limit
 }
 
 pub fn load_returns_default_crypto_limit_when_malformed_test() {
   let assert Ok(config) = load_with_override("CRYPTO_LIMIT", "invalid")
-
   assert 100 == config.crypto_limit
 }
 
 pub fn load_returns_default_supported_fiat_symbols_when_not_set_test() {
   let assert Ok(config) = load_without("SUPPORTED_FIAT_SYMBOLS")
-
   assert ["USD"] == config.supported_fiat_symbols
 }
 
@@ -111,8 +111,20 @@ pub fn load_rejects_fiat_lists_with_no_symbols_test() {
 
 pub fn load_returns_default_log_level_when_not_set_test() {
   let assert Ok(config) = load_without("LOG_LEVEL")
-
   assert "info" == config.log_level
+}
+
+pub fn load_returns_default_client_log_level_when_not_set_test() {
+  let assert Ok(config) = load_without("CLIENT_LOG_LEVEL")
+  assert config.client_log_level == client_log_level.Warning
+}
+
+pub fn load_parses_client_log_level_test() {
+  let assert Ok(config) = load_with_override("CLIENT_LOG_LEVEL", " DEBUG ")
+  assert config.client_log_level == client_log_level.Debug
+
+  let assert Ok(config) = load_with_override("CLIENT_LOG_LEVEL", "invalid")
+  assert config.client_log_level == client_log_level.Warning
 }
 
 pub fn market_feed_is_disabled_by_default_test() {

@@ -44,11 +44,10 @@ const loading_indicator_delay_ms = 300
 /// forwards document clicks to its update function.
 /// Panics if the application cannot be initialized.
 pub fn main() -> Nil {
-  logger.set_level(logger.Warning)
-
   let assert Ok(json_str) =
     result.map(document.query_selector("#model"), browser_element.inner_text)
   let assert Ok(page_data) = json.parse(json_str, page_data.decoder())
+  logger.set_level(page_data.client_log_level)
 
   let assert Ok(_) = auto_resize_input.register()
 

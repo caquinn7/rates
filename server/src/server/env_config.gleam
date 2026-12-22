@@ -4,6 +4,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import shared/client_log_level.{type Level, Warning}
 
 pub type EnvConfig {
   EnvConfig(
@@ -12,6 +13,7 @@ pub type EnvConfig {
     crypto_limit: Int,
     supported_fiat_symbols: List(String),
     log_level: String,
+    client_log_level: Level,
     market_feed_enabled: Bool,
     market_catalog_cmc_refresh_interval_ms: Option(Int),
   )
@@ -40,6 +42,10 @@ pub fn load_with(
   )
 
   let log_level = result.unwrap(get("LOG_LEVEL"), "info")
+  let client_log_level =
+    get("CLIENT_LOG_LEVEL")
+    |> result.map(client_log_level.parse)
+    |> result.unwrap(Warning)
 
   use market_feed_enabled <- result.try(
     get("MARKET_FEED_ENABLED")
@@ -62,6 +68,7 @@ pub fn load_with(
     crypto_limit:,
     supported_fiat_symbols:,
     log_level:,
+    client_log_level:,
     market_feed_enabled:,
     market_catalog_cmc_refresh_interval_ms:,
   ))

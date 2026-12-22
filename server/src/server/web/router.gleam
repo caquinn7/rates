@@ -13,6 +13,7 @@ import server/web/routes/currencies
 import server/web/routes/home
 import server/web/routes/market_websocket
 import server/web/services.{type Services}
+import shared/client_log_level.{type Level}
 import shared/client_state
 import wisp
 import wisp/wisp_mist
@@ -22,6 +23,7 @@ import wisp/wisp_mist
 pub fn route_request(
   req: request.Request(mist.Connection),
   secret_key_base: String,
+  client_log_level: Level,
   services: Services,
 ) -> response.Response(mist.ResponseData) {
   case request.path_segments(req) {
@@ -37,13 +39,14 @@ pub fn route_request(
         services.market_feed,
         logger.with_source(services.logger_factory, "market_websocket"),
       )
-    _ -> handle_http_request(req, secret_key_base, services)
+    _ -> handle_http_request(req, secret_key_base, client_log_level, services)
   }
 }
 
 fn handle_http_request(
   req: request.Request(mist.Connection),
   secret_key_base: String,
+  client_log_level: Level,
   services: Services,
 ) -> response.Response(mist.ResponseData) {
   let handler =
@@ -52,6 +55,7 @@ fn handle_http_request(
         _,
         services.currency_repository,
         services.currency_symbol_cache,
+        client_log_level,
       ),
       secret_key_base,
     )
@@ -63,6 +67,7 @@ fn route_http_request(
   req: wisp.Request,
   currency_repository: CurrencyRepository,
   currency_symbol_cache: CurrencySymbolCache,
+  client_log_level: Level,
 ) -> wisp.Response {
   use req <- middleware(req)
   case wisp.path_segments(req) {
@@ -75,7 +80,7 @@ fn route_http_request(
         |> result.unwrap("")
         |> client_state.decode
         |> option.from_result
-      home.get(currency_repository.get_all(), state)
+      home.get(currency_repository.get_all(), state, client_log_level)
     }
 
     ["api", "currencies"] -> {

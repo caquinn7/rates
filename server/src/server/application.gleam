@@ -47,6 +47,7 @@ import server/market_feed
 import server/utils/logger.{type LoggerFactory}
 import server/web/listener
 import server/web/services.{Services}
+import shared/client_log_level.{type Level}
 
 const root_restart_intensity = 3
 
@@ -67,6 +68,7 @@ pub type Options {
     secret_key_base: String,
     cmc_api_key: String,
     logger_factory: LoggerFactory,
+    client_log_level: Level,
     market_feed_enabled: Bool,
     on_mist_started: Option(fn(Pid, Int) -> Nil),
     currency_child: fn(currency_service.RegistryHooks) ->
@@ -107,6 +109,7 @@ fn start(
       secret_key_base: config.secret_key_base,
       cmc_api_key: config.cmc_api_key,
       logger_factory:,
+      client_log_level: config.client_log_level,
       market_feed_enabled: config.market_feed_enabled,
       on_mist_started: None,
       currency_child: currency_service.supervised(
@@ -226,6 +229,7 @@ fn start_runtime_supervisor(
         options.bind,
         options.port,
         options.secret_key_base,
+        options.client_log_level,
         services,
         options.on_mist_started,
       )

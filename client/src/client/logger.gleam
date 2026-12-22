@@ -1,11 +1,4 @@
-/// Severity threshold for client console messages.
-pub type Level {
-  Debug
-  Info
-  Warning
-  Error
-  Off
-}
+import shared/client_log_level.{type Level, Debug, Error, Info, Off, Warning}
 
 /// Change the threshold for subsequent messages.
 pub fn set_level(level: Level) -> Nil {

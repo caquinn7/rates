@@ -3,6 +3,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import server/web/routes/home
+import shared/client_log_level.{Debug, Warning}
 import shared/client_state.{ClientState, ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/page_data
@@ -14,7 +15,7 @@ pub fn resolve_page_data_with_no_client_state_uses_defaults_test() {
     Fiat(2781, "United States Dollar", "USD", "$"),
   ]
 
-  let data = home.resolve_page_data(currencies, None)
+  let data = home.resolve_page_data(currencies, None, Warning)
 
   assert data.currencies == currencies
   assert data.converters == [ConverterState(1, 2781, 1.0)]
@@ -33,7 +34,7 @@ pub fn resolve_page_data_preserves_converter_order_duplicates_and_amounts_test()
       ConverterState(1027, 2781, 0.0),
     ])
 
-  let data = home.resolve_page_data(currencies, Some(state))
+  let data = home.resolve_page_data(currencies, Some(state), Warning)
 
   assert data.currencies == currencies
   assert data.converters == state.converters
@@ -53,7 +54,7 @@ pub fn resolve_page_data_filters_invalid_currency_ids_test() {
       ConverterState(2781, 1, 0.00000001),
     ])
 
-  let data = home.resolve_page_data(currencies, Some(state))
+  let data = home.resolve_page_data(currencies, Some(state), Warning)
 
   assert data.converters
     == [
@@ -84,11 +85,12 @@ pub fn get_embeds_currency_catalog_and_saved_or_default_state_without_rates_test
 
   list.each(cases, fn(test_case) {
     let #(state, expected_converters) = test_case
-    let data = home.resolve_page_data(currencies, state)
+    let data = home.resolve_page_data(currencies, state, Debug)
     assert data.currencies == currencies
     assert data.converters == expected_converters
 
-    let response = home.get(currencies, state)
+    assert data.client_log_level == Debug
+    let response = home.get(currencies, state, Debug)
     assert response.status == 200
     let assert wisp.Text(html) = response.body
     let assert Ok(#(_, seed_and_rest)) =
@@ -110,7 +112,7 @@ pub fn get_escapes_script_delimiters_without_changing_page_data_test() {
     Fiat(2781, "<!--<script>US Dollar", "USD & \"", "<$ & € \\u003c >"),
   ]
   let state = ClientState([ConverterState(1, 2781, 0.00000001)])
-  let response = home.get(currencies, Some(state))
+  let response = home.get(currencies, Some(state), Warning)
 
   assert response.status == 200
   let assert wisp.Text(html) = response.body

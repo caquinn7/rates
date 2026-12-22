@@ -15,6 +15,7 @@ import server/currencies/currency_symbol_cache
 import server/utils/logger
 import server/web/router
 import server/web/services.{Services}
+import shared/client_log_level.{Warning}
 import shared/currency.{type Currency, Crypto}
 
 type CacheCall {
@@ -121,7 +122,7 @@ fn with_router(run: fn(String, Subject(CacheCall)) -> a) -> a {
     )
   let ready = process.new_subject()
   let assert Ok(server) =
-    router.route_request(_, "router-test-secret", services)
+    router.route_request(_, "router-test-secret", Warning, services)
     |> mist.new
     |> mist.bind("127.0.0.1")
     |> mist.port(0)

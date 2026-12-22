@@ -42,6 +42,7 @@ import server/utils/time
 import server/web/router
 import server/web/routes/market_websocket
 import server/web/services.{type Services, Services}
+import shared/client_log_level
 import shared/subscriptions/subscription_id
 import shared/websocket_response.{SubscriptionUpdate}
 
@@ -56,6 +57,7 @@ pub fn market_websocket_logs_lifecycle_and_deliveries_test() {
   use url, _ <- websocket_fixture.with_http_application(router.route_request(
     _,
     "market-test-secret",
+    client_log_level.Warning,
     services,
   ))
 
@@ -396,7 +398,13 @@ pub fn market_upgrade_across_publisher_disappearance_closes_cleanly_and_reconnec
           logger.noop(),
           pause_after_monitor_installation,
         )
-      _ -> router.route_request(req, "market-test-secret", services)
+      _ ->
+        router.route_request(
+          req,
+          "market-test-secret",
+          client_log_level.Warning,
+          services,
+        )
     }
   })
   use converter, converter_frames <- websocket_fixture.with_browser(
@@ -727,7 +735,12 @@ fn with_market_application(
 ) -> a {
   use services <- with_market_services(kraken, feed)
   websocket_fixture.with_http_application(
-    router.route_request(_, "market-test-secret", services),
+    router.route_request(
+      _,
+      "market-test-secret",
+      client_log_level.Warning,
+      services,
+    ),
     run,
   )
 }
