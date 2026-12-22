@@ -29,7 +29,7 @@ export function initSocket(url, onOpen, onMessage, onClose) {
   ws.onmessage = event => onMessage(
     typeof event.data === "string"
       ? new Ok(event.data)
-      : new Error()
+      : new Error(event.data.constructor.name)
   );
   ws.onclose = event => onClose(event.code);
 

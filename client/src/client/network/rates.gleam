@@ -79,8 +79,10 @@ pub fn update(
       ConnectionOpened,
     )
 
-    FromWebSocket(websocket.OnUnsupportedMessageType) -> {
-      logger.warning("received unsupported websocket message type")
+    FromWebSocket(websocket.OnUnsupportedMessageType(message_type)) -> {
+      logger.warning(
+        "received unsupported websocket message type: " <> message_type,
+      )
       #(Connection(..connection, protocol_error: True), effect.none(), NoEvent)
     }
 

@@ -1,4 +1,6 @@
+import client/browser/websocket.{OnUnsupportedMessageType}
 import client/logger
+import client/network/rates
 import gleam/string
 import shared/client_log_level.{Debug, Error, Info, Off, Warning}
 
@@ -34,6 +36,25 @@ pub fn thresholds_and_runtime_changes_test() {
       "|",
     )
   assert output == expected
+}
+
+pub fn unsupported_websocket_message_type_is_logged_test() {
+  let output =
+    capture(
+      fn() {
+        logger.set_level(Warning)
+        let _ =
+          rates.update(
+            rates.new(),
+            rates.FromWebSocket(OnUnsupportedMessageType("ArrayBuffer")),
+          )
+        Nil
+      },
+      fn() { logger.set_level(Off) },
+    )
+
+  assert output
+    == "warn:received unsupported websocket message type: ArrayBuffer"
 }
 
 /// Captures synchronous console log calls made during `run` as pipe-separated

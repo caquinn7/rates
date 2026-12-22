@@ -45,7 +45,10 @@ pub fn valid_rate_update_clears_unsupported_frame_error_test() {
   let response = RateResponse(1, 2, None, Kraken, 42)
 
   let #(connection, _, event) =
-    rates.update(rates.new(), rates.FromWebSocket(OnUnsupportedMessageType))
+    rates.update(
+      rates.new(),
+      rates.FromWebSocket(OnUnsupportedMessageType("Blob")),
+    )
   assert event == rates.NoEvent
   assert rates.has_protocol_error(connection)
 

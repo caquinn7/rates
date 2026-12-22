@@ -273,7 +273,7 @@ pub fn protocol_errors_are_visible_and_clear_after_a_valid_response_test() {
   let #(unsupported_message_model, _) =
     client.update(
       initial_model,
-      client.FromRates(rates.FromWebSocket(OnUnsupportedMessageType)),
+      client.FromRates(rates.FromWebSocket(OnUnsupportedMessageType("Blob"))),
     )
   let models_with_errors = [
     receive_response(initial_model, ProtocolError),
