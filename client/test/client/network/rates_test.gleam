@@ -1,6 +1,7 @@
 import client/browser/websocket.{
-  type WebSocket, OnClose, OnOpen, OnTextMessage, OnUnsupportedMessageType,
+  OnClose, OnOpen, OnTextMessage, OnUnsupportedMessageType,
 }
+import client/browser_fixture
 import client/network/rates
 import gleam/json
 import gleam/option.{None}
@@ -12,6 +13,7 @@ import shared/websocket_response.{
 }
 
 pub fn closing_and_retrying_updates_connection_status_test() {
+  use <- browser_fixture.with_browser
   let connection = rates.new()
   assert rates.get_status(connection) == rates.Connecting
 
@@ -31,7 +33,10 @@ pub fn closing_and_retrying_updates_connection_status_test() {
   assert rates.get_status(connection) == rates.Reconnecting(2)
 
   let #(connection, _, event) =
-    rates.update(connection, rates.FromWebSocket(OnOpen(socket())))
+    rates.update(
+      connection,
+      rates.FromWebSocket(OnOpen(browser_fixture.socket())),
+    )
   assert event == rates.ConnectionOpened
   assert rates.get_status(connection) == rates.Connected
 
@@ -74,6 +79,7 @@ pub fn valid_subscription_failure_clears_invalid_json_error_test() {
 }
 
 pub fn protocol_error_persists_on_close_and_clears_on_open_test() {
+  use <- browser_fixture.with_browser
   let #(connection, _, event) = receive(rates.new(), ProtocolError)
   assert event == rates.NoEvent
   assert rates.has_protocol_error(connection)
@@ -83,7 +89,10 @@ pub fn protocol_error_persists_on_close_and_clears_on_open_test() {
   assert rates.has_protocol_error(connection)
 
   let #(connection, _, _) =
-    rates.update(connection, rates.FromWebSocket(OnOpen(socket())))
+    rates.update(
+      connection,
+      rates.FromWebSocket(OnOpen(browser_fixture.socket())),
+    )
   assert !rates.has_protocol_error(connection)
 }
 
@@ -97,6 +106,3 @@ fn receive(connection, response) {
     )),
   )
 }
-
-@external(javascript, "../url_persistence_test_ffi.mjs", "socket")
-fn socket() -> WebSocket

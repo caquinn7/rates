@@ -1,3 +1,4 @@
+import client/browser_fixture
 import client/converter.{type Converter}
 import client/converter/side.{Left, Right}
 import client/url_state
@@ -32,40 +33,40 @@ pub fn from_converters_uses_default_amount_when_unparseable_test() {
 }
 
 pub fn save_waits_for_all_calculated_left_amounts_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let ready = new_converter("first", #(1, 2), "10")
   let pending =
     new_converter("second", #(2, 3), "25")
     |> converter.with_amount(Right, "100")
 
   url_state.save([ready])
-  let previous_state = encoded_state()
+  let previous_state = browser_fixture.encoded_state()
   assert previous_state == "v1:1-2-10"
-  assert url_write_count() == 1
+  assert browser_fixture.url_write_count() == 1
 
   url_state.save([ready, pending])
-  assert encoded_state() == previous_state
-  assert url_write_count() == 1
+  assert browser_fixture.encoded_state() == previous_state
+  assert browser_fixture.url_write_count() == 1
 
   let resolved =
     converter.with_rate(pending, Some(positive_float.from_float_unsafe(4.0)))
   url_state.save([ready, resolved])
-  assert encoded_state() == "v1:1-2-10;2-3-25"
-  assert url_write_count() == 2
-  assert history_state() == "{\"page\":\"rates\"}"
+  assert browser_fixture.encoded_state() == "v1:1-2-10;2-3-25"
+  assert browser_fixture.url_write_count() == 2
+  assert browser_fixture.history_state() == "{\"page\":\"rates\"}"
 }
 
 pub fn save_handles_unparseable_left_amount_and_empty_list_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let target = new_converter("first", #(1, 2), "invalid")
 
   url_state.save([target])
-  assert encoded_state() == "v1:1-2"
-  assert url_write_count() == 1
+  assert browser_fixture.encoded_state() == "v1:1-2"
+  assert browser_fixture.url_write_count() == 1
 
   url_state.save([])
-  assert encoded_state() == "v1:"
-  assert url_write_count() == 2
+  assert browser_fixture.encoded_state() == "v1:"
+  assert browser_fixture.url_write_count() == 2
 }
 
 fn new_converter(id: String, pair: #(Int, Int), amount: String) -> Converter {
@@ -82,15 +83,3 @@ fn new_converter(id: String, pair: #(Int, Int), amount: String) -> Converter {
     )
   target
 }
-
-@external(javascript, "./url_persistence_test_ffi.mjs", "withBrowser")
-fn with_browser(run: fn() -> Nil) -> Nil
-
-@external(javascript, "./url_persistence_test_ffi.mjs", "encodedState")
-fn encoded_state() -> String
-
-@external(javascript, "./url_persistence_test_ffi.mjs", "urlWriteCount")
-fn url_write_count() -> Int
-
-@external(javascript, "./url_persistence_test_ffi.mjs", "historyState")
-fn history_state() -> String

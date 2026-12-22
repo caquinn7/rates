@@ -1,5 +1,6 @@
 import client.{type Model, Model}
-import client/browser/websocket.{type WebSocket, OnTextMessage}
+import client/browser/websocket.{OnTextMessage}
+import client/browser_fixture
 import client/converter
 import client/converter/side.{Left, Right}
 import client/network/rates
@@ -31,18 +32,18 @@ const usd_id = 2781
 const converter_id = "converter-1"
 
 pub fn url_snapshot_preserves_history_state_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let model = model_with_left_amount()
-  let previous_writes = url_write_count()
-  assert history_state() == "{\"page\":\"rates\"}"
+  let previous_writes = browser_fixture.url_write_count()
+  assert browser_fixture.history_state() == "{\"page\":\"rates\"}"
 
   let _ = snapshot(model)
-  assert url_write_count() == previous_writes + 1
-  assert history_state() == "{\"page\":\"rates\"}"
+  assert browser_fixture.url_write_count() == previous_writes + 1
+  assert browser_fixture.history_state() == "{\"page\":\"rates\"}"
 }
 
 pub fn small_amount_survives_url_and_page_data_restoration_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let initial = model_with_left_amount()
   let assert [target] = initial.converters
   let initial =
@@ -93,7 +94,7 @@ pub fn small_amount_survives_url_and_page_data_restoration_test() {
 }
 
 pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let ethereum = Crypto(ethereum_id, "Ethereum", "ETH", Some(2))
 
   list.each([Left, Right], fn(selection_side) {
@@ -122,13 +123,13 @@ pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
       assert focus_effect == [converter.ScrollToFocusedOption(selection_side)]
       let initial = client.model_with_converter(initial, target)
       let initial = snapshot(initial)
-      let previous_url = encoded_state()
-      let previous_writes = url_write_count()
+      let previous_url = browser_fixture.encoded_state()
+      let previous_writes = browser_fixture.url_write_count()
 
       let pending =
         update(initial, client.ConverterMessage(converter_id, selection))
-      assert encoded_state() == previous_url
-      assert url_write_count() == previous_writes
+      assert browser_fixture.encoded_state() == previous_url
+      assert browser_fixture.url_write_count() == previous_writes
 
       let response = rate_response(request, Some(rate(4.0)))
       let settled =
@@ -139,7 +140,7 @@ pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
             response,
           ),
         )
-      assert url_write_count() == previous_writes + 1
+      assert browser_fixture.url_write_count() == previous_writes + 1
       let saved = saved_state()
       assert saved
         == ClientState([ConverterState(request.from, request.to, 25.0)])
@@ -171,10 +172,10 @@ pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
 }
 
 pub fn unavailable_or_unmatched_rates_keep_the_last_valid_url_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let initial = snapshot(model_with_right_amount())
-  let previous_url = encoded_state()
-  let previous_writes = url_write_count()
+  let previous_url = browser_fixture.encoded_state()
+  let previous_writes = browser_fixture.url_write_count()
   let request = RateRequest(ethereum_id, usd_id)
   let id = subscription_id.from_string_unsafe(converter_id)
   let pending = select_ethereum(initial)
@@ -194,8 +195,8 @@ pub fn unavailable_or_unmatched_rates_keep_the_last_valid_url_test() {
   let unavailable =
     list.fold(responses, pending, fn(model, response) {
       let model = receive_response(model, response) |> snapshot
-      assert encoded_state() == previous_url
-      assert url_write_count() == previous_writes
+      assert browser_fixture.encoded_state() == previous_url
+      assert browser_fixture.url_write_count() == previous_writes
       model
     })
 
@@ -206,18 +207,18 @@ pub fn unavailable_or_unmatched_rates_keep_the_last_valid_url_test() {
     )
   assert saved_state()
     == ClientState([ConverterState(ethereum_id, usd_id, 25.0)])
-  assert url_write_count() == previous_writes + 1
+  assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
 pub fn left_amount_is_saved_immediately_when_changing_currency_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let initial = snapshot(model_with_left_amount())
-  let previous_writes = url_write_count()
+  let previous_writes = browser_fixture.url_write_count()
 
   let pending = select_ethereum(initial)
   assert saved_state()
     == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
-  assert url_write_count() == previous_writes + 1
+  assert browser_fixture.url_write_count() == previous_writes + 1
 
   let _ =
     receive_response(
@@ -227,11 +228,11 @@ pub fn left_amount_is_saved_immediately_when_changing_currency_test() {
         rate_response(RateRequest(ethereum_id, usd_id), Some(rate(4.0))),
       ),
     )
-  assert url_write_count() == previous_writes + 1
+  assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
 pub fn clicking_currency_option_saves_url_in_both_dropdown_modes_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let app = simulate.simple(fn(model) { model }, update, client.view)
   let option_query =
     query.descendant(
@@ -242,7 +243,7 @@ pub fn clicking_currency_option_saves_url_in_both_dropdown_modes_test() {
 
   list.each(["", "ETH"], fn(filter) {
     let initial = snapshot(model_with_left_amount())
-    let previous_writes = url_write_count()
+    let previous_writes = browser_fixture.url_write_count()
     let pending =
       app
       |> simulate.start(initial)
@@ -261,14 +262,14 @@ pub fn clicking_currency_option_saves_url_in_both_dropdown_modes_test() {
     assert converter.get_selected_currency_id(target, Left) == ethereum_id
     assert saved_state()
       == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
-    assert url_write_count() == previous_writes + 1
+    assert browser_fixture.url_write_count() == previous_writes + 1
   })
 }
 
 pub fn enter_only_saves_url_when_a_currency_is_focused_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let initial = snapshot(model_with_left_amount())
-  let previous_writes = url_write_count()
+  let previous_writes = browser_fixture.url_write_count()
   let opened =
     update(
       initial,
@@ -284,7 +285,7 @@ pub fn enter_only_saves_url_when_a_currency_is_focused_test() {
     )
 
   assert update(opened, enter) == opened
-  assert url_write_count() == previous_writes
+  assert browser_fixture.url_write_count() == previous_writes
 
   let selected =
     opened
@@ -302,14 +303,14 @@ pub fn enter_only_saves_url_when_a_currency_is_focused_test() {
   assert converter.get_selected_currency_id(target, Left) == ethereum_id
   assert saved_state()
     == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
-  assert url_write_count() == previous_writes + 1
+  assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
 pub fn ordinary_live_rate_updates_do_not_rewrite_the_url_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let initial = snapshot(model_with_left_amount())
-  let previous_url = encoded_state()
-  let previous_writes = url_write_count()
+  let previous_url = browser_fixture.encoded_state()
+  let previous_writes = browser_fixture.url_write_count()
 
   let _ =
     receive_response(
@@ -320,12 +321,12 @@ pub fn ordinary_live_rate_updates_do_not_rewrite_the_url_test() {
       ),
     )
 
-  assert encoded_state() == previous_url
-  assert url_write_count() == previous_writes
+  assert browser_fixture.encoded_state() == previous_url
+  assert browser_fixture.url_write_count() == previous_writes
 }
 
 pub fn overflowing_left_amount_survives_url_snapshot_and_restoration_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let initial = model_with_left_amount()
   let assert [target] = initial.converters
   let overflowed = converter.with_amount(target, Left, "1.0e308")
@@ -362,10 +363,10 @@ pub fn overflowing_left_amount_survives_url_snapshot_and_restoration_test() {
 }
 
 pub fn right_amount_overflow_defers_url_snapshot_until_recovery_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let initial = snapshot(model_with_right_amount())
-  let previous_url = encoded_state()
-  let previous_writes = url_write_count()
+  let previous_url = browser_fixture.encoded_state()
+  let previous_writes = browser_fixture.url_write_count()
   let request = RateRequest(bitcoin_id, usd_id)
   let id = subscription_id.from_string_unsafe(converter_id)
 
@@ -380,8 +381,8 @@ pub fn right_amount_overflow_defers_url_snapshot_until_recovery_test() {
   assert converter.get_parsed_amount(overflowed, Left) == None
   let overflowed =
     updated |> client.model_with_converter(overflowed) |> snapshot
-  assert encoded_state() == previous_url
-  assert url_write_count() == previous_writes
+  assert browser_fixture.encoded_state() == previous_url
+  assert browser_fixture.url_write_count() == previous_writes
 
   let recovered =
     receive_response(
@@ -393,11 +394,11 @@ pub fn right_amount_overflow_defers_url_snapshot_until_recovery_test() {
   assert converter.get_parsed_amount(target, Right) == Some(amount(1.0e308))
   assert saved_state()
     == ClientState([ConverterState(bitcoin_id, usd_id, 5.0e307)])
-  assert url_write_count() == previous_writes + 1
+  assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
 pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
-  use <- with_browser
+  use <- browser_fixture.with_browser
   let initial = model_with_right_amount()
   let assert Ok(second) =
     converter.new(
@@ -416,8 +417,8 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
         next_converter_id: 3,
       ),
     )
-  let previous_url = encoded_state()
-  let previous_writes = url_write_count()
+  let previous_url = browser_fixture.encoded_state()
+  let previous_writes = browser_fixture.url_write_count()
 
   let pending = select_ethereum(initial)
   let pending =
@@ -439,8 +440,8 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
         rate_response(RateRequest(ethereum_id, usd_id), Some(rate(8.0))),
       ),
     )
-  assert encoded_state() == previous_url
-  assert url_write_count() == previous_writes
+  assert browser_fixture.encoded_state() == previous_url
+  assert browser_fixture.url_write_count() == previous_writes
 
   let _ =
     receive_response(
@@ -455,7 +456,7 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
       ConverterState(ethereum_id, usd_id, 12.5),
       ConverterState(bitcoin_id, usd_id, 20.0),
     ])
-  assert url_write_count() == previous_writes + 1
+  assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
 fn model_with_left_amount() -> Model {
@@ -474,7 +475,9 @@ fn model_with_left_amount() -> Model {
     let #(model, _) =
       client.update(
         model,
-        client.FromRates(rates.FromWebSocket(websocket.OnOpen(socket()))),
+        client.FromRates(
+          rates.FromWebSocket(websocket.OnOpen(browser_fixture.socket())),
+        ),
       )
     model
   }
@@ -537,28 +540,6 @@ fn amount(value: Float) {
 }
 
 fn saved_state() -> ClientState {
-  let assert Ok(state) = client_state.decode(encoded_state())
+  let assert Ok(state) = client_state.decode(browser_fixture.encoded_state())
   state
 }
-
-/// Runs a synchronous test with isolated `window` and `history` stubs.
-/// Restores the previous globals when `run` returns or throws.
-@external(javascript, "./url_persistence_test_ffi.mjs", "withBrowser")
-fn with_browser(run: fn() -> Nil) -> Nil
-
-/// Returns the active test URL's `state` query parameter, or an empty string
-/// when it is absent. Must be called within `with_browser`.
-@external(javascript, "./url_persistence_test_ffi.mjs", "encodedState")
-fn encoded_state() -> String
-
-/// Returns the number of `history.replaceState` calls in the current
-/// `with_browser` scope.
-@external(javascript, "./url_persistence_test_ffi.mjs", "urlWriteCount")
-fn url_write_count() -> Int
-
-@external(javascript, "./url_persistence_test_ffi.mjs", "historyState")
-fn history_state() -> String
-
-/// Returns a WebSocket test stub with a no-op `send` method.
-@external(javascript, "./url_persistence_test_ffi.mjs", "socket")
-fn socket() -> WebSocket
