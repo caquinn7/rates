@@ -2,6 +2,7 @@ import client
 import client/converter.{Waiting}
 import client/converter/amount_input
 import client/converter/side.{Left, Right}
+import client/logger
 import client/network/rates
 import client/url_state
 import gleam/list
@@ -13,6 +14,7 @@ import shared/numbers/non_negative_float
 import shared/page_data.{PageData}
 
 pub fn main() {
+  logger.set_level(logger.Off)
   gleeunit.main()
 }
 

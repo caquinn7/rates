@@ -1,6 +1,7 @@
 /// Connection management and subscription messages for live conversion rates.
 import client/browser/websocket.{type WebSocket}
 import client/browser/window
+import client/logger
 import gleam/float
 import gleam/int
 import gleam/json
@@ -64,7 +65,7 @@ pub fn update(
       panic as { "websocket initialization failed: " <> reason }
 
     FromWebSocket(websocket.OnClose(code)) -> {
-      echo "socket closed. code: " <> int.to_string(code)
+      logger.debug("socket closed. code: " <> int.to_string(code))
       #(
         Connection(..connection, socket: None),
         schedule_reconnection(connection.attempts),
@@ -79,7 +80,7 @@ pub fn update(
     )
 
     FromWebSocket(websocket.OnUnsupportedMessageType) -> {
-      echo "received unsupported websocket message type"
+      logger.warning("received unsupported websocket message type")
       #(Connection(..connection, protocol_error: True), effect.none(), NoEvent)
     }
 
@@ -101,7 +102,9 @@ pub fn update(
           NoEvent,
         )
         Error(_) -> {
-          echo "failed to decode conversion response from server: " <> text
+          logger.error(
+            "failed to decode conversion response from server: " <> text,
+          )
           #(
             Connection(..connection, protocol_error: True),
             effect.none(),
@@ -126,11 +129,13 @@ fn schedule_reconnection(attempts: Int) -> Effect(Msg) {
     let jitter = float.random() *. jitter_range *. 2.0 -. jitter_range
     let delay_ms = float.round(int.to_float(base_delay_ms) +. jitter)
 
-    echo "reconnect attempt #"
+    logger.debug(
+      "reconnect attempt #"
       <> int.to_string(attempts + 1)
       <> " in "
-      <> int.to_string(delay_ms / 1000)
-      <> " seconds."
+      <> int.to_string(delay_ms)
+      <> " milliseconds.",
+    )
 
     let _ = window.set_timeout(fn() { dispatch(ReconnectDue) }, delay_ms)
     Nil
@@ -163,10 +168,7 @@ pub fn subscribe_to_rate(
       |> Subscribe
       |> send(socket, _)
 
-    None -> {
-      echo "could not request rate. socket not initialized."
-      effect.none()
-    }
+    None -> effect.none()
   }
 }
 
@@ -181,10 +183,7 @@ pub fn unsubscribe_from_rate(
       |> Unsubscribe
       |> send(socket, _)
 
-    None -> {
-      echo "could not unsubscribe from rate update. socket not initialized."
-      effect.none()
-    }
+    None -> effect.none()
   }
 }
 
