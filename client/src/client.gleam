@@ -34,7 +34,7 @@ import shared/currency.{type Currency}
 import shared/page_data.{type PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/rates/rate_response.{RateResponse}
-import shared/subscriptions/subscription_id
+import shared/subscriptions/subscription_id.{type SubscriptionId}
 
 const converter_id_prefix = "converter"
 
@@ -46,7 +46,8 @@ const loading_indicator_delay_ms = 300
 /// Panics if the application cannot be initialized.
 pub fn main() -> Nil {
   let assert Ok(json_str) =
-    result.map(document.query_selector("#model"), browser_element.inner_text)
+    result.map(document.query_selector("#model"), browser_element.text_content)
+
   let assert Ok(page_data) = json.parse(json_str, page_data.decoder())
   logger.set_level(page_data.client_log_level)
 
@@ -264,7 +265,7 @@ fn handle_rate_event(
 
 fn handle_rate_update(
   model: Model,
-  sub_id: subscription_id.SubscriptionId,
+  sub_id: SubscriptionId,
   response: rate_response.RateResponse,
 ) -> #(Model, Effect(Msg)) {
   let RateResponse(from, to, rate, _source, _timestamp) = response
@@ -574,7 +575,7 @@ fn schedule_loading_indicator(
 
 fn matching_converter(
   model: Model,
-  id: subscription_id.SubscriptionId,
+  id: SubscriptionId,
   request: RateRequest,
 ) -> Result(Converter, Nil) {
   use converter <- result.try(find_converter(

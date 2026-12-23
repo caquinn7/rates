@@ -1,5 +1,6 @@
 {
   "devDependencies": {
-    "daisyui": "^5.7.50"
+    "daisyui": "^5.7.50",
+    "jsdom": "^29.1.1"
   }
 }

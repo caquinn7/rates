@@ -11,14 +11,14 @@ export function withBrowser(run) {
   }
 }
 
-export async function withBrowserAsync(run) {
-  const cleanup = setupBrowser();
+export async function withBrowserAsync(run, domWindow) {
+  const cleanup = setupBrowser(domWindow);
   const browser = activeBrowser;
   let timer;
   try {
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(
-        () => reject(new Error("Browser test timed out waiting for HTTP dispatch")),
+        () => reject(new Error("Browser test timed out")),
         5000,
       );
     });
@@ -32,7 +32,7 @@ export async function withBrowserAsync(run) {
   }
 }
 
-function setupBrowser() {
+function setupBrowser(domWindow) {
   const previousRandom = Math.random;
   const previousGlobals = [
     "window", "history", "document", "WebSocket", "location", "fetch"
@@ -55,20 +55,20 @@ function setupBrowser() {
   };
   activeBrowser = browser;
 
+  const window = domWindow ?? { get location() { return browser.url; } };
+  const previousSetTimeout = window.setTimeout;
+  window.setTimeout = (callback, delay) => {
+    const id = browser.nextTimerId++;
+    browser.timers.push({ id, due: browser.now + delay, callback });
+    return id;
+  };
   Object.defineProperty(globalThis, "window", {
     configurable: true,
-    value: {
-      get location() { return browser.url; },
-      setTimeout(callback, delay) {
-        const id = browser.nextTimerId++;
-        browser.timers.push({ id, due: browser.now + delay, callback });
-        return id;
-      },
-    },
+    value: window,
   });
   Object.defineProperty(globalThis, "document", {
     configurable: true,
-    value: { get URL() { return browser.url.href; } },
+    value: domWindow?.document ?? { get URL() { return browser.url.href; } },
   });
   Object.defineProperty(globalThis, "WebSocket", {
     configurable: true,
@@ -96,6 +96,7 @@ function setupBrowser() {
         browser.url = new URL(url);
         browser.historyState = state;
         browser.writes += 1;
+        domWindow?.history.replaceState(state, _title, url);
       },
     },
   });
@@ -121,6 +122,7 @@ function setupBrowser() {
   });
 
   return () => {
+    window.setTimeout = previousSetTimeout;
     Math.random = previousRandom;
     for (const [name, descriptor] of previousGlobals) {
       restoreGlobal(name, descriptor);

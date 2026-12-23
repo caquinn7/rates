@@ -11,8 +11,8 @@ export function contains(elem1, elem2) {
   return elem1.contains(elem2);
 }
 
-export function innerText(element) {
-  return element.innerText;
+export function textContent(element) {
+  return element.textContent;
 }
 
 export function getComputedStyleProperty(elem, propertyName) {

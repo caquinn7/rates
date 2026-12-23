@@ -1,0 +1,413 @@
+import client
+import client/browser_fixture
+import client/dropdown_dom_fixture as dom
+import gleam/javascript/promise.{type Promise}
+import gleam/json
+import gleam/list
+import gleam/option.{Some}
+import shared/client_log_level.{Off}
+import shared/client_state.{ClientState, ConverterState}
+import shared/currency.{Crypto, Fiat}
+import shared/page_data.{type PageData, PageData}
+import shared/rates/rate_request.{RateRequest}
+import shared/subscriptions/subscription_id
+import shared/subscriptions/subscription_request.{SubscriptionRequest}
+import shared/websocket_request.{Subscribe}
+
+const first_left = "currency-selector-converter-1-left"
+
+const first_right = "currency-selector-converter-1-right"
+
+const second_left = "currency-selector-converter-2-left"
+
+const second_right = "currency-selector-converter-2-right"
+
+pub fn document_clicks_test() -> Promise(Nil) {
+  dom.run("document_clicks")
+}
+
+pub fn document_clicks() -> Promise(Nil) {
+  use _ <- promise.await(start())
+  assert dom.visible_selectors() == []
+  assert selections() == ["BTC", "USD", "ETH", "BTC"]
+  assert browser_fixture.url_write_count() == 1
+  assert list.length(browser_fixture.sent_messages()) == 2
+  assert client_state.decode(browser_fixture.encoded_state())
+    == Ok(ClientState(initial_data().converters))
+  let before = baseline()
+
+  use _ <- promise.await(click_and_render(button(first_left)))
+  assert_open(first_left)
+  use _ <- promise.await(input_and_render(first_left, "r"))
+  use _ <- promise.await(navigate(first_left, "ArrowDown", "ETH - Ethereum"))
+  assert dom.value(filter(first_left)) == "r"
+
+  use _ <- promise.await(click_and_render(filter(first_left)))
+  assert_open(first_left)
+  use _ <- promise.await(click_and_render(groups(first_left)))
+  assert_open(first_left)
+  assert highlighted(first_left) == ["ETH - Ethereum"]
+
+  use _ <- promise.await(click_and_render(button(first_left)))
+  assert dom.visible_selectors() == []
+
+  use _ <- promise.await(click_and_render(button(first_left) <> " svg path"))
+  assert_open(first_left)
+  assert dom.value(filter(first_left)) == ""
+  assert highlighted(first_left) == []
+  assert dom.texts(groups(first_left)) == []
+
+  use _ <- promise.await(click_and_render(button(first_right)))
+  assert_open(first_right)
+  use _ <- promise.await(click_and_render(button(second_left)))
+  assert_open(second_left)
+  use _ <- promise.await(click_and_render(button(second_right)))
+  assert_open(second_right)
+
+  use _ <- promise.await(click_and_render("#app h1"))
+  assert dom.visible_selectors() == []
+  use _ <- promise.await(click_and_render(button(second_right)))
+  assert_open(second_right)
+  use _ <- promise.await(click_and_render("#outside"))
+  assert dom.visible_selectors() == []
+  use _ <- promise.map(click_and_render("#outside"))
+  assert dom.visible_selectors() == []
+  assert selections() == ["BTC", "USD", "ETH", "BTC"]
+  assert_unchanged(before)
+}
+
+pub fn filtering_and_keyboard_navigation_test() -> Promise(Nil) {
+  dom.run("filtering_and_keyboard_navigation")
+}
+
+pub fn filtering_and_keyboard_navigation() -> Promise(Nil) {
+  use _ <- promise.await(start())
+  let before = baseline()
+  use _ <- promise.await(click_and_render(button(first_left)))
+  assert dom.texts(options(first_left))
+    == ["ETH - Ethereum", "XRP - XRP", "USD - United States Dollar"]
+  assert dom.texts(groups(first_left)) == []
+  use _ <- promise.await(navigate(
+    first_left,
+    "ArrowUp",
+    "USD - United States Dollar",
+  ))
+  use _ <- promise.await(navigate(first_left, "ArrowDown", "ETH - Ethereum"))
+
+  use _ <- promise.await(input_and_render(first_left, "r"))
+  assert highlighted(first_left) == []
+  assert dom.texts(groups(first_left)) == ["Crypto", "Fiat"]
+  assert dom.texts(options(first_left))
+    == [
+      "ETH - Ethereum", "XRP - XRP", "USD - United States Dollar",
+      "CAD - Canadian Dollar",
+    ]
+  use _ <- promise.await(navigate(first_left, "ArrowDown", "ETH - Ethereum"))
+  use _ <- promise.await(navigate(first_left, "ArrowDown", "XRP - XRP"))
+  use _ <- promise.await(navigate(
+    first_left,
+    "ArrowDown",
+    "USD - United States Dollar",
+  ))
+  use _ <- promise.await(navigate(
+    first_left,
+    "ArrowDown",
+    "CAD - Canadian Dollar",
+  ))
+  use _ <- promise.await(navigate(first_left, "ArrowDown", "ETH - Ethereum"))
+  use _ <- promise.await(navigate(
+    first_left,
+    "ArrowUp",
+    "CAD - Canadian Dollar",
+  ))
+  use _ <- promise.await(navigate(
+    first_left,
+    "ArrowUp",
+    "USD - United States Dollar",
+  ))
+  use _ <- promise.await(navigate(first_left, "ArrowUp", "XRP - XRP"))
+
+  dom.clear_targets()
+  use _ <- promise.await(key_and_render(first_left, "Escape"))
+  assert highlighted(first_left) == ["XRP - XRP"]
+  assert dom.scroll_targets() == []
+  assert_open(first_left)
+
+  use _ <- promise.await(input_and_render(first_left, "ETH"))
+  assert highlighted(first_left) == []
+  assert dom.texts(options(first_left)) == ["ETH - Ethereum"]
+  use _ <- promise.await(key_and_render(first_left, "Enter"))
+  assert_open(first_left)
+  assert highlighted(first_left) == []
+  assert dom.scroll_targets() == []
+  assert_unchanged(before)
+  assert browser_fixture.requests() == []
+
+  use _ <- promise.await(input_and_render(first_left, "not-found"))
+  assert dom.texts(options(first_left)) == []
+  let assert [
+    #(request, "GET", "https://rates.test/api/currencies?symbol=not-found"),
+  ] = browser_fixture.requests()
+  browser_fixture.complete_request(request, 200, "application/json", "[]")
+  use _ <- promise.await(dom.flush())
+  assert dom.texts(options(first_left)) == []
+  assert dom.texts(groups(first_left)) == []
+  dom.clear_targets()
+  dom.keydown(filter(first_left), "ArrowDown")
+  dom.keydown(filter(first_left), "ArrowUp")
+  dom.keydown(filter(first_left), "Enter")
+  use _ <- promise.await(dom.flush())
+  assert_open(first_left)
+  assert highlighted(first_left) == []
+  assert dom.scroll_targets() == []
+
+  use _ <- promise.map(input_and_render(first_left, ""))
+  assert dom.texts(options(first_left))
+    == ["ETH - Ethereum", "XRP - XRP", "USD - United States Dollar"]
+  assert dom.texts(groups(first_left)) == []
+  assert highlighted(first_left) == []
+  assert_unchanged(before)
+}
+
+pub fn currency_selection_test() -> Promise(Nil) {
+  dom.run("currency_selection")
+}
+
+pub fn currency_selection() -> Promise(Nil) {
+  use _ <- promise.await(start())
+  let before = baseline()
+  use _ <- promise.await(click_and_render(button(first_left)))
+  assert_open(first_left)
+  assert dom.texts(options(first_left))
+    == ["ETH - Ethereum", "XRP - XRP", "USD - United States Dollar"]
+  assert dom.texts(groups(first_left)) == []
+  assert_unchanged(before)
+  use _ <- promise.await(click_and_render(options(first_left)))
+  assert_selection(
+    before,
+    ["ETH", "USD", "ETH", "BTC"],
+    [ConverterState(1027, 2781, 10.0), ConverterState(1027, 1, 2.5)],
+    "converter-1",
+    1027,
+    2781,
+  )
+
+  let before = baseline()
+  use _ <- promise.await(click_and_render(button(second_right)))
+  use _ <- promise.await(input_and_render(second_right, "CAD"))
+  assert_open(second_right)
+  assert dom.texts(groups(second_right)) == ["Fiat"]
+  assert dom.texts(options(second_right)) == ["CAD - Canadian Dollar"]
+  assert_unchanged(before)
+  use _ <- promise.await(click_and_render(options(second_right)))
+  assert_selection(
+    before,
+    ["ETH", "USD", "ETH", "CAD"],
+    [ConverterState(1027, 2781, 10.0), ConverterState(1027, 2790, 2.5)],
+    "converter-2",
+    1027,
+    2790,
+  )
+
+  let before = baseline()
+  use _ <- promise.await(click_and_render(button(first_right)))
+  use _ <- promise.await(navigate(first_right, "ArrowDown", "BTC - Bitcoin"))
+  assert_unchanged(before)
+  use _ <- promise.map(key_and_render(first_right, "Enter"))
+  assert_selection(
+    before,
+    ["ETH", "BTC", "ETH", "CAD"],
+    [ConverterState(1027, 1, 10.0), ConverterState(1027, 2790, 2.5)],
+    "converter-1",
+    1027,
+    1,
+  )
+}
+
+pub fn batched_focus_and_scroll_test() -> Promise(Nil) {
+  dom.run("batched_focus_and_scroll")
+}
+
+pub fn batched_focus_and_scroll() -> Promise(Nil) {
+  use _ <- promise.await(start())
+  let before = baseline()
+  dom.clear_targets()
+  dom.click(button(first_left))
+  dom.click(button(first_right))
+  dom.click(button(second_left))
+  use _ <- promise.await(dom.flush())
+  assert_open(second_left)
+  assert dom.focus_targets() == [#(second_left, True)]
+
+  dom.clear_targets()
+  dom.click(button(second_left))
+  dom.click(button(first_right))
+  dom.click(button(first_right))
+  use _ <- promise.await(dom.flush())
+  assert dom.visible_selectors() == []
+  assert dom.focus_targets() == []
+
+  use _ <- promise.await(click_and_render(button(first_left)))
+  dom.clear_targets()
+  dom.keydown(filter(first_left), "ArrowDown")
+  dom.keydown(filter(first_left), "ArrowDown")
+  dom.keydown(filter(first_left), "ArrowDown")
+  use _ <- promise.await(dom.flush())
+  assert highlighted(first_left) == ["USD - United States Dollar"]
+  assert list.unique(dom.scroll_targets())
+    == [#(first_left, "USD - United States Dollar", True)]
+
+  // A queued scroll must not target an option whose focus is cleared by
+  // a later input event, even if its dropdown remains visible.
+  dom.clear_targets()
+  dom.keydown(filter(first_left), "ArrowUp")
+  dom.input(filter(first_left), "ETH")
+  use _ <- promise.await(dom.flush())
+  assert_open(first_left)
+  assert highlighted(first_left) == []
+  assert dom.scroll_targets() == []
+
+  dom.clear_targets()
+  dom.keydown(filter(first_left), "ArrowDown")
+  dom.click("#outside")
+  use _ <- promise.await(dom.flush())
+  assert dom.visible_selectors() == []
+  assert dom.scroll_targets() == []
+  assert_unchanged(before)
+
+  // Removing a converter in the same frame as its queued focus and scroll
+  // leaves neither of those deferred effects a target.
+  dom.clear_targets()
+  dom.click(button(first_left))
+  dom.keydown(filter(first_left), "ArrowDown")
+  dom.click(".btn-warning")
+  use _ <- promise.map(dom.flush())
+  assert dom.visible_selectors() == []
+  assert selections() == ["ETH", "BTC"]
+  assert dom.focus_targets() == []
+  assert dom.scroll_targets() == []
+}
+
+fn start() -> Promise(Nil) {
+  initial_data()
+  |> page_data.encode
+  |> json.to_string
+  |> dom.set_page_data
+
+  client.main()
+  use _ <- promise.await(dom.flush())
+  browser_fixture.open_socket()
+  dom.flush()
+}
+
+fn initial_data() -> PageData {
+  PageData(
+    currencies: [
+      Crypto(1, "Bitcoin", "BTC", Some(1)),
+      Crypto(1027, "Ethereum", "ETH", Some(2)),
+      Crypto(52, "XRP", "XRP", Some(3)),
+      Fiat(2781, "United States Dollar", "USD", "$"),
+      Fiat(2790, "Canadian Dollar", "CAD", "$"),
+    ],
+    converters: [
+      ConverterState(1, 2781, 10.0),
+      ConverterState(1027, 1, 2.5),
+    ],
+    client_log_level: Off,
+  )
+}
+
+type Baseline {
+  Baseline(writes: Int, sent: List(String), state: String)
+}
+
+fn baseline() -> Baseline {
+  Baseline(
+    browser_fixture.url_write_count(),
+    browser_fixture.sent_messages(),
+    browser_fixture.encoded_state(),
+  )
+}
+
+fn assert_unchanged(before: Baseline) -> Nil {
+  assert baseline() == before
+}
+
+fn assert_selection(
+  before: Baseline,
+  symbols: List(String),
+  states: List(client_state.ConverterState),
+  converter_id: String,
+  from: Int,
+  to: Int,
+) -> Nil {
+  assert dom.visible_selectors() == []
+  assert selections() == symbols
+  assert browser_fixture.url_write_count() == before.writes + 1
+  assert client_state.decode(browser_fixture.encoded_state())
+    == Ok(ClientState(states))
+  let sent = browser_fixture.sent_messages()
+  assert list.take(sent, list.length(before.sent)) == before.sent
+  let assert [request] = list.drop(sent, list.length(before.sent))
+  assert json.parse(request, websocket_request.decoder())
+    == Ok(
+      Subscribe([
+        SubscriptionRequest(
+          subscription_id.from_string_unsafe(converter_id),
+          RateRequest(from, to),
+        ),
+      ]),
+    )
+}
+
+fn selections() -> List(String) {
+  dom.texts("[id^='currency-selector-'] > button")
+}
+
+fn button(id: String) -> String {
+  "#" <> id <> " > button"
+}
+
+fn filter(id: String) -> String {
+  "#" <> id <> " .dd-dropdown input"
+}
+
+fn options(id: String) -> String {
+  "#" <> id <> " .dd-option"
+}
+
+fn groups(id: String) -> String {
+  "#" <> id <> " .dd-dropdown > div:has(> .options-container) > div:first-child"
+}
+
+fn highlighted(id: String) -> List(String) {
+  dom.texts("#" <> id <> " .dd-option-focused")
+}
+
+fn assert_open(id: String) -> Nil {
+  assert dom.visible_selectors() == [id]
+  assert dom.active_selector() == id
+}
+
+fn click_and_render(selector: String) -> Promise(Nil) {
+  dom.click(selector)
+  dom.flush()
+}
+
+fn input_and_render(id: String, value: String) -> Promise(Nil) {
+  dom.input(filter(id), value)
+  dom.flush()
+}
+
+fn key_and_render(id: String, key: String) -> Promise(Nil) {
+  dom.keydown(filter(id), key)
+  dom.flush()
+}
+
+fn navigate(id: String, key: String, expected: String) -> Promise(Nil) {
+  dom.clear_targets()
+  use _ <- promise.map(key_and_render(id, key))
+  assert highlighted(id) == [expected]
+  assert dom.scroll_targets() == [#(id, expected, True)]
+  assert_open(id)
+}
