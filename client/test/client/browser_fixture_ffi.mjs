@@ -1,4 +1,4 @@
-import { toList } from "../gleam.mjs";
+import { toList, Ok, Error } from "../gleam.mjs";
 
 let activeBrowser;
 
@@ -195,6 +195,16 @@ export function recordMessage(message) {
 
 export function takeMessages() {
   return toList(activeBrowser.messages.splice(0));
+}
+
+export function capturePanic(run) {
+  try {
+    run();
+    return new Error();
+  } catch (error) {
+    if (error.gleam_error !== "panic") throw error;
+    return new Ok(error.message);
+  }
 }
 
 export function sentMessages() {

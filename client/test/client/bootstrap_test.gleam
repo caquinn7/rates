@@ -2,7 +2,9 @@ import client.{
   type Model, type Msg, FromRates, UserClickedAddConverter,
   UserClickedDeleteConverter,
 }
-import client/browser/websocket.{OnClose, OnTextMessage}
+import client/browser/websocket.{
+  InvalidUrl, OnClose, OnTextMessage, SocketInitFailed,
+}
 import client/browser_fixture
 import client/converter.{Current, Failed, NotTracked, Waiting}
 import client/converter/amount_input
@@ -32,6 +34,75 @@ import shared/websocket_request.{Subscribe, Unsubscribe}
 import shared/websocket_response.{
   type WebsocketResponse, RateUnavailable, SubscriptionFailed,
   SubscriptionUpdate,
+}
+
+pub fn startup_invalid_resolved_url_reaches_application_update_test() {
+  use <- browser_fixture.with_browser
+  browser_fixture.set_page_url("ftp://rates.test/")
+  let #(initial, effects) = client.init(PageData(..page_data(), converters: []))
+  perform(effects)
+
+  assert rates.get_status(initial.rate_connection) == rates.Connecting
+  assert browser_fixture.socket_urls() == []
+  let assert [message] = browser_fixture.take_messages()
+  assert message
+    == FromRates(
+      rates.FromWebSocket(InvalidUrl("Unsupported WebSocket URL protocol: ftp:")),
+    )
+  assert browser_fixture.capture_panic(fn() { client.update(initial, message) })
+    == Ok(
+      "invalid url used to open websocket: Unsupported WebSocket URL protocol: ftp:",
+    )
+  assert browser_fixture.pending_timer_count() == 0
+}
+
+pub fn startup_socket_constructor_failure_reaches_application_update_test() {
+  use <- browser_fixture.with_browser
+  browser_fixture.set_socket_constructor_error(
+    "SecurityError",
+    "Socket blocked",
+  )
+  let #(initial, effects) = client.init(PageData(..page_data(), converters: []))
+  perform(effects)
+
+  assert rates.get_status(initial.rate_connection) == rates.Connecting
+  assert browser_fixture.socket_urls() == []
+  let assert [message] = browser_fixture.take_messages()
+  assert message
+    == FromRates(
+      rates.FromWebSocket(SocketInitFailed("SecurityError: Socket blocked")),
+    )
+  assert browser_fixture.capture_panic(fn() { client.update(initial, message) })
+    == Ok("websocket initialization failed: SecurityError: Socket blocked")
+  assert browser_fixture.pending_timer_count() == 0
+}
+
+pub fn reconnect_socket_constructor_failure_reaches_application_update_test() {
+  use <- browser_fixture.with_browser
+  browser_fixture.set_random(0.5)
+  let initial = start_empty_client()
+  let disconnected = close_and_deliver(initial)
+  browser_fixture.set_socket_constructor_error(
+    "SecurityError",
+    "Socket blocked",
+  )
+  browser_fixture.advance_time(1000)
+  let assert [retry] = browser_fixture.take_messages()
+  assert retry == FromRates(rates.ReconnectDue)
+  let reconnecting = update(disconnected, retry)
+
+  assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
+  assert browser_fixture.socket_urls() == ["https://rates.test/ws/converter"]
+  let assert [failure] = browser_fixture.take_messages()
+  assert failure
+    == FromRates(
+      rates.FromWebSocket(SocketInitFailed("SecurityError: Socket blocked")),
+    )
+  assert browser_fixture.capture_panic(fn() {
+      client.update(reconnecting, failure)
+    })
+    == Ok("websocket initialization failed: SecurityError: Socket blocked")
+  assert browser_fixture.pending_timer_count() == 0
 }
 
 pub fn startup_preserves_rows_url_and_delayed_loading_test() {

@@ -703,42 +703,6 @@ fn converter_row(
   show_add: Bool,
   show_delete: Bool,
 ) -> Element(Msg) {
-  let button = fn(color_class, icon, on_click) {
-    html.button(
-      [
-        attribute.class(color_class),
-        attribute.class("btn btn-circle"),
-        event.on_click(on_click),
-      ],
-      [icon],
-    )
-  }
-
-  let converter_elem =
-    converter
-    |> converter.view
-    |> element.map(ConverterMessage(converter.get_id(converter), _))
-
-  let left_column = case show_add {
-    False -> element.none()
-    True ->
-      html.div([attribute.class("w-12 flex justify-center")], [
-        button("btn-info", icons.plus(), UserClickedAddConverter),
-      ])
-  }
-
-  let right_column = case show_delete {
-    True ->
-      html.div([attribute.class("w-12 flex justify-center")], [
-        button(
-          "btn-warning",
-          icons.x(),
-          UserClickedDeleteConverter(converter.get_id(converter)),
-        ),
-      ])
-    False -> element.none()
-  }
-
   html.div(
     [
       attribute.class(
@@ -750,7 +714,7 @@ fn converter_row(
         [
           attribute.class("col-start-1 row-start-2 md:row-start-1"),
         ],
-        [left_column],
+        [left_column(show_add)],
       ),
       html.div(
         [
@@ -758,14 +722,55 @@ fn converter_row(
             "col-span-3 col-start-1 row-start-1 min-w-0 md:col-span-1 md:col-start-2",
           ),
         ],
-        [converter_elem],
+        [converter_elem(converter)],
       ),
       html.div(
         [
           attribute.class("col-start-3 row-start-2 md:row-start-1"),
         ],
-        [right_column],
+        [right_column(show_delete, converter)],
       ),
     ],
+  )
+}
+
+fn converter_elem(converter: Converter) -> Element(Msg) {
+  converter
+  |> converter.view
+  |> element.map(ConverterMessage(converter.get_id(converter), _))
+}
+
+fn left_column(show_add: Bool) -> Element(Msg) {
+  case show_add {
+    True ->
+      html.div([attribute.class("w-12 flex justify-center")], [
+        button("btn-info", icons.plus(), UserClickedAddConverter),
+      ])
+    False -> element.none()
+  }
+}
+
+fn right_column(show_delete: Bool, converter: Converter) -> Element(Msg) {
+  case show_delete {
+    True ->
+      html.div([attribute.class("w-12 flex justify-center")], [
+        button(
+          "btn-warning",
+          icons.x(),
+          UserClickedDeleteConverter(converter.get_id(converter)),
+        ),
+      ])
+    False -> element.none()
+  }
+}
+
+fn button(color_class: String, icon: Element(a), on_click: a) -> Element(a) {
+  html.button(
+    [
+      attribute.class(color_class),
+      attribute.class("btn btn-circle"),
+      event.on_click(on_click),
+    ],
+    [icon],
   )
 }

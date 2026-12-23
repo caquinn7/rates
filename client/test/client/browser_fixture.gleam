@@ -42,6 +42,10 @@ pub fn record_message(message: msg) -> Nil
 @external(javascript, "./browser_fixture_ffi.mjs", "takeMessages")
 pub fn take_messages() -> List(msg)
 
+/// Captures a Gleam panic's message, rethrowing other JavaScript errors.
+@external(javascript, "./browser_fixture_ffi.mjs", "capturePanic")
+pub fn capture_panic(run: fn() -> a) -> Result(String, Nil)
+
 /// Returns recorded outgoing WebSocket messages in send order without clearing them.
 @external(javascript, "./browser_fixture_ffi.mjs", "sentMessages")
 pub fn sent_messages() -> List(String)
