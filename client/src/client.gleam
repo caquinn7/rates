@@ -3,6 +3,7 @@ import client/browser/element as browser_element
 import client/browser/event as browser_event
 import client/browser/window
 import client/converter.{type Converter}
+import client/converter/amount_input
 import client/converter/currency_selector
 import client/converter/side.{type Side, Left, Right}
 import client/logger
@@ -160,8 +161,8 @@ pub type Msg {
   UserClickedInDocument(browser_event.Event)
   /// The currency search API returned matching currencies or a request error.
   ApiReturnedMatchedCurrencies(Result(List(Currency), rsvp.Error(String)))
-  /// The rate-change indicator reset is due for a converter ID and side.
-  AppScheduledRateChangeIndicatorReset(String, Side)
+  /// The reset is due for a converter ID, side and indicator revision.
+  AppScheduledRateChangeIndicatorReset(String, Side, Int)
   /// The loading indicator delay elapsed for a converter ID and request token.
   /// The indicator is shown only if the converter is still waiting for that rate.
   AppScheduledLoadingIndicator(String, Int)
@@ -194,8 +195,8 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     ApiReturnedMatchedCurrencies(Ok(matched_currencies)) ->
       merge_matched_currencies(model, matched_currencies)
 
-    AppScheduledRateChangeIndicatorReset(converter_id, side) ->
-      reset_rate_change_indicator(model, converter_id, side)
+    AppScheduledRateChangeIndicatorReset(converter_id, side, revision) ->
+      reset_rate_change_indicator(model, converter_id, side, revision)
 
     AppScheduledLoadingIndicator(converter_id, expected_token) ->
       show_loading_indicator(model, converter_id, expected_token)
@@ -258,16 +259,25 @@ fn handle_rate_update(
 
   case matching_converter(model, sub_id, RateRequest(from, to)) {
     Ok(converter) -> {
+      let side = side.opposite_side(converter.get_last_edited(converter))
+      let previous_revision = indicator_revision(converter, side)
       let #(model, app_effect) =
         update_converter(model, converter, converter.RateReceived(rate))
-      let reset_indicator_effect =
-        schedule_message(
-          AppScheduledRateChangeIndicatorReset(
-            converter.get_id(converter),
-            side.opposite_side(converter.get_last_edited(converter)),
-          ),
-          3000,
-        )
+      let assert Ok(updated) =
+        find_converter(model, converter.get_id(converter))
+      let revision = indicator_revision(updated, side)
+      let reset_indicator_effect = case revision != previous_revision {
+        True ->
+          schedule_message(
+            AppScheduledRateChangeIndicatorReset(
+              converter.get_id(converter),
+              side,
+              revision,
+            ),
+            3000,
+          )
+        False -> effect.none()
+      }
       #(model, effect.batch([reset_indicator_effect, app_effect]))
     }
     Error(_) -> #(model, effect.none())
@@ -473,13 +483,26 @@ fn reset_rate_change_indicator(
   model: Model,
   converter_id: String,
   side: Side,
+  revision: Int,
 ) -> #(Model, Effect(Msg)) {
   let model = case find_converter(model, converter_id) {
     Ok(converter) ->
-      model_with_converter(model, converter.with_glow_cleared(converter, side))
+      case indicator_revision(converter, side) == revision {
+        True ->
+          model_with_converter(
+            model,
+            converter.with_glow_cleared(converter, side),
+          )
+        False -> model
+      }
     Error(_) -> model
   }
   #(model, effect.none())
+}
+
+fn indicator_revision(converter: Converter, side: Side) -> Int {
+  converter.get_converter_input(converter, side).amount_input
+  |> amount_input.get_indicator_revision
 }
 
 fn show_loading_indicator(

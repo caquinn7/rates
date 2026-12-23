@@ -341,12 +341,16 @@ fn model_with_two_converters() -> Model {
   let #(model, _) =
     client.update(
       model,
-      client.AppScheduledRateChangeIndicatorReset(bitcoin_converter_id, Right),
+      client.AppScheduledRateChangeIndicatorReset(
+        bitcoin_converter_id,
+        Right,
+        1,
+      ),
     )
   let #(model, _) =
     client.update(
       model,
-      client.AppScheduledRateChangeIndicatorReset("converter-2", Right),
+      client.AppScheduledRateChangeIndicatorReset("converter-2", Right, 1),
     )
   model
 }

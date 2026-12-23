@@ -393,8 +393,7 @@ pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
   browser_fixture.advance_time(1)
   assert browser_fixture.take_messages()
     == [
-      client.AppScheduledRateChangeIndicatorReset("converter-1", Right),
-      client.AppScheduledRateChangeIndicatorReset("converter-1", Right),
+      client.AppScheduledRateChangeIndicatorReset("converter-1", Right, 1),
     ]
 }
 
@@ -560,6 +559,142 @@ pub fn deleted_converter_amount_timer_cannot_commit_replacement_edit_test() {
   assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
+pub fn overlapping_rate_updates_keep_the_new_indicator_until_its_own_timer_test() {
+  use <- browser_fixture.with_browser
+  let initial = two_current_converters()
+  browser_fixture.advance_time(2900)
+  let id = subscription_id.from_string_unsafe("converter-1")
+  let changed =
+    receive_response(
+      initial,
+      SubscriptionUpdate(id, quote(1, 2781, Some(rate(3.0)))),
+    )
+  let assert [target, _] = changed.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == Some(amount_input.Increased)
+
+  // The initial quote's timer must not clear the more recent indication.
+  browser_fixture.advance_time(100)
+  let after_old_timer = deliver_messages(changed)
+  let assert [target, other] = after_old_timer.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == Some(amount_input.Increased)
+  assert amount_input.get_border_color(
+      converter.get_converter_input(other, Right).amount_input,
+    )
+    == None
+
+  browser_fixture.advance_time(2899)
+  assert browser_fixture.take_messages() == []
+  browser_fixture.advance_time(1)
+  let settled = deliver_messages(after_old_timer)
+  let assert [target, _] = settled.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == None
+}
+
+pub fn unchanged_rate_refreshes_the_indicator_for_its_full_duration_test() {
+  use <- browser_fixture.with_browser
+  let initial = two_current_converters()
+  browser_fixture.advance_time(2900)
+  let id = subscription_id.from_string_unsafe("converter-1")
+  let refreshed =
+    receive_response(
+      initial,
+      SubscriptionUpdate(id, quote(1, 2781, Some(rate(2.0)))),
+    )
+  browser_fixture.advance_time(100)
+  let after_old_timer = deliver_messages(refreshed)
+  let assert [target, _] = after_old_timer.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == Some(amount_input.NoChange)
+  browser_fixture.advance_time(2900)
+  let settled = deliver_messages(after_old_timer)
+  let assert [target, _] = settled.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == None
+}
+
+pub fn rate_received_during_pending_edit_does_not_extend_existing_indicator_test() {
+  use <- browser_fixture.with_browser
+  let initial = two_current_converters()
+  browser_fixture.advance_time(2900)
+  let pending =
+    initial
+    |> update(client.ConverterMessage(
+      "converter-1",
+      converter.UserFocusedAmount(Left, InputEvent("10", 2, 2)),
+    ))
+    |> update(client.ConverterMessage(
+      "converter-1",
+      converter.UserEnteredAmount(Left, InputEvent("11", 2, 2)),
+    ))
+  let id = subscription_id.from_string_unsafe("converter-1")
+  let received =
+    receive_response(
+      pending,
+      SubscriptionUpdate(id, quote(1, 2781, Some(rate(3.0)))),
+    )
+  let assert [target, _] = received.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == Some(amount_input.NoChange)
+  browser_fixture.advance_time(100)
+  let after_old_timer = deliver_messages(received)
+  let assert [target, _] = after_old_timer.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == None
+}
+
+pub fn indicator_timers_are_independent_for_each_side_test() {
+  use <- browser_fixture.with_browser
+  let initial = two_current_converters()
+  browser_fixture.advance_time(2900)
+  let assert [target, _] = initial.converters
+  let switched =
+    client.model_with_converter(
+      initial,
+      converter.with_amount(target, Right, "20"),
+    )
+  let id = subscription_id.from_string_unsafe("converter-1")
+  let received =
+    receive_response(
+      switched,
+      SubscriptionUpdate(id, quote(1, 2781, Some(rate(3.0)))),
+    )
+  browser_fixture.advance_time(100)
+  let after_old_timer = deliver_messages(received)
+  let assert [target, _] = after_old_timer.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == None
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Left).amount_input,
+    )
+    == Some(amount_input.Increased)
+  browser_fixture.advance_time(2900)
+  let settled = deliver_messages(after_old_timer)
+  let assert [target, _] = settled.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Left).amount_input,
+    )
+    == None
+}
+
 pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test() {
   use <- browser_fixture.with_browser
   let original = two_current_converters()
@@ -595,7 +730,7 @@ pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test(
   let messages = browser_fixture.take_messages()
   assert list.contains(
     messages,
-    client.AppScheduledRateChangeIndicatorReset("converter-2", Right),
+    client.AppScheduledRateChangeIndicatorReset("converter-2", Right, 1),
   )
   let after_old_reset = list.fold(messages, replacement, update)
   let assert [_, still_glowing] = after_old_reset.converters
