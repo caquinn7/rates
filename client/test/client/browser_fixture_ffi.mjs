@@ -33,6 +33,7 @@ export async function withBrowserAsync(run) {
 }
 
 function setupBrowser() {
+  const previousRandom = Math.random;
   const previousGlobals = [
     "window", "history", "document", "WebSocket", "location", "fetch"
   ].map(
@@ -120,11 +121,16 @@ function setupBrowser() {
   });
 
   return () => {
+    Math.random = previousRandom;
     for (const [name, descriptor] of previousGlobals) {
       restoreGlobal(name, descriptor);
     }
     activeBrowser = previousBrowser;
   };
+}
+
+export function setRandom(value) {
+  Math.random = () => value;
 }
 
 function restoreGlobal(name, descriptor) {

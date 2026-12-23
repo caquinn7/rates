@@ -11,6 +11,7 @@ import client/network/rates
 import client/ui/auto_resize_input.{InputEvent}
 import client/url_state
 import gleam/dynamic
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -141,6 +142,111 @@ pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test(
   assert reconnected.converters == loaded.converters
   assert_subscriptions(list.drop(browser_fixture.sent_messages(), 3))
   assert saved_state() == ClientState(data.converters)
+}
+
+pub fn reconnect_jitter_and_rounding_control_the_first_retry_test() {
+  // Math.random is in [0, 1); rounding can still produce the upper bound.
+  list.each(
+    [#(0.0, 750), #(0.0009, 750), #(0.001, 751), #(0.999999, 1250)],
+    fn(example) {
+      let #(random, delay) = example
+      use <- browser_fixture.with_browser
+      browser_fixture.set_random(random)
+      let initial = start_empty_client()
+      let disconnected = close_and_deliver(initial)
+      let _ = expect_retry(disconnected, delay, 1)
+      Nil
+    },
+  )
+}
+
+pub fn reconnect_backoff_caps_and_resets_after_open_test() {
+  use <- browser_fixture.with_browser
+  browser_fixture.set_random(0.5)
+  let initial = start_empty_client()
+
+  // Each failed socket doubles the base delay until it reaches 30 seconds.
+  // Continue past 32 attempts to exercise the cap over a prolonged outage.
+  let after_failures =
+    int.range(1, 34, initial, fn(model, attempt) {
+      let disconnected = close_and_deliver(model)
+      let delay = case attempt {
+        1 -> 1000
+        2 -> 2000
+        3 -> 4000
+        4 -> 8000
+        5 -> 16_000
+        _ -> 30_000
+      }
+      expect_retry(disconnected, delay, attempt)
+    })
+
+  browser_fixture.open_socket()
+  let connected = deliver_messages(after_failures)
+  assert rates.get_status(connected.rate_connection) == rates.Connected
+  let disconnected = close_and_deliver(connected)
+  let _ = expect_retry(disconnected, 1000, 1)
+  Nil
+}
+
+pub fn capped_reconnect_delay_includes_jitter_test() {
+  list.each([#(0.0, 22_500), #(0.999999, 37_500)], fn(example) {
+    let #(random, capped_delay) = example
+    use <- browser_fixture.with_browser
+    browser_fixture.set_random(random)
+    let initial = start_empty_client()
+    let capped =
+      int.range(1, 6, initial, fn(model, attempt) {
+        let disconnected = close_and_deliver(model)
+        // The first five delays at the two jitter extremes.
+        let delay = case random, attempt {
+          0.0, 1 -> 750
+          0.0, 2 -> 1500
+          0.0, 3 -> 3000
+          0.0, 4 -> 6000
+          0.0, _ -> 12_000
+          _, 1 -> 1250
+          _, 2 -> 2500
+          _, 3 -> 5000
+          _, 4 -> 10_000
+          _, _ -> 20_000
+        }
+        expect_retry(disconnected, delay, attempt)
+      })
+    let disconnected = close_and_deliver(capped)
+    let _ = expect_retry(disconnected, capped_delay, 6)
+    Nil
+  })
+}
+
+fn start_empty_client() -> Model {
+  let #(model, effects) = client.init(PageData(..page_data(), converters: []))
+  perform(effects)
+  assert list.length(browser_fixture.socket_urls()) == 1
+  model
+}
+
+fn close_and_deliver(model: Model) -> Model {
+  browser_fixture.close_socket(1001)
+  let disconnected = deliver_messages(model)
+  assert browser_fixture.pending_timer_count() == 1
+  disconnected
+}
+
+fn expect_retry(model: Model, delay: Int, attempt: Int) -> Model {
+  let socket_count = list.length(browser_fixture.socket_urls())
+  browser_fixture.advance_time(delay - 1)
+  assert browser_fixture.take_messages() == []
+  assert list.length(browser_fixture.socket_urls()) == socket_count
+  browser_fixture.advance_time(1)
+  let messages = browser_fixture.take_messages()
+  assert messages == [FromRates(rates.ReconnectDue)]
+  let retried = list.fold(messages, model, update)
+  assert rates.get_status(retried.rate_connection)
+    == rates.Reconnecting(attempt)
+  assert list.length(browser_fixture.socket_urls()) == socket_count + 1
+  assert browser_fixture.pending_timer_count() == 0
+  retried
 }
 
 pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_test() {

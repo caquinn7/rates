@@ -79,6 +79,11 @@ pub fn pending_timer_count() -> Int
 @external(javascript, "./browser_fixture_ffi.mjs", "advanceTime")
 pub fn advance_time(milliseconds: Int) -> Nil
 
+/// Sets the random value used by subsequent calls to `float.random`.
+/// The original function is restored when the browser scope ends.
+@external(javascript, "./browser_fixture_ffi.mjs", "setRandom")
+pub fn set_random(value: Float) -> Nil
+
 /// Runs an asynchronous test with isolated browser globals and deferred fetches.
 @external(javascript, "./browser_fixture_ffi.mjs", "withBrowserAsync")
 pub fn with_browser_async(run: fn() -> Promise(Nil)) -> Promise(Nil)
