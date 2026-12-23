@@ -172,6 +172,10 @@ export function encodedState() {
   return activeBrowser.url.searchParams.get("state") ?? "";
 }
 
+export function pageUrl() {
+  return activeBrowser.url.href;
+}
+
 export function urlWriteCount() {
   return activeBrowser.writes;
 }

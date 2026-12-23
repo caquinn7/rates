@@ -2,8 +2,10 @@ import client/browser_fixture
 import client/converter.{type Converter}
 import client/converter/side.{Left, Right}
 import client/url_state
+import gleam/list
 import gleam/option.{Some}
-import shared/client_state.{ClientState, ConverterState}
+import gleam/uri
+import shared/client_state.{type ClientState, ClientState, ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float
 
@@ -67,6 +69,43 @@ pub fn save_handles_unparseable_left_amount_and_empty_list_test() {
   url_state.save([])
   assert browser_fixture.encoded_state() == "v1:"
   assert browser_fixture.url_write_count() == 2
+}
+
+pub fn save_preserves_url_components_and_history_test() {
+  list.each(
+    [
+      "https://rates.test:8443/converter?tag=one&tag=two%20words&escaped%26key=a%2Bb%26c#results%20section",
+      "https://rates.test:8443/converter?tag=one&state=old&tag=two%20words&state=stale&escaped%26key=a%2Bb%26c#results%20section",
+    ],
+    fn(initial_url) {
+      use <- browser_fixture.with_browser
+      browser_fixture.set_page_url(initial_url)
+
+      url_state.save([new_converter("first", #(1, 2), "10")])
+      assert_saved_url(ClientState([ConverterState(1, 2, 10.0)]), 1)
+
+      url_state.save([new_converter("first", #(2, 3), "25")])
+      assert_saved_url(ClientState([ConverterState(2, 3, 25.0)]), 2)
+    },
+  )
+}
+
+fn assert_saved_url(expected: ClientState, writes: Int) -> Nil {
+  let assert Ok(parsed) = uri.parse(browser_fixture.page_url())
+  assert parsed.scheme == Some("https")
+  assert parsed.host == Some("rates.test")
+  assert parsed.port == Some(8443)
+  assert parsed.path == "/converter"
+  assert parsed.fragment == Some("results%20section")
+  let assert Some(query) = parsed.query
+  let assert Ok(params) = uri.parse_query(query)
+  let state_params = list.filter(params, fn(param) { param.0 == "state" })
+  let assert [#(_, encoded)] = state_params
+  assert client_state.decode(encoded) == Ok(expected)
+  assert list.filter(params, fn(param) { param.0 != "state" })
+    == [#("tag", "one"), #("tag", "two words"), #("escaped&key", "a+b&c")]
+  assert browser_fixture.url_write_count() == writes
+  assert browser_fixture.history_state() == "{\"page\":\"rates\"}"
 }
 
 fn new_converter(id: String, pair: #(Int, Int), amount: String) -> Converter {

@@ -14,6 +14,10 @@ pub fn with_browser(run: fn() -> Nil) -> Nil
 @external(javascript, "./browser_fixture_ffi.mjs", "encodedState")
 pub fn encoded_state() -> String
 
+/// Returns the current page URL.
+@external(javascript, "./browser_fixture_ffi.mjs", "pageUrl")
+pub fn page_url() -> String
+
 /// Returns the number of `history.replaceState` calls in the current scope.
 @external(javascript, "./browser_fixture_ffi.mjs", "urlWriteCount")
 pub fn url_write_count() -> Int
