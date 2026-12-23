@@ -18,6 +18,8 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import lustre/dev/query
+import lustre/dev/simulate
 import lustre/effect.{type Effect}
 import lustre/element
 import shared/client_log_level.{Warning}
@@ -34,6 +36,37 @@ import shared/websocket_request.{Subscribe, Unsubscribe}
 import shared/websocket_response.{
   type WebsocketResponse, RateUnavailable, SubscriptionFailed,
   SubscriptionUpdate,
+}
+
+pub fn startup_requires_both_default_converter_currencies_test() {
+  let default = client_state.default_converter
+  let cases = [
+    #(default.from, ConverterState(1027, 2781, 10.0)),
+    #(default.to, ConverterState(1, 1027, 10.0)),
+  ]
+
+  list.each(cases, fn(example) {
+    let #(missing_id, valid_converter) = example
+    use <- browser_fixture.with_browser
+    let data = page_data()
+    let currencies =
+      list.filter(data.currencies, fn(currency) { currency.id != missing_id })
+
+    // Both the startup fallback and adding a row need the default pair,
+    // even when a saved converter can be constructed from the catalog.
+    list.each([default, valid_converter], fn(converter_state) {
+      let seed = PageData(..data, currencies:, converters: [converter_state])
+
+      assert browser_fixture.capture_panic(fn() { client.init(seed) })
+        == Ok(
+          "currency catalog is missing default converter currency ID "
+          <> int.to_string(missing_id),
+        )
+      assert browser_fixture.url_write_count() == 0
+      assert browser_fixture.socket_urls() == []
+      assert browser_fixture.pending_timer_count() == 0
+    })
+  })
 }
 
 pub fn startup_invalid_resolved_url_reaches_application_update_test() {
@@ -140,6 +173,98 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
     == [Waiting(1, True), Waiting(2, True), Waiting(3, True)]
   assert has_spinner(visible)
   assert saved_state() == ClientState(data.converters)
+}
+
+pub fn startup_single_row_controls_and_add_click_test() {
+  use <- browser_fixture.with_browser
+  let data =
+    PageData(..page_data(), converters: [
+      ConverterState(9999, 2781, 1.0),
+      ConverterState(1, 2781, 10.0),
+      ConverterState(1, 9999, 1.0),
+    ])
+  let #(initial, _) = client.init(data)
+  assert_row_controls(initial, [#("converter-2", 1, 0)])
+
+  let added = click_control(initial, "btn-info")
+  assert_row_controls(added, [#("converter-2", 0, 1), #("converter-4", 1, 1)])
+  assert list.map(added.converters, converter.get_rate_status)
+    == [Waiting(1, False), Waiting(2, False)]
+}
+
+pub fn startup_multiple_row_controls_and_delete_clicks_test() {
+  use <- browser_fixture.with_browser
+  let data =
+    PageData(..page_data(), converters: [
+      ConverterState(1, 2781, 10.0),
+      ConverterState(9999, 2781, 1.0),
+      ConverterState(1027, 2781, 20.0),
+      ConverterState(1, 2781, 30.0),
+      ConverterState(1, 9999, 1.0),
+    ])
+  let #(initial, _) = client.init(data)
+  assert_row_controls(initial, [
+    #("converter-1", 0, 1),
+    #("converter-3", 0, 1),
+    #("converter-4", 1, 1),
+  ])
+
+  let after_first = click_control(initial, "btn-warning")
+  assert_row_controls(after_first, [
+    #("converter-3", 0, 1),
+    #("converter-4", 1, 1),
+  ])
+  let after_next = click_control(after_first, "btn-warning")
+  assert_row_controls(after_next, [#("converter-4", 1, 0)])
+  assert list.map(after_next.converters, converter.get_rate_status)
+    == [Waiting(3, False)]
+}
+
+// Inspect each real rendered row, including which converter it contains.
+fn assert_row_controls(model: Model, expected: List(#(String, Int, Int))) {
+  let rows = converter_rows(model)
+  assert list.length(rows) == list.length(expected)
+
+  rows
+  |> list.zip(expected)
+  |> list.each(fn(pair) {
+    let #(row, #(id, adds, deletes)) = pair
+    assert list.length(query.find_all(
+        row,
+        query.element(query.id("rate-indicator-" <> id)),
+      ))
+      == 1
+    assert list.length(query.find_all(
+        row,
+        query.element(query.class("btn-info")),
+      ))
+      == adds
+    assert list.length(query.find_all(
+        row,
+        query.element(query.class("btn-warning")),
+      ))
+      == deletes
+  })
+}
+
+fn converter_rows(model: Model) -> List(element.Element(Msg)) {
+  client.view(model)
+  |> query.find_all(query.child(
+    of: query.element(query.class("converters")),
+    matching: query.tag("div"),
+  ))
+}
+
+// Click the first matching control in the full application view.
+fn click_control(model: Model, class: String) -> Model {
+  simulate.application(
+    init: fn(model) { #(model, effect.none()) },
+    update: client.update,
+    view: client.view,
+  )
+  |> simulate.start(model)
+  |> simulate.click(query.element(query.class(class)))
+  |> simulate.model
 }
 
 pub fn startup_quotes_settle_rows_independently_test() {

@@ -46,7 +46,8 @@ pub fn record_message(message: msg) -> Nil
 @external(javascript, "./browser_fixture_ffi.mjs", "takeMessages")
 pub fn take_messages() -> List(msg)
 
-/// Captures a Gleam panic's message, rethrowing other JavaScript errors.
+/// Captures the message of a Gleam panic or let assertion, rethrowing other
+/// JavaScript errors.
 @external(javascript, "./browser_fixture_ffi.mjs", "capturePanic")
 pub fn capture_panic(run: fn() -> a) -> Result(String, Nil)
 

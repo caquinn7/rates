@@ -206,7 +206,9 @@ export function capturePanic(run) {
     run();
     return new Error();
   } catch (error) {
-    if (error.gleam_error !== "panic") throw error;
+    if (error.gleam_error !== "panic" && error.gleam_error !== "let_assert") {
+      throw error;
+    }
     return new Ok(error.message);
   }
 }

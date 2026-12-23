@@ -98,8 +98,20 @@ pub fn model_with_converter(model: Model, converter: Converter) -> Model {
 
 /// Initializes the Lustre model, saves its converter state to the URL and
 /// returns effects to connect to the rate service and schedule the initial
-/// loading indicators.
+/// loading indicators. Panics if the catalog lacks a currency required by the
+/// default converter.
 pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
+  let ConverterState(from:, to:, ..) = client_state.default_converter
+  list.each([from, to], fn(id) {
+    let assert True =
+      list.any(flags.currencies, fn(currency) { currency.id == id })
+      as {
+        "currency catalog is missing default converter currency ID "
+        <> int.to_string(id)
+      }
+    Nil
+  })
+
   let model = model_from_page_data(flags)
 
   let #(model, loading_effects) =
