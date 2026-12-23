@@ -26,7 +26,8 @@ import shared/page_data.{type PageData, PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/rates/rate_response.{type RateResponse, Kraken, RateResponse}
 import shared/subscriptions/subscription_id
-import shared/websocket_request.{Subscribe}
+import shared/subscriptions/subscription_request.{SubscriptionRequest}
+import shared/websocket_request.{Subscribe, Unsubscribe}
 import shared/websocket_response.{
   type WebsocketResponse, RateUnavailable, SubscriptionFailed,
   SubscriptionUpdate,
@@ -199,6 +200,61 @@ pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_tes
       #("converter-4", RateRequest(1, 2781)),
     ]
   assert saved_state() == expected_state
+}
+
+pub fn connected_currency_changes_subscribe_only_the_changed_converter_test() {
+  list.each([Left, Right], fn(side) {
+    use <- browser_fixture.with_browser
+    let connected = two_current_converters()
+    let assert [unchanged, _] = connected.converters
+    let before = browser_fixture.sent_messages()
+    let ethereum = Crypto(1027, "Ethereum", "ETH", Some(2))
+
+    let changed =
+      connected
+      |> update(client.ConverterMessage(
+        "converter-2",
+        converter.UserClickedCurrencySelector(side),
+      ))
+      |> update(client.ConverterMessage(
+        "converter-2",
+        converter.UserSelectedCurrency(side, ethereum),
+      ))
+
+    let assert [still_unchanged, target] = changed.converters
+    assert still_unchanged == unchanged
+    assert converter.get_selected_currency_id(target, side) == 1027
+    let request = case side {
+      Left -> RateRequest(1027, 2781)
+      Right -> RateRequest(1, 1027)
+    }
+    let assert [message] =
+      list.drop(browser_fixture.sent_messages(), list.length(before))
+    assert json.parse(message, websocket_request.decoder())
+      == Ok(
+        Subscribe([
+          SubscriptionRequest(
+            subscription_id.from_string_unsafe("converter-2"),
+            request,
+          ),
+        ]),
+      )
+  })
+}
+
+pub fn connected_deletion_unsubscribes_only_the_deleted_converter_test() {
+  use <- browser_fixture.with_browser
+  let connected = two_current_converters()
+  let assert [unchanged, _] = connected.converters
+  let before = browser_fixture.sent_messages()
+
+  let deleted = update(connected, UserClickedDeleteConverter("converter-2"))
+
+  assert deleted.converters == [unchanged]
+  let assert [message] =
+    list.drop(browser_fixture.sent_messages(), list.length(before))
+  assert json.parse(message, websocket_request.decoder())
+    == Ok(Unsubscribe(subscription_id.from_string_unsafe("converter-2")))
 }
 
 pub fn connection_failure_before_first_quote_recovers_without_losing_state_test() {
