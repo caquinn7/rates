@@ -21,9 +21,10 @@ import server/converter/rate_subscriber/factory.{type RateSubscriberFactory}
 import server/utils/logger.{type Logger}
 import shared/numbers/positive_float
 import shared/rates/rate_response.{type RateResponse, RateResponse}
+import shared/rates/source
 import shared/subscriptions/subscription_id.{type SubscriptionId}
-import shared/websocket_request.{Subscribe, Unsubscribe}
-import shared/websocket_response.{
+import shared/subscriptions/websocket_request.{Subscribe, Unsubscribe}
+import shared/subscriptions/websocket_response.{
   type WebsocketResponse, ProtocolError, SubscriptionFailed, SubscriptionUpdate,
 }
 
@@ -269,10 +270,7 @@ fn log_rate_response_success(
           |> option.map(positive_float.to_string)
           |> option.unwrap(""),
       )
-      |> logger.with(
-        "rate_response.source",
-        rate_response.source_to_string(source),
-      )
+      |> logger.with("rate_response.source", source.to_string(source))
       |> logger.with("rate_response.timestamp", int.to_string(timestamp))
 
     #(context, "Successfully fetched subscription rate")

@@ -24,7 +24,7 @@ import server/support/cmc_listings.{complete_listings, listing}
 import server/support/rate_fixture
 import server/utils/logger.{type LogEntry}
 import shared/currency.{Crypto}
-import shared/rates/rate_response.{CoinMarketCap, Kraken}
+import shared/rates/source.{CoinMarketCap, Kraken}
 
 const bitcoin_id = 1
 

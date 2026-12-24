@@ -33,7 +33,7 @@ import server/utils/logger.{type Logger}
 import server/utils/time
 import shared/currency.{type Currency, Crypto}
 import shared/numbers/positive_float
-import shared/rates/rate_response.{CoinMarketCap, Kraken}
+import shared/rates/source.{CoinMarketCap, Kraken}
 
 const expected_listing_count = 100
 

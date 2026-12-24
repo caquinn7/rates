@@ -27,7 +27,7 @@ import gleam/string
 import lustre/effect.{type Effect}
 import rsvp
 import shared/client_log_level.{Off, Warning}
-import shared/client_state.{ConverterState}
+import shared/converter_state.{ConverterState}
 import shared/currency.{type Currency, Crypto, Fiat}
 import shared/page_data.{PageData}
 

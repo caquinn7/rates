@@ -14,7 +14,7 @@ import server/web/routes/home
 import server/web/routes/market_websocket
 import server/web/services.{type Services}
 import shared/client_log_level.{type Level}
-import shared/client_state
+import shared/converter_url
 import wisp
 import wisp/wisp_mist
 
@@ -86,7 +86,7 @@ fn route_http_request(
         |> wisp.get_query
         |> list.key_find("state")
         |> result.unwrap("")
-        |> client_state.decode
+        |> converter_url.decode
         |> option.from_result
       home.get(currency_repository.get_all(), state, client_log_level)
     }

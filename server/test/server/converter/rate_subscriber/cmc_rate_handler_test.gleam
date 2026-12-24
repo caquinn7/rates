@@ -16,7 +16,8 @@ import server/integrations/coin_market_cap/cmc_conversion.{
 }
 import server/support/rate_fixture
 import shared/rates/rate_request.{RateRequest}
-import shared/rates/rate_response.{CoinMarketCap, RateResponse}
+import shared/rates/rate_response.{RateResponse}
+import shared/rates/source.{CoinMarketCap}
 
 pub fn get_rate_invalid_base_id_test() {
   let request_conversion = fn(_) { panic }

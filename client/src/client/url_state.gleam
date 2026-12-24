@@ -5,7 +5,8 @@ import client/converter/side.{Left, Right}
 import gleam/bool
 import gleam/list
 import gleam/option
-import shared/client_state.{type ClientState, ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{type ClientState, ClientState}
 import shared/numbers/non_negative_float
 
 /// Converts the displayed converters to the state stored in the URL.
@@ -45,7 +46,7 @@ pub fn save(converters: List(Converter)) -> Nil {
   let encoded_state =
     converters
     |> from_converters
-    |> client_state.encode
+    |> converter_url.encode
 
   let updated_url =
     window.get_url_with_updated_query_param("state", encoded_state)

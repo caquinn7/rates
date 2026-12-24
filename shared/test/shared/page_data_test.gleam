@@ -3,7 +3,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{Some}
 import shared/client_log_level
-import shared/client_state.{ConverterState}
+import shared/converter_state.{ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/page_data.{PageData}
 

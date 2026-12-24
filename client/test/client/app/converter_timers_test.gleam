@@ -15,11 +15,12 @@ import client/support/rate_fixture
 import client/ui/auto_resize_input.{InputEvent}
 import gleam/list
 import gleam/option.{None, Some}
-import shared/client_state.{ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{ClientState}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{RateRequest}
 import shared/subscriptions/subscription_id
-import shared/websocket_response.{
+import shared/subscriptions/websocket_response.{
   RateUnavailable, SubscriptionFailed, SubscriptionUpdate,
 }
 

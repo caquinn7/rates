@@ -17,7 +17,7 @@ import shared/currency.{type Currency}
 import shared/numbers/non_negative_float.{type NonNegativeFloat}
 import shared/numbers/positive_float.{type PositiveFloat}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
-import shared/websocket_response.{
+import shared/subscriptions/websocket_response.{
   type SubscriptionError, CurrencyNotFound, RateUnavailable,
 }
 

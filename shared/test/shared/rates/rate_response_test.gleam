@@ -1,6 +1,7 @@
 import gleam/json
 import gleam/option.{None, Some}
-import shared/rates/rate_response.{Kraken, RateResponse}
+import shared/rates/rate_response.{RateResponse}
+import shared/rates/source.{Kraken}
 import shared/support/rate_fixture
 
 pub fn decode_rate_response_json_test() {

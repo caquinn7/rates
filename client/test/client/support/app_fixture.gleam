@@ -14,13 +14,17 @@ import gleam/string
 import lustre/effect.{type Effect}
 import lustre/element
 import shared/client_log_level.{Warning}
-import shared/client_state.{type ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{type ClientState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float.{type PositiveFloat}
 import shared/page_data.{type PageData, PageData}
-import shared/rates/rate_response.{type RateResponse, Kraken, RateResponse}
+import shared/rates/rate_response.{type RateResponse, RateResponse}
+import shared/rates/source.{Kraken}
 import shared/subscriptions/subscription_id
-import shared/websocket_response.{type WebsocketResponse, SubscriptionUpdate}
+import shared/subscriptions/websocket_response.{
+  type WebsocketResponse, SubscriptionUpdate,
+}
 
 pub fn page_data() -> PageData {
   PageData(
@@ -66,7 +70,7 @@ pub fn quote(from: Int, to: Int, rate: Option(PositiveFloat)) -> RateResponse {
 }
 
 pub fn saved_state() -> ClientState {
-  let assert Ok(state) = client_state.decode(browser_fixture.encoded_state())
+  let assert Ok(state) = converter_url.decode(browser_fixture.encoded_state())
   state
 }
 

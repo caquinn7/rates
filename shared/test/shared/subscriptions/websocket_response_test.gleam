@@ -3,13 +3,14 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import shared/rates/rate_request.{RateRequest}
-import shared/rates/rate_response.{Kraken, RateResponse}
+import shared/rates/rate_response.{RateResponse}
+import shared/rates/source.{Kraken}
 import shared/subscriptions/subscription_id
-import shared/support/rate_fixture
-import shared/websocket_response.{
+import shared/subscriptions/websocket_response.{
   CurrencyNotFound, ProtocolError, RateUnavailable, SubscriptionFailed,
   SubscriptionUpdate,
 }
+import shared/support/rate_fixture
 
 pub fn all_response_variants_round_trip_test() {
   let id = subscription_id.from_string_unsafe("converter-1")

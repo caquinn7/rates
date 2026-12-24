@@ -46,7 +46,7 @@ import server/web/router
 import shared/client_log_level.{Debug}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float
-import shared/websocket_response.{SubscriptionUpdate}
+import shared/subscriptions/websocket_response.{SubscriptionUpdate}
 
 type CatalogAction {
   StartCatalog(hold_cleanup: Bool)

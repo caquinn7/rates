@@ -25,7 +25,7 @@ import lustre/element
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/non_negative_float
 import shared/numbers/positive_float
-import shared/websocket_response.{RateUnavailable}
+import shared/subscriptions/websocket_response.{RateUnavailable}
 
 pub fn entered_digits_survive_blur_and_refocus_for_crypto_and_fiat_test() {
   let cases = [

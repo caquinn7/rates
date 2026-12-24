@@ -6,9 +6,10 @@ import client/support/browser_fixture
 import gleam/json
 import gleam/option.{None}
 import shared/rates/rate_request.{RateRequest}
-import shared/rates/rate_response.{Kraken, RateResponse}
+import shared/rates/rate_response.{RateResponse}
+import shared/rates/source.{Kraken}
 import shared/subscriptions/subscription_id
-import shared/websocket_response.{
+import shared/subscriptions/websocket_response.{
   ProtocolError, RateUnavailable, SubscriptionFailed, SubscriptionUpdate,
 }
 

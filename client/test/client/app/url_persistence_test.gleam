@@ -21,12 +21,13 @@ import gleam/option.{None, Some}
 import lustre/dev/query
 import lustre/dev/simulate
 import shared/client_log_level.{Warning}
-import shared/client_state.{ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{ClientState}
 import shared/currency.{Crypto, Fiat}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{RateRequest}
 import shared/subscriptions/subscription_id
-import shared/websocket_response.{
+import shared/subscriptions/websocket_response.{
   RateUnavailable, SubscriptionFailed, SubscriptionUpdate,
 }
 

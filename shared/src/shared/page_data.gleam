@@ -2,7 +2,7 @@ import gleam/dynamic/decode.{type Decoder}
 import gleam/int
 import gleam/json.{type Json}
 import shared/client_log_level.{type Level}
-import shared/client_state.{type ConverterState, ConverterState}
+import shared/converter_state.{type ConverterState, ConverterState}
 import shared/currency.{type Currency}
 
 /// Initial data needed to render the currency exchange rate page.

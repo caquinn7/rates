@@ -4,6 +4,7 @@ import gleam/int
 import gleam/list
 import gleam/result
 import gleam/string
+import shared/converter_state.{type ConverterState, ConverterState}
 
 /// Converter configuration saved in the URL for restoring the page.
 pub type ClientState {
@@ -12,22 +13,6 @@ pub type ClientState {
     converters: List(ConverterState),
   )
 }
-
-/// The saved configuration needed to recreate a converter.
-pub type ConverterState {
-  ConverterState(
-    /// CoinMarketCap ID of the source (left-side) currency.
-    from: Int,
-    /// CoinMarketCap ID of the target (right-side) currency.
-    to: Int,
-    /// Left-side amount, expressed in the `from` currency.
-    amount: Float,
-  )
-}
-
-/// The initial state for fallback and newly added converters: 1 BTC to USD.
-pub const default_converter: ConverterState =
-  ConverterState(from: 1, to: 2781, amount: 1.0)
 
 /// Encodes client state for the URL's `state` parameter, including the `v1:` prefix.
 /// Converter entries are separated by `;`; an empty state encodes as `"v1:"`.

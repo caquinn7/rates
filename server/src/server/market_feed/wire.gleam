@@ -5,7 +5,7 @@ import gleam/option.{Some}
 import server/market_feed/entry.{type Entry, type Quote, Entry, Quote}
 import shared/currency.{Crypto}
 import shared/numbers/positive_float
-import shared/rates/rate_response
+import shared/rates/source
 
 /// A revisioned market feed message encoded as a v1 WebSocket text frame.
 pub type Message {
@@ -71,7 +71,7 @@ fn encode_quote(quote: Quote) -> Json {
   let Quote(price:, source:, timestamp:) = quote
   json.object([
     #("price", positive_float.encode(price)),
-    #("source", json.string(rate_response.source_to_string(source))),
+    #("source", json.string(source.to_string(source))),
     #("timestamp", json.int(timestamp)),
   ])
 }

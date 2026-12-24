@@ -18,7 +18,6 @@ pub fn encode(websocket_request: WebsocketRequest) -> Json {
           json.array(subscription_requests, subscription_request.encode),
         ),
       ])
-
     Unsubscribe(subscription_id) ->
       json.object([
         #("action", json.string("unsubscribe")),
@@ -32,7 +31,6 @@ pub fn encode(websocket_request: WebsocketRequest) -> Json {
 
 pub fn decoder() -> Decoder(WebsocketRequest) {
   use action <- decode.field("action", decode.string)
-
   case action {
     "subscribe" -> {
       use body <- decode.field(
@@ -41,7 +39,6 @@ pub fn decoder() -> Decoder(WebsocketRequest) {
       )
       decode.success(Subscribe(body))
     }
-
     "unsubscribe" -> {
       use subscription_id <- decode.subfield(
         ["body", "id"],
@@ -49,7 +46,6 @@ pub fn decoder() -> Decoder(WebsocketRequest) {
       )
       decode.success(Unsubscribe(subscription_id))
     }
-
     _ -> decode.failure(Subscribe([]), "WebsocketRequest")
   }
 }
