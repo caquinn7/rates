@@ -22,7 +22,8 @@ import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float.{type PositiveFloat}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
-import shared/rates/rate_response.{Kraken, RateResponse}
+import shared/rates/rate_response.{RateResponse}
+import shared/rates/source.{Kraken}
 import shared/subscriptions/subscription_id
 import shared/subscriptions/websocket_response.{
   type SubscriptionError, type WebsocketResponse, CurrencyNotFound,

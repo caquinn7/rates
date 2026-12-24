@@ -28,7 +28,7 @@ import server/support/rate_fixture
 import server/utils/logger.{LogEntry}
 import shared/currency.{Crypto, Fiat}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
-import shared/rates/rate_response.{type Source, CoinMarketCap, Kraken}
+import shared/rates/source.{type RateSource, CoinMarketCap, Kraken}
 import shared/subscriptions/subscription_id
 
 type ScheduledUpdate {
@@ -943,7 +943,7 @@ pub fn cmc_refresh_callback_can_only_be_consumed_once_test() {
   assert_refresh_callback_can_only_be_consumed_once(CoinMarketCap)
 }
 
-fn assert_refresh_callback_can_only_be_consumed_once(source: Source) {
+fn assert_refresh_callback_can_only_be_consumed_once(source: RateSource) {
   let fixture = new_refresh_test(source)
   use <- exception.defer(fn() { rate_subscriber.stop(fixture.target) })
   let request = RateRequest(1, 2781)
@@ -1118,13 +1118,13 @@ type RefreshTest {
     target: RateSubscriber,
     replies: Subject(SubscriptionResult),
     updates: Subject(ScheduledUpdate),
-    provider_calls: Subject(Source),
+    provider_calls: Subject(RateSource),
     actor_pids: Subject(Pid),
-    source: Source,
+    source: RateSource,
   )
 }
 
-fn new_refresh_test(source: Source) -> RefreshTest {
+fn new_refresh_test(source: RateSource) -> RefreshTest {
   let replies = process.new_subject()
   let updates = process.new_subject()
   let provider_calls = process.new_subject()

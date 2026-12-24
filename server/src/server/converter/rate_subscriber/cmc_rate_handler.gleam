@@ -8,9 +8,8 @@ import server/integrations/coin_market_cap/client.{
 }
 import server/integrations/coin_market_cap/cmc_conversion.{type CmcConversion}
 import shared/rates/rate_request.{type RateRequest}
-import shared/rates/rate_response.{
-  type RateResponse, CoinMarketCap, RateResponse,
-}
+import shared/rates/rate_response.{type RateResponse, RateResponse}
+import shared/rates/source.{CoinMarketCap}
 
 /// Failures encountered while validating a rate request, requesting a CoinMarketCap
 /// conversion, or interpreting its response.

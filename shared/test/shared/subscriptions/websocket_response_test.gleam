@@ -3,7 +3,8 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import shared/rates/rate_request.{RateRequest}
-import shared/rates/rate_response.{Kraken, RateResponse}
+import shared/rates/rate_response.{RateResponse}
+import shared/rates/source.{Kraken}
 import shared/subscriptions/subscription_id
 import shared/subscriptions/websocket_response.{
   CurrencyNotFound, ProtocolError, RateUnavailable, SubscriptionFailed,

@@ -19,7 +19,8 @@ import shared/converter_url.{type ClientState}
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float.{type PositiveFloat}
 import shared/page_data.{type PageData, PageData}
-import shared/rates/rate_response.{type RateResponse, Kraken, RateResponse}
+import shared/rates/rate_response.{type RateResponse, RateResponse}
+import shared/rates/source.{Kraken}
 import shared/subscriptions/subscription_id
 import shared/subscriptions/websocket_response.{
   type WebsocketResponse, SubscriptionUpdate,

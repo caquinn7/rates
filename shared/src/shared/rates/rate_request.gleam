@@ -12,7 +12,7 @@ pub type RateRequest {
 }
 
 pub fn encode(rate_request: RateRequest) -> Json {
-  let RateRequest(from, to) = rate_request
+  let RateRequest(from:, to:) = rate_request
   json.object([#("from", json.int(from)), #("to", json.int(to))])
 }
 

@@ -43,7 +43,8 @@ import server/utils/time
 import server/web/routes/converter_websocket
 import shared/currency.{Crypto, Fiat}
 import shared/rates/rate_request.{RateRequest}
-import shared/rates/rate_response.{CoinMarketCap, RateResponse}
+import shared/rates/rate_response.{RateResponse}
+import shared/rates/source.{CoinMarketCap}
 import shared/subscriptions/subscription_id
 import shared/subscriptions/websocket_request
 import shared/subscriptions/websocket_response.{

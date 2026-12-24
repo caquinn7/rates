@@ -17,7 +17,7 @@ import server/integrations/kraken/symbol as kraken_symbol
 import server/support/rate_fixture
 import shared/currency.{Crypto, Fiat}
 import shared/rates/rate_request.{RateRequest}
-import shared/rates/rate_response
+import shared/rates/source
 
 const btc = Crypto(1, "Bitcoin", "BTC", Some(1))
 
@@ -191,7 +191,7 @@ pub fn execute_strategy_returns_kraken_response_when_kraken_price_is_found_test(
   assert response.from == 1
   assert response.to == 2781
   assert response.rate == Some(expected_price)
-  assert response.source == rate_response.Kraken
+  assert response.source == source.Kraken
   assert response.timestamp == 1000
   assert next_source == strategy
 }
@@ -273,7 +273,7 @@ pub fn execute_strategy_falls_back_to_cmc_when_kraken_price_not_found_test() {
   assert response.from == 1
   assert response.to == 2781
   assert response.rate == Some(expected_price)
-  assert response.source == rate_response.CoinMarketCap
+  assert response.source == source.CoinMarketCap
   assert response.timestamp == 1000
   assert next_source == CmcStrategy
   assert process.receive(events, 0) == Ok(KrakenFallback(PriceUnavailable))
@@ -314,7 +314,7 @@ pub fn execute_strategy_returns_cmc_response_when_successful_test() {
   assert response.from == 1
   assert response.to == 2781
   assert response.rate == Some(expected_price)
-  assert response.source == rate_response.CoinMarketCap
+  assert response.source == source.CoinMarketCap
   assert response.timestamp == 1000
   assert next_source == CmcStrategy
 }

@@ -11,6 +11,7 @@ import server/integrations/kraken/symbol.{type KrakenSymbol} as kraken_symbol
 import shared/currency.{type Currency}
 import shared/rates/rate_request.{type RateRequest}
 import shared/rates/rate_response.{type RateResponse, RateResponse}
+import shared/rates/source
 
 /// The lookup strategy selected for a currency pair.
 pub type RateSourceStrategy {
@@ -111,7 +112,7 @@ fn execute_kraken_strategy(
       rate_request.from,
       rate_request.to,
       Some(price),
-      rate_response.Kraken,
+      source.Kraken,
       price_entry.timestamp,
     ))
   }

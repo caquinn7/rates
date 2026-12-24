@@ -7,7 +7,7 @@ import server/market_feed/entry.{type Entry, Entry, Quote}
 import server/market_feed/wire.{type Message, Delta}
 import server/support/rate_fixture
 import shared/currency.{Crypto}
-import shared/rates/rate_response.{CoinMarketCap, Kraken}
+import shared/rates/source.{CoinMarketCap, Kraken}
 
 pub fn snapshot_entries() -> List(Entry) {
   let filler =
