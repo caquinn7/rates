@@ -21,9 +21,9 @@ import server/integrations/kraken/price_store.{type PriceEntry, PriceEntry}
 import server/market_feed/catalog.{Dependencies}
 import server/market_feed/entry.{type Entry, Quote}
 import server/support/cmc_listings.{complete_listings, listing}
+import server/support/rate_fixture
 import server/utils/logger.{type LogEntry}
 import shared/currency.{Crypto}
-import shared/numbers/positive_float
 import shared/rates/rate_response.{CoinMarketCap, Kraken}
 
 const bitcoin_id = 1
@@ -630,7 +630,7 @@ fn usd_quote(price, timestamp) {
 }
 
 fn positive(price) {
-  positive_float.from_float_unsafe(price)
+  rate_fixture.rate(price)
 }
 
 fn success(

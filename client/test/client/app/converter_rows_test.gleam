@@ -9,9 +9,8 @@ import client.{
 }
 import client/converter.{Waiting}
 import client/converter/side.{Left, Right}
-import client/support/app_fixture.{
-  amount, deliver_messages, page_data, perform, saved_state, update,
-}
+import client/support/amount_fixture
+import client/support/app_fixture
 import client/support/browser_fixture
 import gleam/json
 import gleam/list
@@ -29,7 +28,7 @@ import shared/websocket_request.{Subscribe}
 pub fn startup_single_row_controls_and_add_click_test() {
   use <- browser_fixture.with_browser
   let data =
-    PageData(..page_data(), converters: [
+    PageData(..app_fixture.page_data(), converters: [
       ConverterState(9999, 2781, 1.0),
       ConverterState(1, 2781, 10.0),
       ConverterState(1, 9999, 1.0),
@@ -46,7 +45,7 @@ pub fn startup_single_row_controls_and_add_click_test() {
 pub fn startup_multiple_row_controls_and_delete_clicks_test() {
   use <- browser_fixture.with_browser
   let data =
-    PageData(..page_data(), converters: [
+    PageData(..app_fixture.page_data(), converters: [
       ConverterState(1, 2781, 10.0),
       ConverterState(9999, 2781, 1.0),
       ConverterState(1027, 2781, 20.0),
@@ -76,21 +75,21 @@ pub fn startup_multiple_row_controls_and_delete_clicks_test() {
 pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_test() {
   use <- browser_fixture.with_browser
   let data =
-    PageData(..page_data(), converters: [
+    PageData(..app_fixture.page_data(), converters: [
       ConverterState(1, 2781, 10.0),
       ConverterState(9999, 2781, 20.0),
       ConverterState(1027, 2781, 30.0),
       ConverterState(1, 9999, 40.0),
     ])
   let #(initial, effects) = client.init(data)
-  perform(effects)
+  app_fixture.perform(effects)
   browser_fixture.open_socket()
-  let connected = deliver_messages(initial)
+  let connected = app_fixture.deliver_messages(initial)
   assert list.map(connected.converters, converter.get_id)
     == ["converter-1", "converter-3"]
   assert connected.next_converter_id == 5
 
-  let added = update(connected, UserClickedAddConverter)
+  let added = app_fixture.update(connected, UserClickedAddConverter)
   assert list.map(added.converters, converter.get_id)
     == ["converter-1", "converter-3", "converter-5"]
 
@@ -102,8 +101,10 @@ pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_te
         let assert [_, _, last] = model.converters
         let replaced =
           model
-          |> update(UserClickedDeleteConverter(converter.get_id(last)))
-          |> update(UserClickedAddConverter)
+          |> app_fixture.update(
+            UserClickedDeleteConverter(converter.get_id(last)),
+          )
+          |> app_fixture.update(UserClickedAddConverter)
         assert list.map(replaced.converters, converter.get_id)
           == ["converter-1", "converter-3", id]
         replaced
@@ -114,20 +115,21 @@ pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_te
 
 pub fn waiting_converters_still_allow_adding_a_converter_test() {
   use <- browser_fixture.with_browser
-  let data = page_data()
+  let data = app_fixture.page_data()
   let #(initial, effects) = client.init(data)
-  perform(effects)
+  app_fixture.perform(effects)
   browser_fixture.open_socket()
-  let connected = deliver_messages(initial)
+  let connected = app_fixture.deliver_messages(initial)
 
   // Keep the existing rows and append a converter with the default state.
-  let updated = update(connected, UserClickedAddConverter)
+  let updated = app_fixture.update(connected, UserClickedAddConverter)
   let assert [first, second, third, new_converter] = updated.converters
   assert [first, second, third] == connected.converters
   assert converter.get_id(new_converter) == "converter-4"
   assert converter.get_selected_currency_id(new_converter, Left) == 1
   assert converter.get_selected_currency_id(new_converter, Right) == 2781
-  assert converter.get_parsed_amount(new_converter, Left) == Some(amount(1.0))
+  assert converter.get_parsed_amount(new_converter, Left)
+    == Some(amount_fixture.amount(1.0))
   assert converter.get_rate_status(new_converter) == Waiting(4, False)
 
   // Send one new subscription after the three startup subscriptions.
@@ -140,7 +142,7 @@ pub fn waiting_converters_still_allow_adding_a_converter_test() {
   // Persist the new converter alongside the original state.
   let expected_converters =
     list.append(data.converters, [ConverterState(1, 2781, 1.0)])
-  assert saved_state() == ClientState(expected_converters)
+  assert app_fixture.saved_state() == ClientState(expected_converters)
 }
 
 fn assert_row_controls(model: Model, expected: List(#(String, Int, Int))) {

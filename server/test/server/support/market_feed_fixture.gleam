@@ -5,8 +5,8 @@ import gleam/list
 import gleam/option.{None, Some}
 import server/market_feed/entry.{type Entry, Entry, Quote}
 import server/market_feed/wire.{type Message, Delta}
+import server/support/rate_fixture
 import shared/currency.{Crypto}
-import shared/numbers/positive_float
 import shared/rates/rate_response.{CoinMarketCap, Kraken}
 
 pub fn snapshot_entries() -> List(Entry) {
@@ -35,11 +35,7 @@ pub fn membership_delta() -> Message {
   let litecoin =
     Entry(
       Crypto(2, "Litecoin", "LTC", Some(100)),
-      Some(Quote(
-        positive_float.from_float_unsafe(82.15),
-        CoinMarketCap,
-        1_795_880_010_000,
-      )),
+      Some(Quote(rate_fixture.rate(82.15), CoinMarketCap, 1_795_880_010_000)),
     )
   Delta(2, [cleared, litecoin], [74])
 }
@@ -47,10 +43,6 @@ pub fn membership_delta() -> Message {
 fn bitcoin() -> Entry {
   Entry(
     Crypto(1, "Bitcoin", "BTC", Some(1)),
-    Some(Quote(
-      positive_float.from_float_unsafe(68_421.25),
-      Kraken,
-      1_795_880_000_000,
-    )),
+    Some(Quote(rate_fixture.rate(68_421.25), Kraken, 1_795_880_000_000)),
   )
 }

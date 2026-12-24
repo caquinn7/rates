@@ -14,7 +14,7 @@ import server/integrations/coin_market_cap/client.{
 import server/integrations/coin_market_cap/cmc_conversion.{
   type CmcConversion, CmcConversion, QuoteItem,
 }
-import shared/numbers/positive_float
+import server/support/rate_fixture
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response.{CoinMarketCap, RateResponse}
 
@@ -82,7 +82,7 @@ pub fn get_rate_quote_id_not_found_test() {
 }
 
 pub fn get_rate_returns_rate_test() {
-  let expected_rate = positive_float.from_float_unsafe(100_000.0)
+  let expected_rate = rate_fixture.rate(100_000.0)
 
   let request_conversion = fn(conversion_params: CmcConversionParameters) {
     Ok(CmcApiSuccess(
@@ -91,7 +91,7 @@ pub fn get_rate_returns_rate_test() {
         conversion_params.id,
         "BTC",
         "Bitcoin",
-        positive_float.from_float_unsafe(1.0),
+        rate_fixture.rate(1.0),
         dict.from_list([
           #("2781", QuoteItem(Some(expected_rate), 1_794_145_983_000)),
         ]),
@@ -121,7 +121,7 @@ pub fn get_rate_returns_rate_when_rate_is_none_test() {
         conversion_params.id,
         "BTC",
         "Bitcoin",
-        positive_float.from_float_unsafe(1.0),
+        rate_fixture.rate(1.0),
         dict.from_list([#("2781", QuoteItem(None, 1_794_145_983_000))]),
       ),
     ))
@@ -141,13 +141,7 @@ pub fn get_rate_rejects_a_missing_requested_quote_test() {
     let expected_response =
       CmcApiSuccess(
         CmcStatus(0, None),
-        CmcConversion(
-          1,
-          "BTC",
-          "Bitcoin",
-          positive_float.from_float_unsafe(1.0),
-          quotes,
-        ),
+        CmcConversion(1, "BTC", "Bitcoin", rate_fixture.rate(1.0), quotes),
       )
     let request_conversion = fn(_) { Ok(expected_response) }
 
@@ -170,7 +164,7 @@ pub fn get_rate_uses_the_requested_quotes_provider_time_test() {
     == RateResponse(
       39_064,
       2781,
-      Some(positive_float.from_float_unsafe(0.03994248803552823)),
+      Some(rate_fixture.rate(0.03994248803552823)),
       CoinMarketCap,
       1_794_145_983_000,
     )

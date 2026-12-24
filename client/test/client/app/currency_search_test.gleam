@@ -15,6 +15,7 @@ import client/logger
 import client/network/rates
 import client/support/browser_fixture
 import client/support/console_capture
+import client/support/rate_fixture
 import client/ui/button_dropdown.{ArrowDown}
 import gleam/dynamic
 import gleam/int
@@ -28,7 +29,6 @@ import rsvp
 import shared/client_log_level.{Off, Warning}
 import shared/client_state.{ConverterState}
 import shared/currency.{type Currency, Crypto, Fiat}
-import shared/numbers/positive_float
 import shared/page_data.{PageData}
 
 const first_converter_id = "converter-1"
@@ -67,8 +67,7 @@ pub fn merge_rebuilds_all_selectors_and_preserves_state_test() {
 
   // Both converters already have a working rate and subscription.
   list.each(original.converters, fn(row) {
-    assert converter.get_rate(row)
-      == Some(positive_float.from_float_unsafe(2.0))
+    assert converter.get_rate(row) == Some(rate_fixture.rate(2.0))
     assert converter.get_parsed_amount(row, Right) != None
   })
   let writes_before_merge = browser_fixture.url_write_count()
@@ -322,7 +321,7 @@ fn connected_model() -> Model {
     client.Model(
       ..model,
       converters: list.map(model.converters, fn(row) {
-        converter.with_rate(row, Some(positive_float.from_float_unsafe(2.0)))
+        converter.with_rate(row, Some(rate_fixture.rate(2.0)))
       }),
     )
   let connected =

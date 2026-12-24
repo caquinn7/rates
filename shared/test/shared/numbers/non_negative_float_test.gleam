@@ -3,11 +3,14 @@ import gleam/float
 import gleam/int
 import gleam/list
 import gleam/string
-import qcheck.{type Generator}
+import qcheck
 import shared/numbers/non_negative_float.{
   type NonNegativeFloat, InvalidPrecision,
 }
-import shared/numbers/positive_float.{type PositiveFloat}
+import shared/numbers/positive_float
+import shared/support/rate_fixture
+
+const max_float = 1.7976931348623157e308
 
 // new
 
@@ -22,12 +25,11 @@ pub fn new_normalizes_negative_zero_test() {
   assert zero == positive_zero
   // Check the sign bit too, since JavaScript equality treats both zeros alike.
   assert <<non_negative_float.unwrap(zero):float>> == <<0.0:float>>
-  assert non_negative_float.is_zero(zero)
 }
 
 @target(javascript)
 pub fn new_returns_error_if_not_a_finite_number_test() {
-  let infinity = non_negative_float.unwrap(non_negative_float.max) *. 2.0
+  let infinity = max_float *. 2.0
   let nan = infinity /. infinity
 
   list.each([infinity, nan], fn(value) {
@@ -140,258 +142,121 @@ pub fn parse_accepts_large_in_range_integer_test() {
 
 @target(erlang)
 pub fn parse_preserves_native_integer_rounding_near_max_test() {
-  let max = non_negative_float.unwrap(non_negative_float.max)
-  let input = int.to_string(float.truncate(max) + 1)
+  let input = int.to_string(float.truncate(max_float) + 1)
   let assert Ok(value) = non_negative_float.parse(input)
-  assert non_negative_float.unwrap(value) == max
+  assert non_negative_float.unwrap(value) == max_float
 }
 
 // with_value
 
 pub fn with_value_applies_function_to_inner_value_test() {
-  let n = non_negative_float.from_float_unsafe(1.0)
+  let n = checked_amount(1.0)
   assert non_negative_float.with_value(n, fn(f) { f *. 2.0 }) == 2.0
 }
 
-// is_zero
-
-pub fn is_zero_returns_true_if_inner_value_is_zero_test() {
-  let n = non_negative_float.from_float_unsafe(0.0)
-  assert non_negative_float.is_zero(n)
-}
-
-pub fn is_zero_returns_false_if_inner_value_is_not_zero_test() {
-  qcheck.given(
-    max_bounded_non_negative_float_generator(
-      non_negative_float.from_float_unsafe(0.1),
-    ),
-    fn(n) {
-      assert !non_negative_float.is_zero(n)
-    },
-  )
-}
-
-pub fn is_zero_returns_false_for_known_small_value_test() {
-  let n = non_negative_float.from_float_unsafe(0.0000000001)
-  assert !non_negative_float.is_zero(n)
-}
-
-// multiply
+// multiply_by_positive
 
 pub fn multiply_by_one_returns_self_test() {
-  qcheck.given(
-    max_bounded_non_negative_float_generator(
-      non_negative_float.from_float_unsafe(0.0),
-    ),
-    fn(n) {
-      let one = non_negative_float.from_float_unsafe(1.0)
-      assert non_negative_float.multiply(n, one) == Ok(n)
-    },
-  )
+  use value <- qcheck.given(qcheck.bounded_float(0.0, max_float))
+  let amount = checked_amount(value)
+  let one = positive_float.one
+  assert non_negative_float.multiply_by_positive(amount, one) == Ok(amount)
 }
 
-pub fn multiply_by_zero_returns_zero_test() {
-  qcheck.given(
-    max_bounded_non_negative_float_generator(
-      non_negative_float.from_float_unsafe(0.0),
-    ),
-    fn(n) {
-      let zero = non_negative_float.from_float_unsafe(0.0)
-      assert non_negative_float.multiply(n, zero) == Ok(zero)
-    },
-  )
-}
-
-pub fn multiply_test() {
-  // bound by sqrt of max float, safe for multiplication
-  let float_generator = qcheck.bounded_float(0.1, 1.0e154)
-
-  use a <- qcheck.given(qcheck.map(
-    float_generator,
-    non_negative_float.from_float_unsafe,
-  ))
-  use b <- qcheck.given(qcheck.map(
-    float_generator,
-    non_negative_float.from_float_unsafe,
-  ))
-
-  let assert Ok(result) = non_negative_float.multiply(a, b)
-
-  let a = non_negative_float.unwrap(a)
-  let b = non_negative_float.unwrap(b)
-
-  assert non_negative_float.unwrap(result) == a *. b
+pub fn multiply_zero_by_positive_returns_zero_test() {
+  use value <- qcheck.given(qcheck.bounded_float(0.1, max_float))
+  let zero = checked_amount(0.0)
+  let factor = rate_fixture.rate(value)
+  assert non_negative_float.multiply_by_positive(zero, factor) == Ok(zero)
 }
 
 pub fn multiply_by_positive_test() {
-  // bound by sqrt of max float, safe for multiplication
-  let float_generator = qcheck.bounded_float(0.1, 1.0e154)
+  // Bound by the square root of the maximum float to avoid overflow.
+  let generator = qcheck.bounded_float(0.1, 1.0e154)
+  use a <- qcheck.given(generator)
+  use b <- qcheck.given(generator)
 
-  use a <- qcheck.given(qcheck.map(
-    float_generator,
-    non_negative_float.from_float_unsafe,
-  ))
-  use b <- qcheck.given(qcheck.map(
-    float_generator,
-    positive_float.from_float_unsafe,
-  ))
-
-  let assert Ok(result) = non_negative_float.multiply_by_positive(a, b)
-
-  let a = non_negative_float.unwrap(a)
-  let b = positive_float.unwrap(b)
-
+  let assert Ok(result) =
+    non_negative_float.multiply_by_positive(
+      checked_amount(a),
+      rate_fixture.rate(b),
+    )
   assert non_negative_float.unwrap(result) == a *. b
 }
 
-// divide
-
-pub fn divide_by_zero_returns_error_test() {
-  let n1 = non_negative_float.from_float_unsafe(1.0)
-  let n2 = non_negative_float.from_float_unsafe(0.0)
-  assert non_negative_float.divide(n1, n2) == Error(Nil)
+pub fn multiply_by_positive_returns_error_on_overflow_test() {
+  let amount = checked_amount(max_float)
+  let factor = rate_fixture.rate(2.0)
+  assert non_negative_float.multiply_by_positive(amount, factor) == Error(Nil)
 }
 
-pub fn divide_by_negative_zero_returns_error_test() {
-  let one = non_negative_float.from_float_unsafe(1.0)
-  let negative_zero = non_negative_float.from_float_unsafe(-0.0)
-  assert non_negative_float.divide(one, negative_zero) == Error(Nil)
+pub fn multiply_by_positive_allows_underflow_to_zero_test() {
+  let amount = checked_amount(1.0e-300)
+  let factor = rate_fixture.rate(1.0e-300)
+  assert non_negative_float.multiply_by_positive(amount, factor)
+    == Ok(checked_amount(0.0))
 }
 
-pub fn divide_zero_by_zero_returns_error_test() {
-  let zero = non_negative_float.from_float_unsafe(0.0)
-  assert non_negative_float.divide(zero, zero) == Error(Nil)
-}
+pub fn multiply_by_positive_preserves_subnormal_results_test() {
+  let a = 1.0e-300
+  let b = 1.0e-10
+  let expected = a *. b
+  assert expected >. 0.0
 
-pub fn divide_returns_error_on_overflow_test() {
-  let large = non_negative_float.from_float_unsafe(1.0e308)
-  let small = non_negative_float.from_float_unsafe(1.0e-308)
-  assert non_negative_float.divide(large, small) == Error(Nil)
-}
-
-pub fn divide_allows_underflow_to_zero_test() {
-  let small = non_negative_float.from_float_unsafe(1.0e-300)
-  let large = non_negative_float.from_float_unsafe(1.0e300)
-  let zero = non_negative_float.from_float_unsafe(0.0)
-  assert non_negative_float.divide(small, large) == Ok(zero)
-}
-
-pub fn divide_zero_by_any_is_zero_test() {
-  qcheck.given(
-    max_bounded_non_negative_float_generator(
-      non_negative_float.from_float_unsafe(0.1),
-    ),
-    fn(n) {
-      let zero = non_negative_float.from_float_unsafe(0.0)
-      let assert Ok(result) = non_negative_float.divide(zero, n)
-      assert non_negative_float.is_zero(result)
-    },
-  )
-}
-
-pub fn divide_by_one_returns_self_test() {
-  qcheck.given(
-    max_bounded_non_negative_float_generator(
-      non_negative_float.from_float_unsafe(0.0),
-    ),
-    fn(n) {
-      let one = non_negative_float.from_float_unsafe(1.0)
-      assert non_negative_float.divide(n, one) == Ok(n)
-    },
-  )
-}
-
-pub fn divide_test() {
-  // Keep values moderate - even 1e100 / 0.1 = 1e101 is well within bounds
-  let float_generator = qcheck.bounded_float(0.1, 1.0e100)
-
-  use a <- qcheck.given(qcheck.map(
-    float_generator,
-    non_negative_float.from_float_unsafe,
-  ))
-
-  use b <- qcheck.given(qcheck.map(
-    float_generator,
-    non_negative_float.from_float_unsafe,
-  ))
-
-  let assert Ok(result) = non_negative_float.divide(a, b)
-
-  let a = non_negative_float.unwrap(a)
-  let b = non_negative_float.unwrap(b)
-
-  assert non_negative_float.unwrap(result) == a /. b
+  let assert Ok(result) =
+    non_negative_float.multiply_by_positive(
+      checked_amount(a),
+      rate_fixture.rate(b),
+    )
+  assert non_negative_float.unwrap(result) == expected
 }
 
 // divide_by_positive
 
+pub fn divide_by_positive_returns_error_on_overflow_test() {
+  let large = checked_amount(1.0e308)
+  let small = rate_fixture.rate(1.0e-308)
+  assert non_negative_float.divide_by_positive(large, small) == Error(Nil)
+}
+
+pub fn divide_by_positive_allows_underflow_to_zero_test() {
+  let small = checked_amount(1.0e-300)
+  let large = rate_fixture.rate(1.0e300)
+  assert non_negative_float.divide_by_positive(small, large)
+    == Ok(checked_amount(0.0))
+}
+
+pub fn divide_zero_by_positive_returns_zero_test() {
+  use value <- qcheck.given(qcheck.bounded_float(0.1, max_float))
+  let zero = checked_amount(0.0)
+  let divisor = rate_fixture.rate(value)
+  assert non_negative_float.divide_by_positive(zero, divisor) == Ok(zero)
+}
+
+pub fn divide_by_one_returns_self_test() {
+  use value <- qcheck.given(qcheck.bounded_float(0.0, max_float))
+  let amount = checked_amount(value)
+  let one = positive_float.one
+  assert non_negative_float.divide_by_positive(amount, one) == Ok(amount)
+}
+
 pub fn divide_by_positive_test() {
-  let bounded_float = qcheck.bounded_float(0.1, 1.0e100)
+  let generator = qcheck.bounded_float(0.1, 1.0e100)
+  use a <- qcheck.given(generator)
+  use b <- qcheck.given(generator)
 
-  use a <- qcheck.given(qcheck.map(
-    bounded_float,
-    non_negative_float.from_float_unsafe,
-  ))
-
-  use b <- qcheck.given(qcheck.map(
-    bounded_float,
-    positive_float.from_float_unsafe,
-  ))
-
-  let assert Ok(result) = non_negative_float.divide_by_positive(a, b)
-
-  let a = non_negative_float.unwrap(a)
-  let b = positive_float.unwrap(b)
-
+  let assert Ok(result) =
+    non_negative_float.divide_by_positive(
+      checked_amount(a),
+      rate_fixture.rate(b),
+    )
   assert non_negative_float.unwrap(result) == a /. b
-}
-
-// is_less_than
-
-pub fn is_less_than_returns_true_when_first_value_is_less_than_second_test() {
-  let a = non_negative_float.from_float_unsafe(0.01)
-  let b = non_negative_float.from_float_unsafe(0.02)
-
-  assert non_negative_float.is_less_than(a, b)
-}
-
-pub fn is_less_than_returns_false_when_first_value_is_equal_to_second_test() {
-  let a = non_negative_float.from_float_unsafe(0.01)
-  assert !non_negative_float.is_less_than(a, a)
-}
-
-pub fn is_less_than_returns_false_when_first_value_is_less_than_second_test() {
-  let a = non_negative_float.from_float_unsafe(0.01)
-  let b = non_negative_float.from_float_unsafe(0.02)
-
-  assert !non_negative_float.is_less_than(b, a)
-}
-
-// is_greater_than
-
-pub fn is_greater_than_returns_true_when_first_value_is_greater_than_second_test() {
-  let a = non_negative_float.from_float_unsafe(0.02)
-  let b = non_negative_float.from_float_unsafe(0.01)
-
-  assert non_negative_float.is_greater_than(a, b)
-}
-
-pub fn is_greater_than_returns_false_when_first_value_is_equal_to_second_test() {
-  let a = non_negative_float.from_float_unsafe(0.01)
-  assert !non_negative_float.is_greater_than(a, a)
-}
-
-pub fn is_greater_than_returns_false_when_first_value_is_less_than_second_test() {
-  let a = non_negative_float.from_float_unsafe(0.01)
-  let b = non_negative_float.from_float_unsafe(0.02)
-
-  assert !non_negative_float.is_greater_than(a, b)
 }
 
 // to_fixed_string
 
 pub fn to_fixed_string_formats_correctly_test() {
-  let value = non_negative_float.from_float_unsafe(1234.5678)
+  let value = checked_amount(1234.5678)
   list.each(
     [#(2, "1234.57"), #(3, "1234.568"), #(6, "1234.567800")],
     fn(test_case) {
@@ -405,13 +270,13 @@ pub fn to_fixed_string_formats_correctly_test() {
 pub fn to_fixed_string_precision_zero_test() {
   list.each([#(1234.5678, "1235"), #(0.0, "0")], fn(test_case) {
     let #(amount, expected) = test_case
-    let value = non_negative_float.from_float_unsafe(amount)
+    let value = checked_amount(amount)
     assert non_negative_float.to_fixed_string(value, 0) == Ok(expected)
   })
 }
 
 pub fn to_fixed_string_invalid_precision_test() {
-  let value = non_negative_float.from_float_unsafe(123.45)
+  let value = checked_amount(123.45)
   list.each([-1, 101], fn(precision) {
     let assert Error(InvalidPrecision) =
       non_negative_float.to_fixed_string(value, precision)
@@ -435,7 +300,7 @@ pub fn to_fixed_string_handles_large_values_at_all_supported_precisions_test() {
   ]
   |> list.each(fn(pair) {
     let #(raw, whole) = pair
-    let value = non_negative_float.from_float_unsafe(raw)
+    let value = checked_amount(raw)
 
     int.range(0, 101, Nil, fn(_, precision) {
       let expected = case precision {
@@ -451,31 +316,12 @@ pub fn to_fixed_string_handles_large_values_at_all_supported_precisions_test() {
 pub fn to_fixed_string_formats_zero_and_tiny_values_at_max_precision_test() {
   let expected = "0." <> string.repeat("0", 100)
   list.each([0.0, 1.0e-310], fn(amount) {
-    let value = non_negative_float.from_float_unsafe(amount)
+    let value = checked_amount(amount)
     assert non_negative_float.to_fixed_string(value, 100) == Ok(expected)
   })
 }
 
-// generators
-
-pub fn max_bounded_positive_float_generator(
-  min: PositiveFloat,
-) -> Generator(PositiveFloat) {
-  let max_float = positive_float.unwrap(positive_float.max)
-  let min_float = positive_float.unwrap(min)
-
-  min_float
-  |> qcheck.bounded_float(max_float)
-  |> qcheck.map(positive_float.from_float_unsafe)
-}
-
-fn max_bounded_non_negative_float_generator(
-  min: NonNegativeFloat,
-) -> Generator(NonNegativeFloat) {
-  let max_float = non_negative_float.unwrap(non_negative_float.max)
-  let min_float = non_negative_float.unwrap(min)
-
-  min_float
-  |> qcheck.bounded_float(max_float)
-  |> qcheck.map(non_negative_float.from_float_unsafe)
+fn checked_amount(value: Float) -> NonNegativeFloat {
+  let assert Ok(amount) = non_negative_float.new(value)
+  amount
 }

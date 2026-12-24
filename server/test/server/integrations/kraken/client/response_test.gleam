@@ -7,7 +7,7 @@ import server/integrations/kraken/client/response.{
   OtherRejection, RateLimited, SubscriptionRejected, TickerAcknowledged,
   TickerResponse, TickerWithoutPrice,
 }
-import shared/numbers/positive_float
+import server/support/rate_fixture
 
 pub fn decode_asset_only_instrument_updates_test() {
   [
@@ -212,7 +212,7 @@ pub fn decode_ticker_response_test() {
   assert json.parse(json_str, response.decoder())
     == Ok(TickerResponse(
       "BTC/USD",
-      positive_float.from_float_unsafe(84_393.1),
+      rate_fixture.rate(84_393.1),
       1_794_146_160_550,
     ))
 }
@@ -343,7 +343,7 @@ pub fn decode_ticker_update_test() {
   assert json.parse(json_str, response.decoder())
     == Ok(TickerResponse(
       "BTC/USD",
-      positive_float.from_float_unsafe(75_804.6),
+      rate_fixture.rate(75_804.6),
       1_794_146_160_550,
     ))
 }

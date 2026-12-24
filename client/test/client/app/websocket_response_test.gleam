@@ -8,6 +8,8 @@ import client/converter.{type Converter, Current, Failed, NotTracked, Waiting}
 import client/converter/amount_input.{type AmountInput}
 import client/converter/side.{type Side, Left, Right}
 import client/network/rates
+import client/support/amount_fixture
+import client/support/rate_fixture
 import client/ui/auto_resize_input.{type InputEvent, InputEvent}
 import gleam/json
 import gleam/list
@@ -17,7 +19,6 @@ import lustre/element
 import shared/client_log_level.{Warning}
 import shared/client_state.{ConverterState}
 import shared/currency.{Crypto, Fiat}
-import shared/numbers/non_negative_float
 import shared/numbers/positive_float.{type PositiveFloat}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
@@ -385,11 +386,11 @@ fn amount_input(target: Converter, side: Side) -> AmountInput {
 
 fn assert_parsed_amount(target: Converter, side: Side, expected: Float) -> Nil {
   assert amount_input.get_parsed(amount_input(target, side))
-    == Some(non_negative_float.from_float_unsafe(expected))
+    == Some(amount_fixture.amount(expected))
 }
 
 fn positive_rate(value: Float) -> PositiveFloat {
-  positive_float.from_float_unsafe(value)
+  rate_fixture.rate(value)
 }
 
 fn input_event(value: String) -> InputEvent {

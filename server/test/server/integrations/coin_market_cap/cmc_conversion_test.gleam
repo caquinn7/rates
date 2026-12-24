@@ -5,7 +5,7 @@ import gleam/option.{None, Some}
 import server/integrations/coin_market_cap/cmc_conversion.{
   CmcConversion, QuoteItem,
 }
-import shared/numbers/positive_float
+import server/support/rate_fixture
 
 pub fn decode_conversion_with_integer_amount_and_multiple_quotes_test() {
   let json =
@@ -36,19 +36,19 @@ pub fn decode_conversion_with_integer_amount_and_multiple_quotes_test() {
       id: 1,
       symbol: "BTC",
       name: "Bitcoin",
-      amount: positive_float.from_float_unsafe(1.0),
+      amount: rate_fixture.rate(1.0),
       quote: dict.from_list([
         #(
           "2",
           QuoteItem(
-            price: Some(positive_float.from_float_unsafe(100_000.0)),
+            price: Some(rate_fixture.rate(100_000.0)),
             last_updated: 1_727_470_620_000,
           ),
         ),
         #(
           "2781",
           QuoteItem(
-            price: Some(positive_float.from_float_unsafe(100_000.1)),
+            price: Some(rate_fixture.rate(100_000.1)),
             last_updated: 1_727_470_620_001,
           ),
         ),
@@ -78,7 +78,7 @@ pub fn decode_conversion_with_float_amount_test() {
   let result = json.parse(json, cmc_conversion.decoder())
 
   let assert Ok(CmcConversion(1, "BTC", "Bitcoin", amount, _)) = result
-  assert amount == positive_float.from_float_unsafe(1.1)
+  assert amount == rate_fixture.rate(1.1)
 }
 
 pub fn reject_missing_null_or_invalid_quote_timestamp_test() {

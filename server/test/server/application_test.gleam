@@ -37,6 +37,7 @@ import server/support/converter_websocket_fixture.{
 }
 import server/support/kraken_fixture
 import server/support/market_socket_fixture
+import server/support/rate_fixture
 import server/support/websocket_fixture
 import server/utils/logger.{type LogEntry}
 import server/utils/retry
@@ -194,7 +195,7 @@ pub fn worker_crash_recovers_feed_while_same_converter_receives_quotes_test() {
   assert process.receive(harness.feed_attempts, 40) == Error(Nil)
 
   // The same converter connection keeps receiving fresh Kraken quotes during recovery.
-  let expected_price = positive_float.from_float_unsafe(123.0)
+  let expected_price = rate_fixture.rate(123.0)
   let expected_rate = Some(expected_price)
   process.send(
     opened.control,
