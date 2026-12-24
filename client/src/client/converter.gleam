@@ -614,6 +614,8 @@ pub type Msg {
 pub type Effect {
   /// Schedule a delayed `AmountCommitDue` message for a side and edit revision.
   ScheduleAmountCommit(Side, Int)
+  /// Restore the active amount selection after rendering.
+  RestoreAmountSelection(Side)
   /// An amount edit was committed and the persisted state may need updating.
   AmountCommitted
   /// A rate update made the previously unparsed left amount available.
@@ -663,10 +665,11 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
           _,
           input_event,
         ))
-      #(converter, case changed {
+      let effects = case changed {
         True -> [AmountCommitted]
         False -> []
-      })
+      }
+      #(converter, selection_effects(converter, side, effects))
     }
 
     UserEnteredAmount(side, input_event) -> {
@@ -674,9 +677,12 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
       case amount_input.update_draft(amount, input_event) {
         Ok(#(amount, revision)) -> {
           let converter = map_amount_input(converter, side, fn(_) { amount })
-          #(Converter(..converter, last_edited: side), [
-            ScheduleAmountCommit(side, revision),
-          ])
+          #(
+            Converter(..converter, last_edited: side),
+            selection_effects(converter, side, [
+              ScheduleAmountCommit(side, revision),
+            ]),
+          )
         }
         Error(Nil) -> #(converter, [])
       }
@@ -779,6 +785,21 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
   }
 }
 
+fn selection_effects(
+  converter: Converter,
+  side: Side,
+  effects: List(Effect),
+) -> List(Effect) {
+  case
+    amount_input.get_edit_selection(
+      get_converter_input(converter, side).amount_input,
+    )
+  {
+    Some(_) -> list.append(effects, [RestoreAmountSelection(side)])
+    None -> effects
+  }
+}
+
 /// Renders both amount fields and currency selectors, the conversion indicator
 /// and the rate status message. Maps interactions to converter messages.
 pub fn view(converter: Converter) -> Element(Msg) {
@@ -806,7 +827,7 @@ fn conversion_input(converter: Converter, side: Side) -> Element(Msg) {
 
   html.span([attribute.class("flex flex-row items-center space-x-2")], [
     amount_input.view(
-      "amount-input-" <> converter.id <> "-" <> side.to_string(side),
+      get_amount_input_id(converter, side),
       target_input.amount_input,
       option.is_none(converter.rate),
       UserFocusedAmount(side, _),
@@ -878,4 +899,9 @@ fn rate_error_message(converter: Converter) -> Element(Msg) {
 
     _ -> element.none()
   }
+}
+
+/// Returns the DOM identifier of the amount input on the given side.
+pub fn get_amount_input_id(converter: Converter, side: Side) -> String {
+  "amount-input-" <> converter.id <> "-" <> side.to_string(side)
 }

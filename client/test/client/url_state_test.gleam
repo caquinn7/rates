@@ -1,3 +1,9 @@
+//// Tests how converter rows become URL state, when saving must wait for a
+//// calculated amount, and which parts of the URL and history are preserved.
+////
+//// `browser_fixture` uses `browser_fixture_ffi.mjs` to stub the current URL
+//// and `history.replaceState` so tests can inspect the result and count writes.
+
 import client/browser_fixture
 import client/converter.{type Converter}
 import client/converter/side.{Left, Right}

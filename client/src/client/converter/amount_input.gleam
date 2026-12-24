@@ -1,6 +1,6 @@
 import client/currency/formatting as currency_formatting
 import client/currency/parsing as currency_parsing
-import client/ui/auto_resize_input
+import client/ui/auto_resize_input.{type InputEvent, AutoResizeInput}
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/string
@@ -188,10 +188,7 @@ pub fn get_edit_draft(input: AmountInput) -> Option(String) {
 ///
 /// Advances the revision and maps the selection if the draft differs from the
 /// input event's text.
-pub fn with_started_edit(
-  input: AmountInput,
-  event: auto_resize_input.InputEvent,
-) -> AmountInput {
+pub fn with_started_edit(input: AmountInput, event: InputEvent) -> AmountInput {
   let draft = case input.entered_text, input.parsed {
     Some(text), _ -> text
     None, None -> input.display_text
@@ -217,7 +214,7 @@ pub fn with_started_edit(
 /// is no active session or the event text matches the current draft.
 pub fn update_draft(
   input: AmountInput,
-  event: auto_resize_input.InputEvent,
+  event: InputEvent,
 ) -> Result(#(AmountInput, Int), Nil) {
   case input.active_edit {
     Some(edit) if event.value == edit.draft -> Error(Nil)
@@ -324,7 +321,7 @@ fn editing_string(value: NonNegativeFloat) -> String {
 }
 
 fn selection_for_rewrite(
-  event: auto_resize_input.InputEvent,
+  event: InputEvent,
   text: String,
   revision: Int,
 ) -> Option(auto_resize_input.Selection) {
@@ -363,9 +360,9 @@ pub fn view(
   id: String,
   input: AmountInput,
   disabled: Bool,
-  on_focus: fn(auto_resize_input.InputEvent) -> msg,
-  on_change: fn(auto_resize_input.InputEvent) -> msg,
-  on_blur: fn(auto_resize_input.InputEvent) -> msg,
+  on_focus: fn(InputEvent) -> msg,
+  on_change: fn(InputEvent) -> msg,
+  on_blur: fn(InputEvent) -> msg,
 ) -> Element(msg) {
   let border_color =
     option.map(input.border_color, rate_change_color_to_css_var)
@@ -375,15 +372,15 @@ pub fn view(
     None -> #(input.display_text, None)
   }
 
-  auto_resize_input.element([
-    auto_resize_input.id(id),
-    auto_resize_input.value(value),
-    auto_resize_input.selection(selection),
-    auto_resize_input.min_width(184),
-    auto_resize_input.disabled(disabled),
-    auto_resize_input.border_color(border_color),
-    auto_resize_input.on_focus(on_focus),
-    auto_resize_input.on_change(on_change),
-    auto_resize_input.on_blur(on_blur),
-  ])
+  auto_resize_input.view(AutoResizeInput(
+    id:,
+    value:,
+    min_width: 184,
+    disabled:,
+    border_color:,
+    selection:,
+    on_focus:,
+    on_change:,
+    on_blur:,
+  ))
 }

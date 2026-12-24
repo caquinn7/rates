@@ -15,34 +15,23 @@ export function textContent(element) {
   return element.textContent;
 }
 
-export function getComputedStyleProperty(elem, propertyName) {
-  const styles = window.getComputedStyle(elem);
-  return styles[propertyName];
-}
-
-export function copyInputStyles(from_elem, to_elem) {
-  const styles = window.getComputedStyle(from_elem);
-  to_elem.style.fontFamily = styles.fontFamily;
-  to_elem.style.fontSize = styles.fontSize;
-  to_elem.style.fontWeight = styles.fontWeight;
-  to_elem.style.letterSpacing = styles.letterSpacing;
-  to_elem.style.lineHeight = styles.lineHeight;
-}
-
-export function offsetWidth(elem) {
-  return elem.offsetWidth;
-}
-
 export function focus(elem) {
   elem.focus();
 }
 
 export function setSelectionRange(elem, expectedValue, start, end) {
-  if (elem.getRootNode().activeElement === elem && elem.value === expectedValue) {
+  if (elem.getRootNode().activeElement === elem
+    && elem.value === expectedValue
+    && !elem.disabled) {
     elem.setSelectionRange(start, end);
   }
 }
 
 export function scrollIntoView(element) {
   element.scrollIntoView({ behavior: "instant", block: "center" });
+}
+
+export function getAttribute(elem, name) {
+  const value = elem.getAttribute(name);
+  return value === null ? new Error() : new Ok(value);
 }
