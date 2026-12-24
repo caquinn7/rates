@@ -22,6 +22,8 @@ pub opaque type AmountInput {
     entered_text: Option(String),
     /// Optional border color indicating a rate change.
     border_color: Option(RateChangeColor),
+    /// Identifies the most recent rate-change indicator shown on this input.
+    indicator_revision: Int,
     /// The current editing session, if one is active.
     active_edit: Option(AmountEditSession),
     /// Counter used to identify the current draft and invalidate stale commits.
@@ -56,6 +58,7 @@ pub fn new() -> AmountInput {
     parsed: None,
     entered_text: None,
     border_color: None,
+    indicator_revision: 0,
     active_edit: None,
     revision: 0,
   )
@@ -123,7 +126,16 @@ pub fn with_border_color(
   input: AmountInput,
   color: Option(RateChangeColor),
 ) -> AmountInput {
-  AmountInput(..input, border_color: color)
+  let revision = case color {
+    Some(_) -> input.indicator_revision + 1
+    None -> input.indicator_revision
+  }
+  AmountInput(..input, border_color: color, indicator_revision: revision)
+}
+
+/// Returns the revision of the most recently displayed rate-change indicator.
+pub fn get_indicator_revision(input: AmountInput) -> Int {
+  input.indicator_revision
 }
 
 /// Returns the full numeric amount when available.

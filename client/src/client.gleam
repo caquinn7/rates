@@ -3,6 +3,7 @@ import client/browser/element as browser_element
 import client/browser/event as browser_event
 import client/browser/window
 import client/converter.{type Converter}
+import client/converter/amount_input
 import client/converter/currency_selector
 import client/converter/side.{type Side, Left, Right}
 import client/logger
@@ -33,7 +34,7 @@ import shared/currency.{type Currency}
 import shared/page_data.{type PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/rates/rate_response.{RateResponse}
-import shared/subscriptions/subscription_id
+import shared/subscriptions/subscription_id.{type SubscriptionId}
 
 const converter_id_prefix = "converter"
 
@@ -45,7 +46,8 @@ const loading_indicator_delay_ms = 300
 /// Panics if the application cannot be initialized.
 pub fn main() -> Nil {
   let assert Ok(json_str) =
-    result.map(document.query_selector("#model"), browser_element.inner_text)
+    result.map(document.query_selector("#model"), browser_element.text_content)
+
   let assert Ok(page_data) = json.parse(json_str, page_data.decoder())
   logger.set_level(page_data.client_log_level)
 
@@ -97,8 +99,20 @@ pub fn model_with_converter(model: Model, converter: Converter) -> Model {
 
 /// Initializes the Lustre model, saves its converter state to the URL and
 /// returns effects to connect to the rate service and schedule the initial
-/// loading indicators.
+/// loading indicators. Panics if the catalog lacks a currency required by the
+/// default converter.
 pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
+  let ConverterState(from:, to:, ..) = client_state.default_converter
+  list.each([from, to], fn(id) {
+    let assert True =
+      list.any(flags.currencies, fn(currency) { currency.id == id })
+      as {
+        "currency catalog is missing default converter currency ID "
+        <> int.to_string(id)
+      }
+    Nil
+  })
+
   let model = model_from_page_data(flags)
 
   let #(model, loading_effects) =
@@ -160,8 +174,8 @@ pub type Msg {
   UserClickedInDocument(browser_event.Event)
   /// The currency search API returned matching currencies or a request error.
   ApiReturnedMatchedCurrencies(Result(List(Currency), rsvp.Error(String)))
-  /// The rate-change indicator reset is due for a converter ID and side.
-  AppScheduledRateChangeIndicatorReset(String, Side)
+  /// The reset is due for a converter ID, side and indicator revision.
+  AppScheduledRateChangeIndicatorReset(String, Side, Int)
   /// The loading indicator delay elapsed for a converter ID and request token.
   /// The indicator is shown only if the converter is still waiting for that rate.
   AppScheduledLoadingIndicator(String, Int)
@@ -194,8 +208,8 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     ApiReturnedMatchedCurrencies(Ok(matched_currencies)) ->
       merge_matched_currencies(model, matched_currencies)
 
-    AppScheduledRateChangeIndicatorReset(converter_id, side) ->
-      reset_rate_change_indicator(model, converter_id, side)
+    AppScheduledRateChangeIndicatorReset(converter_id, side, revision) ->
+      reset_rate_change_indicator(model, converter_id, side, revision)
 
     AppScheduledLoadingIndicator(converter_id, expected_token) ->
       show_loading_indicator(model, converter_id, expected_token)
@@ -251,23 +265,32 @@ fn handle_rate_event(
 
 fn handle_rate_update(
   model: Model,
-  sub_id: subscription_id.SubscriptionId,
+  sub_id: SubscriptionId,
   response: rate_response.RateResponse,
 ) -> #(Model, Effect(Msg)) {
   let RateResponse(from, to, rate, _source, _timestamp) = response
 
   case matching_converter(model, sub_id, RateRequest(from, to)) {
     Ok(converter) -> {
+      let side = side.opposite_side(converter.get_last_edited(converter))
+      let previous_revision = indicator_revision(converter, side)
       let #(model, app_effect) =
         update_converter(model, converter, converter.RateReceived(rate))
-      let reset_indicator_effect =
-        schedule_message(
-          AppScheduledRateChangeIndicatorReset(
-            converter.get_id(converter),
-            side.opposite_side(converter.get_last_edited(converter)),
-          ),
-          3000,
-        )
+      let assert Ok(updated) =
+        find_converter(model, converter.get_id(converter))
+      let revision = indicator_revision(updated, side)
+      let reset_indicator_effect = case revision != previous_revision {
+        True ->
+          schedule_message(
+            AppScheduledRateChangeIndicatorReset(
+              converter.get_id(converter),
+              side,
+              revision,
+            ),
+            3000,
+          )
+        False -> effect.none()
+      }
       #(model, effect.batch([reset_indicator_effect, app_effect]))
     }
     Error(_) -> #(model, effect.none())
@@ -473,13 +496,26 @@ fn reset_rate_change_indicator(
   model: Model,
   converter_id: String,
   side: Side,
+  revision: Int,
 ) -> #(Model, Effect(Msg)) {
   let model = case find_converter(model, converter_id) {
     Ok(converter) ->
-      model_with_converter(model, converter.with_glow_cleared(converter, side))
+      case indicator_revision(converter, side) == revision {
+        True ->
+          model_with_converter(
+            model,
+            converter.with_glow_cleared(converter, side),
+          )
+        False -> model
+      }
     Error(_) -> model
   }
   #(model, effect.none())
+}
+
+fn indicator_revision(converter: Converter, side: Side) -> Int {
+  converter.get_converter_input(converter, side).amount_input
+  |> amount_input.get_indicator_revision
 }
 
 fn show_loading_indicator(
@@ -539,7 +575,7 @@ fn schedule_loading_indicator(
 
 fn matching_converter(
   model: Model,
-  id: subscription_id.SubscriptionId,
+  id: SubscriptionId,
   request: RateRequest,
 ) -> Result(Converter, Nil) {
   use converter <- result.try(find_converter(
@@ -680,42 +716,6 @@ fn converter_row(
   show_add: Bool,
   show_delete: Bool,
 ) -> Element(Msg) {
-  let button = fn(color_class, icon, on_click) {
-    html.button(
-      [
-        attribute.class(color_class),
-        attribute.class("btn btn-circle"),
-        event.on_click(on_click),
-      ],
-      [icon],
-    )
-  }
-
-  let converter_elem =
-    converter
-    |> converter.view
-    |> element.map(ConverterMessage(converter.get_id(converter), _))
-
-  let left_column = case show_add {
-    False -> element.none()
-    True ->
-      html.div([attribute.class("w-12 flex justify-center")], [
-        button("btn-info", icons.plus(), UserClickedAddConverter),
-      ])
-  }
-
-  let right_column = case show_delete {
-    True ->
-      html.div([attribute.class("w-12 flex justify-center")], [
-        button(
-          "btn-warning",
-          icons.x(),
-          UserClickedDeleteConverter(converter.get_id(converter)),
-        ),
-      ])
-    False -> element.none()
-  }
-
   html.div(
     [
       attribute.class(
@@ -727,7 +727,7 @@ fn converter_row(
         [
           attribute.class("col-start-1 row-start-2 md:row-start-1"),
         ],
-        [left_column],
+        [left_column(show_add)],
       ),
       html.div(
         [
@@ -735,14 +735,55 @@ fn converter_row(
             "col-span-3 col-start-1 row-start-1 min-w-0 md:col-span-1 md:col-start-2",
           ),
         ],
-        [converter_elem],
+        [converter_elem(converter)],
       ),
       html.div(
         [
           attribute.class("col-start-3 row-start-2 md:row-start-1"),
         ],
-        [right_column],
+        [right_column(show_delete, converter)],
       ),
     ],
+  )
+}
+
+fn converter_elem(converter: Converter) -> Element(Msg) {
+  converter
+  |> converter.view
+  |> element.map(ConverterMessage(converter.get_id(converter), _))
+}
+
+fn left_column(show_add: Bool) -> Element(Msg) {
+  case show_add {
+    True ->
+      html.div([attribute.class("w-12 flex justify-center")], [
+        button("btn-info", icons.plus(), UserClickedAddConverter),
+      ])
+    False -> element.none()
+  }
+}
+
+fn right_column(show_delete: Bool, converter: Converter) -> Element(Msg) {
+  case show_delete {
+    True ->
+      html.div([attribute.class("w-12 flex justify-center")], [
+        button(
+          "btn-warning",
+          icons.x(),
+          UserClickedDeleteConverter(converter.get_id(converter)),
+        ),
+      ])
+    False -> element.none()
+  }
+}
+
+fn button(color_class: String, icon: Element(a), on_click: a) -> Element(a) {
+  html.button(
+    [
+      attribute.class(color_class),
+      attribute.class("btn btn-circle"),
+      event.on_click(on_click),
+    ],
+    [icon],
   )
 }

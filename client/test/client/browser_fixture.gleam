@@ -2,6 +2,7 @@
 //// Call the fixture helpers inside the callback passed to `with_browser`.
 
 import client/browser/websocket.{type WebSocket}
+import gleam/javascript/promise.{type Promise}
 
 /// Runs a synchronous test with isolated `window`, `document`, `history`, and
 /// `WebSocket` stubs. Restores the previous globals when `run` returns or throws.
@@ -12,6 +13,10 @@ pub fn with_browser(run: fn() -> Nil) -> Nil
 /// when it is absent.
 @external(javascript, "./browser_fixture_ffi.mjs", "encodedState")
 pub fn encoded_state() -> String
+
+/// Returns the current page URL.
+@external(javascript, "./browser_fixture_ffi.mjs", "pageUrl")
+pub fn page_url() -> String
 
 /// Returns the number of `history.replaceState` calls in the current scope.
 @external(javascript, "./browser_fixture_ffi.mjs", "urlWriteCount")
@@ -40,6 +45,11 @@ pub fn record_message(message: msg) -> Nil
 /// The result's message type must match the type passed to `record_message`.
 @external(javascript, "./browser_fixture_ffi.mjs", "takeMessages")
 pub fn take_messages() -> List(msg)
+
+/// Captures the message of a Gleam panic or let assertion, rethrowing other
+/// JavaScript errors.
+@external(javascript, "./browser_fixture_ffi.mjs", "capturePanic")
+pub fn capture_panic(run: fn() -> a) -> Result(String, Nil)
 
 /// Returns recorded outgoing WebSocket messages in send order without clearing them.
 @external(javascript, "./browser_fixture_ffi.mjs", "sentMessages")
@@ -77,3 +87,29 @@ pub fn pending_timer_count() -> Int
 /// Use `take_messages` afterward to retrieve any messages queued by the callbacks.
 @external(javascript, "./browser_fixture_ffi.mjs", "advanceTime")
 pub fn advance_time(milliseconds: Int) -> Nil
+
+/// Sets the random value used by subsequent calls to `float.random`.
+/// The original function is restored when the browser scope ends.
+@external(javascript, "./browser_fixture_ffi.mjs", "setRandom")
+pub fn set_random(value: Float) -> Nil
+
+/// Runs an asynchronous test with isolated browser globals and deferred fetches.
+@external(javascript, "./browser_fixture_ffi.mjs", "withBrowserAsync")
+pub fn with_browser_async(run: fn() -> Promise(Nil)) -> Promise(Nil)
+
+/// Returns request IDs, methods, and URLs in dispatch order.
+@external(javascript, "./browser_fixture_ffi.mjs", "requests")
+pub fn requests() -> List(#(Int, String, String))
+
+/// Completes a pending HTTP request with a response.
+@external(javascript, "./browser_fixture_ffi.mjs", "completeRequest")
+pub fn complete_request(
+  id: Int,
+  status: Int,
+  content_type: String,
+  body: String,
+) -> Nil
+
+/// Rejects a pending HTTP request as a network failure.
+@external(javascript, "./browser_fixture_ffi.mjs", "rejectRequest")
+pub fn reject_request(id: Int) -> Nil

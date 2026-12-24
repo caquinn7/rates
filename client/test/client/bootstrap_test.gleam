@@ -2,7 +2,9 @@ import client.{
   type Model, type Msg, FromRates, UserClickedAddConverter,
   UserClickedDeleteConverter,
 }
-import client/browser/websocket.{OnClose, OnTextMessage}
+import client/browser/websocket.{
+  InvalidUrl, OnClose, OnTextMessage, SocketInitFailed,
+}
 import client/browser_fixture
 import client/converter.{Current, Failed, NotTracked, Waiting}
 import client/converter/amount_input
@@ -11,10 +13,13 @@ import client/network/rates
 import client/ui/auto_resize_input.{InputEvent}
 import client/url_state
 import gleam/dynamic
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import lustre/dev/query
+import lustre/dev/simulate
 import lustre/effect.{type Effect}
 import lustre/element
 import shared/client_log_level.{Warning}
@@ -26,10 +31,111 @@ import shared/page_data.{type PageData, PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/rates/rate_response.{type RateResponse, Kraken, RateResponse}
 import shared/subscriptions/subscription_id
-import shared/websocket_request.{Subscribe}
+import shared/subscriptions/subscription_request.{SubscriptionRequest}
+import shared/websocket_request.{Subscribe, Unsubscribe}
 import shared/websocket_response.{
   type WebsocketResponse, RateUnavailable, SubscriptionFailed,
   SubscriptionUpdate,
+}
+
+pub fn startup_requires_both_default_converter_currencies_test() {
+  let default = client_state.default_converter
+  let cases = [
+    #(default.from, ConverterState(1027, 2781, 10.0)),
+    #(default.to, ConverterState(1, 1027, 10.0)),
+  ]
+
+  list.each(cases, fn(example) {
+    let #(missing_id, valid_converter) = example
+    use <- browser_fixture.with_browser
+    let data = page_data()
+    let currencies =
+      list.filter(data.currencies, fn(currency) { currency.id != missing_id })
+
+    // Both the startup fallback and adding a row need the default pair,
+    // even when a saved converter can be constructed from the catalog.
+    list.each([default, valid_converter], fn(converter_state) {
+      let seed = PageData(..data, currencies:, converters: [converter_state])
+
+      assert browser_fixture.capture_panic(fn() { client.init(seed) })
+        == Ok(
+          "currency catalog is missing default converter currency ID "
+          <> int.to_string(missing_id),
+        )
+      assert browser_fixture.url_write_count() == 0
+      assert browser_fixture.socket_urls() == []
+      assert browser_fixture.pending_timer_count() == 0
+    })
+  })
+}
+
+pub fn startup_invalid_resolved_url_reaches_application_update_test() {
+  use <- browser_fixture.with_browser
+  browser_fixture.set_page_url("ftp://rates.test/")
+  let #(initial, effects) = client.init(PageData(..page_data(), converters: []))
+  perform(effects)
+
+  assert rates.get_status(initial.rate_connection) == rates.Connecting
+  assert browser_fixture.socket_urls() == []
+  let assert [message] = browser_fixture.take_messages()
+  assert message
+    == FromRates(
+      rates.FromWebSocket(InvalidUrl("Unsupported WebSocket URL protocol: ftp:")),
+    )
+  assert browser_fixture.capture_panic(fn() { client.update(initial, message) })
+    == Ok(
+      "invalid url used to open websocket: Unsupported WebSocket URL protocol: ftp:",
+    )
+  assert browser_fixture.pending_timer_count() == 0
+}
+
+pub fn startup_socket_constructor_failure_reaches_application_update_test() {
+  use <- browser_fixture.with_browser
+  browser_fixture.set_socket_constructor_error(
+    "SecurityError",
+    "Socket blocked",
+  )
+  let #(initial, effects) = client.init(PageData(..page_data(), converters: []))
+  perform(effects)
+
+  assert rates.get_status(initial.rate_connection) == rates.Connecting
+  assert browser_fixture.socket_urls() == []
+  let assert [message] = browser_fixture.take_messages()
+  assert message
+    == FromRates(
+      rates.FromWebSocket(SocketInitFailed("SecurityError: Socket blocked")),
+    )
+  assert browser_fixture.capture_panic(fn() { client.update(initial, message) })
+    == Ok("websocket initialization failed: SecurityError: Socket blocked")
+  assert browser_fixture.pending_timer_count() == 0
+}
+
+pub fn reconnect_socket_constructor_failure_reaches_application_update_test() {
+  use <- browser_fixture.with_browser
+  browser_fixture.set_random(0.5)
+  let initial = start_empty_client()
+  let disconnected = close_and_deliver(initial)
+  browser_fixture.set_socket_constructor_error(
+    "SecurityError",
+    "Socket blocked",
+  )
+  browser_fixture.advance_time(1000)
+  let assert [retry] = browser_fixture.take_messages()
+  assert retry == FromRates(rates.ReconnectDue)
+  let reconnecting = update(disconnected, retry)
+
+  assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
+  assert browser_fixture.socket_urls() == ["https://rates.test/ws/converter"]
+  let assert [failure] = browser_fixture.take_messages()
+  assert failure
+    == FromRates(
+      rates.FromWebSocket(SocketInitFailed("SecurityError: Socket blocked")),
+    )
+  assert browser_fixture.capture_panic(fn() {
+      client.update(reconnecting, failure)
+    })
+    == Ok("websocket initialization failed: SecurityError: Socket blocked")
+  assert browser_fixture.pending_timer_count() == 0
 }
 
 pub fn startup_preserves_rows_url_and_delayed_loading_test() {
@@ -67,6 +173,98 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
     == [Waiting(1, True), Waiting(2, True), Waiting(3, True)]
   assert has_spinner(visible)
   assert saved_state() == ClientState(data.converters)
+}
+
+pub fn startup_single_row_controls_and_add_click_test() {
+  use <- browser_fixture.with_browser
+  let data =
+    PageData(..page_data(), converters: [
+      ConverterState(9999, 2781, 1.0),
+      ConverterState(1, 2781, 10.0),
+      ConverterState(1, 9999, 1.0),
+    ])
+  let #(initial, _) = client.init(data)
+  assert_row_controls(initial, [#("converter-2", 1, 0)])
+
+  let added = click_control(initial, "btn-info")
+  assert_row_controls(added, [#("converter-2", 0, 1), #("converter-4", 1, 1)])
+  assert list.map(added.converters, converter.get_rate_status)
+    == [Waiting(1, False), Waiting(2, False)]
+}
+
+pub fn startup_multiple_row_controls_and_delete_clicks_test() {
+  use <- browser_fixture.with_browser
+  let data =
+    PageData(..page_data(), converters: [
+      ConverterState(1, 2781, 10.0),
+      ConverterState(9999, 2781, 1.0),
+      ConverterState(1027, 2781, 20.0),
+      ConverterState(1, 2781, 30.0),
+      ConverterState(1, 9999, 1.0),
+    ])
+  let #(initial, _) = client.init(data)
+  assert_row_controls(initial, [
+    #("converter-1", 0, 1),
+    #("converter-3", 0, 1),
+    #("converter-4", 1, 1),
+  ])
+
+  let after_first = click_control(initial, "btn-warning")
+  assert_row_controls(after_first, [
+    #("converter-3", 0, 1),
+    #("converter-4", 1, 1),
+  ])
+  let after_next = click_control(after_first, "btn-warning")
+  assert_row_controls(after_next, [#("converter-4", 1, 0)])
+  assert list.map(after_next.converters, converter.get_rate_status)
+    == [Waiting(3, False)]
+}
+
+// Inspect each real rendered row, including which converter it contains.
+fn assert_row_controls(model: Model, expected: List(#(String, Int, Int))) {
+  let rows = converter_rows(model)
+  assert list.length(rows) == list.length(expected)
+
+  rows
+  |> list.zip(expected)
+  |> list.each(fn(pair) {
+    let #(row, #(id, adds, deletes)) = pair
+    assert list.length(query.find_all(
+        row,
+        query.element(query.id("rate-indicator-" <> id)),
+      ))
+      == 1
+    assert list.length(query.find_all(
+        row,
+        query.element(query.class("btn-info")),
+      ))
+      == adds
+    assert list.length(query.find_all(
+        row,
+        query.element(query.class("btn-warning")),
+      ))
+      == deletes
+  })
+}
+
+fn converter_rows(model: Model) -> List(element.Element(Msg)) {
+  client.view(model)
+  |> query.find_all(query.child(
+    of: query.element(query.class("converters")),
+    matching: query.tag("div"),
+  ))
+}
+
+// Click the first matching control in the full application view.
+fn click_control(model: Model, class: String) -> Model {
+  simulate.application(
+    init: fn(model) { #(model, effect.none()) },
+    update: client.update,
+    view: client.view,
+  )
+  |> simulate.start(model)
+  |> simulate.click(query.element(query.class(class)))
+  |> simulate.model
 }
 
 pub fn startup_quotes_settle_rows_independently_test() {
@@ -142,6 +340,111 @@ pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test(
   assert saved_state() == ClientState(data.converters)
 }
 
+pub fn reconnect_jitter_and_rounding_control_the_first_retry_test() {
+  // Math.random is in [0, 1); rounding can still produce the upper bound.
+  list.each(
+    [#(0.0, 750), #(0.0009, 750), #(0.001, 751), #(0.999999, 1250)],
+    fn(example) {
+      let #(random, delay) = example
+      use <- browser_fixture.with_browser
+      browser_fixture.set_random(random)
+      let initial = start_empty_client()
+      let disconnected = close_and_deliver(initial)
+      let _ = expect_retry(disconnected, delay, 1)
+      Nil
+    },
+  )
+}
+
+pub fn reconnect_backoff_caps_and_resets_after_open_test() {
+  use <- browser_fixture.with_browser
+  browser_fixture.set_random(0.5)
+  let initial = start_empty_client()
+
+  // Each failed socket doubles the base delay until it reaches 30 seconds.
+  // Continue past 32 attempts to exercise the cap over a prolonged outage.
+  let after_failures =
+    int.range(1, 34, initial, fn(model, attempt) {
+      let disconnected = close_and_deliver(model)
+      let delay = case attempt {
+        1 -> 1000
+        2 -> 2000
+        3 -> 4000
+        4 -> 8000
+        5 -> 16_000
+        _ -> 30_000
+      }
+      expect_retry(disconnected, delay, attempt)
+    })
+
+  browser_fixture.open_socket()
+  let connected = deliver_messages(after_failures)
+  assert rates.get_status(connected.rate_connection) == rates.Connected
+  let disconnected = close_and_deliver(connected)
+  let _ = expect_retry(disconnected, 1000, 1)
+  Nil
+}
+
+pub fn capped_reconnect_delay_includes_jitter_test() {
+  list.each([#(0.0, 22_500), #(0.999999, 37_500)], fn(example) {
+    let #(random, capped_delay) = example
+    use <- browser_fixture.with_browser
+    browser_fixture.set_random(random)
+    let initial = start_empty_client()
+    let capped =
+      int.range(1, 6, initial, fn(model, attempt) {
+        let disconnected = close_and_deliver(model)
+        // The first five delays at the two jitter extremes.
+        let delay = case random, attempt {
+          0.0, 1 -> 750
+          0.0, 2 -> 1500
+          0.0, 3 -> 3000
+          0.0, 4 -> 6000
+          0.0, _ -> 12_000
+          _, 1 -> 1250
+          _, 2 -> 2500
+          _, 3 -> 5000
+          _, 4 -> 10_000
+          _, _ -> 20_000
+        }
+        expect_retry(disconnected, delay, attempt)
+      })
+    let disconnected = close_and_deliver(capped)
+    let _ = expect_retry(disconnected, capped_delay, 6)
+    Nil
+  })
+}
+
+fn start_empty_client() -> Model {
+  let #(model, effects) = client.init(PageData(..page_data(), converters: []))
+  perform(effects)
+  assert list.length(browser_fixture.socket_urls()) == 1
+  model
+}
+
+fn close_and_deliver(model: Model) -> Model {
+  browser_fixture.close_socket(1001)
+  let disconnected = deliver_messages(model)
+  assert browser_fixture.pending_timer_count() == 1
+  disconnected
+}
+
+fn expect_retry(model: Model, delay: Int, attempt: Int) -> Model {
+  let socket_count = list.length(browser_fixture.socket_urls())
+  browser_fixture.advance_time(delay - 1)
+  assert browser_fixture.take_messages() == []
+  assert list.length(browser_fixture.socket_urls()) == socket_count
+  browser_fixture.advance_time(1)
+  let messages = browser_fixture.take_messages()
+  assert messages == [FromRates(rates.ReconnectDue)]
+  let retried = list.fold(messages, model, update)
+  assert rates.get_status(retried.rate_connection)
+    == rates.Reconnecting(attempt)
+  assert list.length(browser_fixture.socket_urls()) == socket_count + 1
+  assert browser_fixture.pending_timer_count() == 0
+  retried
+}
+
 pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_test() {
   use <- browser_fixture.with_browser
   let #(initial, effects) = client.init(page_data())
@@ -199,6 +502,61 @@ pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_tes
       #("converter-4", RateRequest(1, 2781)),
     ]
   assert saved_state() == expected_state
+}
+
+pub fn connected_currency_changes_subscribe_only_the_changed_converter_test() {
+  list.each([Left, Right], fn(side) {
+    use <- browser_fixture.with_browser
+    let connected = two_current_converters()
+    let assert [unchanged, _] = connected.converters
+    let before = browser_fixture.sent_messages()
+    let ethereum = Crypto(1027, "Ethereum", "ETH", Some(2))
+
+    let changed =
+      connected
+      |> update(client.ConverterMessage(
+        "converter-2",
+        converter.UserClickedCurrencySelector(side),
+      ))
+      |> update(client.ConverterMessage(
+        "converter-2",
+        converter.UserSelectedCurrency(side, ethereum),
+      ))
+
+    let assert [still_unchanged, target] = changed.converters
+    assert still_unchanged == unchanged
+    assert converter.get_selected_currency_id(target, side) == 1027
+    let request = case side {
+      Left -> RateRequest(1027, 2781)
+      Right -> RateRequest(1, 1027)
+    }
+    let assert [message] =
+      list.drop(browser_fixture.sent_messages(), list.length(before))
+    assert json.parse(message, websocket_request.decoder())
+      == Ok(
+        Subscribe([
+          SubscriptionRequest(
+            subscription_id.from_string_unsafe("converter-2"),
+            request,
+          ),
+        ]),
+      )
+  })
+}
+
+pub fn connected_deletion_unsubscribes_only_the_deleted_converter_test() {
+  use <- browser_fixture.with_browser
+  let connected = two_current_converters()
+  let assert [unchanged, _] = connected.converters
+  let before = browser_fixture.sent_messages()
+
+  let deleted = update(connected, UserClickedDeleteConverter("converter-2"))
+
+  assert deleted.converters == [unchanged]
+  let assert [message] =
+    list.drop(browser_fixture.sent_messages(), list.length(before))
+  assert json.parse(message, websocket_request.decoder())
+    == Ok(Unsubscribe(subscription_id.from_string_unsafe("converter-2")))
 }
 
 pub fn connection_failure_before_first_quote_recovers_without_losing_state_test() {
@@ -337,8 +695,7 @@ pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
   browser_fixture.advance_time(1)
   assert browser_fixture.take_messages()
     == [
-      client.AppScheduledRateChangeIndicatorReset("converter-1", Right),
-      client.AppScheduledRateChangeIndicatorReset("converter-1", Right),
+      client.AppScheduledRateChangeIndicatorReset("converter-1", Right, 1),
     ]
 }
 
@@ -504,6 +861,142 @@ pub fn deleted_converter_amount_timer_cannot_commit_replacement_edit_test() {
   assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
+pub fn overlapping_rate_updates_keep_the_new_indicator_until_its_own_timer_test() {
+  use <- browser_fixture.with_browser
+  let initial = two_current_converters()
+  browser_fixture.advance_time(2900)
+  let id = subscription_id.from_string_unsafe("converter-1")
+  let changed =
+    receive_response(
+      initial,
+      SubscriptionUpdate(id, quote(1, 2781, Some(rate(3.0)))),
+    )
+  let assert [target, _] = changed.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == Some(amount_input.Increased)
+
+  // The initial quote's timer must not clear the more recent indication.
+  browser_fixture.advance_time(100)
+  let after_old_timer = deliver_messages(changed)
+  let assert [target, other] = after_old_timer.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == Some(amount_input.Increased)
+  assert amount_input.get_border_color(
+      converter.get_converter_input(other, Right).amount_input,
+    )
+    == None
+
+  browser_fixture.advance_time(2899)
+  assert browser_fixture.take_messages() == []
+  browser_fixture.advance_time(1)
+  let settled = deliver_messages(after_old_timer)
+  let assert [target, _] = settled.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == None
+}
+
+pub fn unchanged_rate_refreshes_the_indicator_for_its_full_duration_test() {
+  use <- browser_fixture.with_browser
+  let initial = two_current_converters()
+  browser_fixture.advance_time(2900)
+  let id = subscription_id.from_string_unsafe("converter-1")
+  let refreshed =
+    receive_response(
+      initial,
+      SubscriptionUpdate(id, quote(1, 2781, Some(rate(2.0)))),
+    )
+  browser_fixture.advance_time(100)
+  let after_old_timer = deliver_messages(refreshed)
+  let assert [target, _] = after_old_timer.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == Some(amount_input.NoChange)
+  browser_fixture.advance_time(2900)
+  let settled = deliver_messages(after_old_timer)
+  let assert [target, _] = settled.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == None
+}
+
+pub fn rate_received_during_pending_edit_does_not_extend_existing_indicator_test() {
+  use <- browser_fixture.with_browser
+  let initial = two_current_converters()
+  browser_fixture.advance_time(2900)
+  let pending =
+    initial
+    |> update(client.ConverterMessage(
+      "converter-1",
+      converter.UserFocusedAmount(Left, InputEvent("10", 2, 2)),
+    ))
+    |> update(client.ConverterMessage(
+      "converter-1",
+      converter.UserEnteredAmount(Left, InputEvent("11", 2, 2)),
+    ))
+  let id = subscription_id.from_string_unsafe("converter-1")
+  let received =
+    receive_response(
+      pending,
+      SubscriptionUpdate(id, quote(1, 2781, Some(rate(3.0)))),
+    )
+  let assert [target, _] = received.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == Some(amount_input.NoChange)
+  browser_fixture.advance_time(100)
+  let after_old_timer = deliver_messages(received)
+  let assert [target, _] = after_old_timer.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == None
+}
+
+pub fn indicator_timers_are_independent_for_each_side_test() {
+  use <- browser_fixture.with_browser
+  let initial = two_current_converters()
+  browser_fixture.advance_time(2900)
+  let assert [target, _] = initial.converters
+  let switched =
+    client.model_with_converter(
+      initial,
+      converter.with_amount(target, Right, "20"),
+    )
+  let id = subscription_id.from_string_unsafe("converter-1")
+  let received =
+    receive_response(
+      switched,
+      SubscriptionUpdate(id, quote(1, 2781, Some(rate(3.0)))),
+    )
+  browser_fixture.advance_time(100)
+  let after_old_timer = deliver_messages(received)
+  let assert [target, _] = after_old_timer.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Right).amount_input,
+    )
+    == None
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Left).amount_input,
+    )
+    == Some(amount_input.Increased)
+  browser_fixture.advance_time(2900)
+  let settled = deliver_messages(after_old_timer)
+  let assert [target, _] = settled.converters
+  assert amount_input.get_border_color(
+      converter.get_converter_input(target, Left).amount_input,
+    )
+    == None
+}
+
 pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test() {
   use <- browser_fixture.with_browser
   let original = two_current_converters()
@@ -539,7 +1032,7 @@ pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test(
   let messages = browser_fixture.take_messages()
   assert list.contains(
     messages,
-    client.AppScheduledRateChangeIndicatorReset("converter-2", Right),
+    client.AppScheduledRateChangeIndicatorReset("converter-2", Right, 1),
   )
   let after_old_reset = list.fold(messages, replacement, update)
   let assert [_, still_glowing] = after_old_reset.converters
