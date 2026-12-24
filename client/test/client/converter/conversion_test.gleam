@@ -5,18 +5,18 @@ import client/converter/amount_input.{Decreased, Increased, NoChange}
 import client/converter/currency_selector
 import client/converter/side.{Left, Right}
 import client/currency/formatting as currency_formatting
+import client/support/amount_fixture
 import client/support/converter_fixture.{empty_converter}
+import client/support/rate_fixture
 import gleam/list
 import gleam/option.{None, Some}
-import shared/numbers/non_negative_float
-import shared/numbers/positive_float
 
 pub fn with_rate_calculates_right_side_when_left_edited_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Left, "100")
 
-  let rate = Some(positive_float.from_float_unsafe(2.5))
+  let rate = Some(rate_fixture.rate(2.5))
   let result = converter.with_rate(target, rate)
 
   // Left side should remain unchanged (user input preserved)
@@ -27,13 +27,13 @@ pub fn with_rate_calculates_right_side_when_left_edited_test() {
   assert amount_input.get_parsed(
       converter.get_converter_input(result, Left).amount_input,
     )
-    == Some(non_negative_float.from_float_unsafe(100.0))
+    == Some(amount_fixture.amount(100.0))
 
   // Right side should be calculated: 100 * 2.5 = 250
   let right_input = converter.get_converter_input(result, Right)
   assert amount_input.get_display_text(right_input.amount_input) == "250"
   assert amount_input.get_parsed(right_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(250.0))
+    == Some(amount_fixture.amount(250.0))
 
   // Rate should be updated
   assert converter.get_rate(result) == rate
@@ -47,7 +47,7 @@ pub fn with_rate_calculates_left_side_when_right_edited_test() {
     empty_converter()
     |> converter.with_amount(Right, "500")
 
-  let rate = Some(positive_float.from_float_unsafe(4.0))
+  let rate = Some(rate_fixture.rate(4.0))
   let result = converter.with_rate(target, rate)
 
   // Right side should remain unchanged (user input preserved)
@@ -58,13 +58,13 @@ pub fn with_rate_calculates_left_side_when_right_edited_test() {
   assert amount_input.get_parsed(
       converter.get_converter_input(result, Right).amount_input,
     )
-    == Some(non_negative_float.from_float_unsafe(500.0))
+    == Some(amount_fixture.amount(500.0))
 
   // Left side should be calculated: 500 / 4.0 = 125
   let left_input = converter.get_converter_input(result, Left)
   assert amount_input.get_display_text(left_input.amount_input) == "125"
   assert amount_input.get_parsed(left_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(125.0))
+    == Some(amount_fixture.amount(125.0))
 
   // Rate should be updated
   assert converter.get_rate(result) == rate
@@ -78,7 +78,7 @@ pub fn with_rate_no_conversion_when_no_parsed_amount_test() {
     empty_converter()
     |> converter.with_amount(Left, "invalid")
 
-  let rate = Some(positive_float.from_float_unsafe(2.5))
+  let rate = Some(rate_fixture.rate(2.5))
   let result = converter.with_rate(target, rate)
 
   // Neither side should be recalculated since there's no valid parsed amount
@@ -111,7 +111,7 @@ pub fn with_rate_handles_none_rate_when_left_side_is_last_edited_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(1.0)))
 
   let result = converter.with_rate(target, None)
 
@@ -121,7 +121,7 @@ pub fn with_rate_handles_none_rate_when_left_side_is_last_edited_test() {
 
   assert amount_input.get_display_text(left_amount_input) == "100"
   assert amount_input.get_parsed(left_amount_input)
-    == Some(non_negative_float.from_float_unsafe(100.0))
+    == Some(amount_fixture.amount(100.0))
 
   // Right side should show "price not tracked" when rate is None
   let right_amount_input =
@@ -142,7 +142,7 @@ pub fn with_rate_handles_none_rate_when_right_side_is_last_edited_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Right, "250")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(1.0)))
 
   let result = converter.with_rate(target, None)
 
@@ -152,7 +152,7 @@ pub fn with_rate_handles_none_rate_when_right_side_is_last_edited_test() {
 
   assert amount_input.get_display_text(right_amount_input) == "250"
   assert amount_input.get_parsed(right_amount_input)
-    == Some(non_negative_float.from_float_unsafe(250.0))
+    == Some(amount_fixture.amount(250.0))
 
   // Left side should show "price not tracked" when rate is None
   let left_amount_input =
@@ -175,7 +175,7 @@ pub fn with_rate_transitions_from_none_to_some_test() {
     |> converter.with_rate(None)
 
   // Transition to valid rate
-  let rate = Some(positive_float.from_float_unsafe(3.0))
+  let rate = Some(rate_fixture.rate(3.0))
   let result = converter.with_rate(target, rate)
 
   // Left side should remain unchanged
@@ -184,7 +184,7 @@ pub fn with_rate_transitions_from_none_to_some_test() {
 
   assert amount_input.get_display_text(left_amount_input) == "100"
   assert amount_input.get_parsed(left_amount_input)
-    == Some(non_negative_float.from_float_unsafe(100.0))
+    == Some(amount_fixture.amount(100.0))
 
   // Right side should now have converted value: 100 * 3.0 = 300
   let right_amount_input =
@@ -192,7 +192,7 @@ pub fn with_rate_transitions_from_none_to_some_test() {
 
   assert amount_input.get_display_text(right_amount_input) == "300"
   assert amount_input.get_parsed(right_amount_input)
-    == Some(non_negative_float.from_float_unsafe(300.0))
+    == Some(amount_fixture.amount(300.0))
 
   // Rate should be updated
   assert converter.get_rate(result) == rate
@@ -203,7 +203,7 @@ pub fn with_rate_sets_border_color_to_none_when_no_parsed_amount_test() {
     empty_converter()
     |> converter.with_amount(Left, "invalid")
 
-  let rate = Some(positive_float.from_float_unsafe(2.5))
+  let rate = Some(rate_fixture.rate(2.5))
   let result = converter.with_rate(target, rate)
 
   // Right side should not glow when there's no conversion
@@ -232,7 +232,7 @@ pub fn with_rate_sets_right_border_color_to_some_when_left_side_edited_test() {
     empty_converter()
     |> converter.with_amount(Left, "50")
 
-  let rate = Some(positive_float.from_float_unsafe(3.0))
+  let rate = Some(rate_fixture.rate(3.0))
   let result = converter.with_rate(target, rate)
 
   // Right side should glow
@@ -252,7 +252,7 @@ pub fn with_rate_sets_left_border_color_to_some_when_right_side_edited_test() {
     empty_converter()
     |> converter.with_amount(Right, "200")
 
-  let rate = Some(positive_float.from_float_unsafe(5.0))
+  let rate = Some(rate_fixture.rate(5.0))
   let result = converter.with_rate(target, rate)
 
   // Left side should glow
@@ -273,10 +273,9 @@ pub fn with_rate_border_color_returns_no_change_when_rates_equal_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
 
-  let result =
-    converter.with_rate(target, Some(positive_float.from_float_unsafe(2.0)))
+  let result = converter.with_rate(target, Some(rate_fixture.rate(2.0)))
   assert amount_input.get_border_color(
       converter.get_converter_input(result, Right).amount_input,
     )
@@ -287,10 +286,9 @@ pub fn with_rate_border_color_returns_increased_when_rate_increases_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
 
-  let result =
-    converter.with_rate(target, Some(positive_float.from_float_unsafe(3.0)))
+  let result = converter.with_rate(target, Some(rate_fixture.rate(3.0)))
   assert amount_input.get_border_color(
       converter.get_converter_input(result, Right).amount_input,
     )
@@ -301,10 +299,9 @@ pub fn with_rate_border_color_returns_decreased_when_rate_decreases_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(3.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(3.0)))
 
-  let result =
-    converter.with_rate(target, Some(positive_float.from_float_unsafe(2.0)))
+  let result = converter.with_rate(target, Some(rate_fixture.rate(2.0)))
   assert amount_input.get_border_color(
       converter.get_converter_input(result, Right).amount_input,
     )
@@ -317,8 +314,7 @@ pub fn with_rate_border_color_returns_no_change_when_no_previous_rate_test() {
     |> converter.with_amount(Left, "100")
     |> converter.with_rate(None)
 
-  let result =
-    converter.with_rate(target, Some(positive_float.from_float_unsafe(2.0)))
+  let result = converter.with_rate(target, Some(rate_fixture.rate(2.0)))
   assert amount_input.get_border_color(
       converter.get_converter_input(result, Right).amount_input,
     )
@@ -329,7 +325,7 @@ pub fn with_rate_border_color_returns_none_when_new_rate_is_none_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
 
   let result = converter.with_rate(target, None)
   assert amount_input.get_border_color(
@@ -344,7 +340,7 @@ pub fn with_glow_cleared_sets_border_color_to_none_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Left, "50")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(3.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(3.0)))
 
   assert amount_input.get_border_color(
       converter.get_converter_input(target, Right).amount_input,
@@ -365,7 +361,7 @@ pub fn with_amount_successful_parse_with_rate_left_to_right_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Right, "")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.5)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.5)))
 
   let result = converter.with_amount(target, Left, "100")
 
@@ -373,11 +369,11 @@ pub fn with_amount_successful_parse_with_rate_left_to_right_test() {
   let left_input = converter.get_converter_input(result, Left)
   assert amount_input.get_display_text(left_input.amount_input) == "100"
   assert amount_input.get_parsed(left_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(100.0))
+    == Some(amount_fixture.amount(100.0))
 
   // Right side should be converted: 100 * 2.5 = 250
   let right_input = converter.get_converter_input(result, Right)
-  let expected_converted_amount = non_negative_float.from_float_unsafe(250.0)
+  let expected_converted_amount = amount_fixture.amount(250.0)
   let expected_display =
     currency_formatting.format_currency_amount(
       currency_selector.get_selected_currency(right_input.currency_selector),
@@ -393,14 +389,13 @@ pub fn with_amount_successful_parse_with_rate_left_to_right_test() {
   assert converter.get_last_edited(result) == Left
 
   // Rate should remain unchanged
-  assert converter.get_rate(result)
-    == Some(positive_float.from_float_unsafe(2.5))
+  assert converter.get_rate(result) == Some(rate_fixture.rate(2.5))
 }
 
 pub fn with_amount_successful_parse_with_rate_right_to_left_test() {
   let target =
     empty_converter()
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(4.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(4.0)))
 
   let result = converter.with_amount(target, Right, "200")
 
@@ -408,11 +403,11 @@ pub fn with_amount_successful_parse_with_rate_right_to_left_test() {
   let right_input = converter.get_converter_input(result, Right)
   assert amount_input.get_display_text(right_input.amount_input) == "200"
   assert amount_input.get_parsed(right_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(200.0))
+    == Some(amount_fixture.amount(200.0))
 
   // Left side should be converted: 200 / 4.0 = 50
   let left_input = converter.get_converter_input(result, Left)
-  let expected_converted_amount = non_negative_float.from_float_unsafe(50.0)
+  let expected_converted_amount = amount_fixture.amount(50.0)
   let expected_display =
     currency_formatting.format_currency_amount(
       currency_selector.get_selected_currency(left_input.currency_selector),
@@ -428,8 +423,7 @@ pub fn with_amount_successful_parse_with_rate_right_to_left_test() {
   assert converter.get_last_edited(result) == Right
 
   // Rate should remain unchanged
-  assert converter.get_rate(result)
-    == Some(positive_float.from_float_unsafe(4.0))
+  assert converter.get_rate(result) == Some(rate_fixture.rate(4.0))
 }
 
 pub fn with_amount_successful_parse_without_rate_test() {
@@ -443,7 +437,7 @@ pub fn with_amount_successful_parse_without_rate_test() {
   let left_input = converter.get_converter_input(result, Left)
   assert amount_input.get_display_text(left_input.amount_input) == "100"
   assert amount_input.get_parsed(left_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(100.0))
+    == Some(amount_fixture.amount(100.0))
 
   // Right side should be empty (no rate means no conversion)
   let right_input = converter.get_converter_input(result, Right)
@@ -461,7 +455,7 @@ pub fn with_amount_failed_parse_clears_opposite_side_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Right, "100")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
 
   // Enter invalid input that will fail to parse
   let result = converter.with_amount(target, Left, "invalid_input")
@@ -481,8 +475,7 @@ pub fn with_amount_failed_parse_clears_opposite_side_test() {
   assert converter.get_last_edited(result) == Left
 
   // Rate should remain unchanged
-  assert converter.get_rate(result)
-    == Some(positive_float.from_float_unsafe(2.0))
+  assert converter.get_rate(result) == Some(rate_fixture.rate(2.0))
 }
 
 pub fn with_amount_failed_parse_preserves_raw_input_test() {
@@ -511,7 +504,7 @@ pub fn with_amount_empty_string_clears_both_sides_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Right, "250")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.5)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.5)))
 
   // Enter empty string (user clearing the field)
   let result = converter.with_amount(target, Left, "")
@@ -530,15 +523,14 @@ pub fn with_amount_empty_string_clears_both_sides_test() {
   assert converter.get_last_edited(result) == Left
 
   // Rate should remain unchanged
-  assert converter.get_rate(result)
-    == Some(positive_float.from_float_unsafe(2.5))
+  assert converter.get_rate(result) == Some(rate_fixture.rate(2.5))
 }
 
 pub fn with_amount_zero_input_converts_correctly_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Right, "")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.5)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.5)))
 
   let result = converter.with_amount(target, Left, "0")
 
@@ -546,11 +538,11 @@ pub fn with_amount_zero_input_converts_correctly_test() {
   let left_input = converter.get_converter_input(result, Left)
   assert amount_input.get_display_text(left_input.amount_input) == "0"
   assert amount_input.get_parsed(left_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(0.0))
+    == Some(amount_fixture.amount(0.0))
 
   // Right side should be converted: 0 * 2.5 = 0
   let right_input = converter.get_converter_input(result, Right)
-  let expected_converted_amount = non_negative_float.from_float_unsafe(0.0)
+  let expected_converted_amount = amount_fixture.amount(0.0)
   let expected_display =
     currency_formatting.format_currency_amount(
       currency_selector.get_selected_currency(right_input.currency_selector),
@@ -566,15 +558,14 @@ pub fn with_amount_zero_input_converts_correctly_test() {
   assert converter.get_last_edited(result) == Left
 
   // Rate should remain unchanged
-  assert converter.get_rate(result)
-    == Some(positive_float.from_float_unsafe(2.5))
+  assert converter.get_rate(result) == Some(rate_fixture.rate(2.5))
 }
 
 pub fn with_amount_accepts_valid_comma_grouping_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Right, "")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
 
   // The parser validates the comma grouping before removing separators.
   let result = converter.with_amount(target, Left, "1,000")
@@ -583,20 +574,20 @@ pub fn with_amount_accepts_valid_comma_grouping_test() {
   let left_input = converter.get_converter_input(result, Left)
   assert amount_input.get_display_text(left_input.amount_input) == "1,000"
   assert amount_input.get_parsed(left_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(1000.0))
+    == Some(amount_fixture.amount(1000.0))
 
   // Right side should be converted: 1000 * 2.0 = 2000
   let right_input = converter.get_converter_input(result, Right)
   assert amount_input.get_display_text(right_input.amount_input) == "2,000"
   assert amount_input.get_parsed(right_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(2000.0))
+    == Some(amount_fixture.amount(2000.0))
 }
 
 pub fn with_amount_rejects_invalid_comma_placement_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Right, "")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
 
   // Invalid grouping must not be silently interpreted as a different amount.
   let result = converter.with_amount(target, Left, "1,00")
@@ -616,7 +607,7 @@ pub fn with_amount_rejects_malformed_numbers_on_both_sides_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(1.0)))
 
   list.each([Left, Right], fn(edited_side) {
     list.each([",123", "1,00", "1,234.5,6", "1.2.", "1..", ".."], fn(input) {
@@ -641,9 +632,9 @@ pub fn with_amount_rejects_malformed_numbers_on_both_sides_test() {
 pub fn with_amount_reparses_large_formatted_amounts_test() {
   let target =
     empty_converter()
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(1.0)))
 
-  let expected = Some(non_negative_float.from_float_unsafe(1.0e21))
+  let expected = Some(amount_fixture.amount(1.0e21))
   let formatted = "1,000,000,000,000,000,000,000"
 
   list.each([Left, Right], fn(edited_side) {
@@ -675,7 +666,7 @@ pub fn with_amount_handles_multiple_commas_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Right, "")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(1.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(1.0)))
 
   // User types "1,234,567" which should parse correctly
   let result = converter.with_amount(target, Left, "1,234,567")
@@ -684,12 +675,12 @@ pub fn with_amount_handles_multiple_commas_test() {
   let left_input = converter.get_converter_input(result, Left)
   assert amount_input.get_display_text(left_input.amount_input) == "1,234,567"
   assert amount_input.get_parsed(left_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(1_234_567.0))
+    == Some(amount_fixture.amount(1_234_567.0))
 
   // Right side should be the same with rate 1.0
   let right_input = converter.get_converter_input(result, Right)
   assert amount_input.get_display_text(right_input.amount_input) == "1,234,567"
   assert amount_input.get_parsed(right_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(1_234_567.0))
+    == Some(amount_fixture.amount(1_234_567.0))
 }
 // with_toggled_dropdown

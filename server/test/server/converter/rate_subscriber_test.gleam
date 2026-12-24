@@ -24,9 +24,9 @@ import server/integrations/coin_market_cap/cmc_conversion.{
 }
 import server/integrations/kraken/price_store.{PriceEntry}
 import server/integrations/kraken/symbol as kraken_symbol
+import server/support/rate_fixture
 import server/utils/logger.{LogEntry}
 import shared/currency.{Crypto, Fiat}
-import shared/numbers/positive_float
 import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/rates/rate_response.{type Source, CoinMarketCap, Kraken}
 import shared/subscriptions/subscription_id
@@ -72,7 +72,7 @@ pub fn subscribe_subscribes_to_kraken_and_returns_rate_response_test() {
     list.find(currencies, fn(currency) { currency.id == id })
   }
 
-  let expected_price = positive_float.from_float_unsafe(100_000.0)
+  let expected_price = rate_fixture.rate(100_000.0)
   let kraken_interface =
     KrakenInterface(
       get_kraken_symbol: kraken_symbol.new(_, fn(_) { True }),
@@ -118,8 +118,8 @@ pub fn shared_factory_creates_independent_subscribers_test() {
     Crypto(1027, "Ethereum", "ETH", Some(2)),
     Fiat(2781, "United States Dollar", "USD", "$"),
   ]
-  let bitcoin_price = positive_float.from_float_unsafe(100_000.0)
-  let ethereum_price = positive_float.from_float_unsafe(4000.0)
+  let bitcoin_price = rate_fixture.rate(100_000.0)
+  let ethereum_price = rate_fixture.rate(4000.0)
   let actors = process.new_subject()
   let assert Ok(config) =
     rate_subscriber_config.new(
@@ -209,7 +209,7 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
       check_for_price: fn(_) { panic },
     )
 
-  let expected_price = positive_float.from_float_unsafe(100_000.0)
+  let expected_price = rate_fixture.rate(100_000.0)
   let assert Ok(config) =
     rate_subscriber_config.new(
       get_currency,
@@ -221,7 +221,7 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
             1,
             "BTC",
             "Bitcoin",
-            positive_float.from_float_unsafe(1.0),
+            rate_fixture.rate(1.0),
             dict.insert(
               dict.new(),
               "2781",
@@ -277,7 +277,7 @@ pub fn subscribe_falls_back_to_cmc_when_price_not_found_test() {
       check_for_price: fn(_) { Error(Nil) },
     )
 
-  let expected_price = positive_float.from_float_unsafe(100_000.0)
+  let expected_price = rate_fixture.rate(100_000.0)
   let assert Ok(config) =
     rate_subscriber_config.new(
       get_currency,
@@ -289,7 +289,7 @@ pub fn subscribe_falls_back_to_cmc_when_price_not_found_test() {
             1,
             "BTC",
             "Bitcoin",
-            positive_float.from_float_unsafe(1.0),
+            rate_fixture.rate(1.0),
             dict.insert(
               dict.new(),
               "2781",
@@ -354,7 +354,7 @@ fn assert_failed_fallback_releases_interest(start_with_kraken_price: Bool) {
   let interest = process.new_subject()
   let replies = process.new_subject()
   let updates = process.new_subject()
-  let price = positive_float.from_float_unsafe(100_000.0)
+  let price = rate_fixture.rate(100_000.0)
   let currencies = [
     Crypto(1, "Bitcoin", "BTC", Some(1)),
     Fiat(2781, "United States Dollar", "USD", "$"),
@@ -435,8 +435,8 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
   let logs = process.new_subject()
   // USD/BTC needs the reciprocal of BTC/USD. This valid Kraken price
   // overflows when inverted.
-  let kraken_price = positive_float.from_float_unsafe(1.0e-309)
-  let cmc_price = positive_float.from_float_unsafe(0.00002)
+  let kraken_price = rate_fixture.rate(1.0e-309)
+  let cmc_price = rate_fixture.rate(0.00002)
   let request = RateRequest(2781, 1)
   let currencies = [
     Crypto(1, "Bitcoin", "BTC", Some(1)),
@@ -468,7 +468,7 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
                 parameters.id,
                 "USD",
                 "United States Dollar",
-                positive_float.from_float_unsafe(1.0),
+                rate_fixture.rate(1.0),
                 dict.from_list([#("1", QuoteItem(Some(cmc_price), 200))]),
               ),
             ))
@@ -556,8 +556,8 @@ fn assert_cmc_fallback_and_recovery(
   let interest = process.new_subject()
   let subject = process.new_subject()
   let updates = process.new_subject()
-  let kraken_price = positive_float.from_float_unsafe(100_000.0)
-  let cmc_price = positive_float.from_float_unsafe(100_001.0)
+  let kraken_price = rate_fixture.rate(100_000.0)
+  let cmc_price = rate_fixture.rate(100_001.0)
   let currencies = [
     Crypto(1, "Bitcoin", "BTC", Some(1)),
     Fiat(2781, "United States Dollar", "USD", "$"),
@@ -590,7 +590,7 @@ fn assert_cmc_fallback_and_recovery(
             1,
             "BTC",
             "Bitcoin",
-            positive_float.from_float_unsafe(1.0),
+            rate_fixture.rate(1.0),
             dict.insert(dict.new(), "2781", QuoteItem(Some(cmc_price), 100)),
           ),
         ))
@@ -763,7 +763,7 @@ pub fn subscribe_schedules_get_latest_rate_test() {
     list.find(currencies, fn(currency) { currency.id == id })
   }
 
-  let expected_price = positive_float.from_float_unsafe(100_000.0)
+  let expected_price = rate_fixture.rate(100_000.0)
   let kraken_interface =
     KrakenInterface(
       get_kraken_symbol: kraken_symbol.new(_, fn(_) { True }),
@@ -821,7 +821,7 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
     list.find(currencies, fn(currency) { currency.id == id })
   }
 
-  let expected_price = positive_float.from_float_unsafe(4000.0)
+  let expected_price = rate_fixture.rate(4000.0)
   let released_symbols = process.new_subject()
   let kraken_interface =
     KrakenInterface(
@@ -832,8 +832,7 @@ pub fn scheduled_update_returns_result_for_most_recent_request_test() {
       },
       check_for_price: fn(symbol) {
         case kraken_symbol.to_string(symbol) {
-          "BTC/USD" ->
-            Ok(PriceEntry(positive_float.from_float_unsafe(100_000.0), 100))
+          "BTC/USD" -> Ok(PriceEntry(rate_fixture.rate(100_000.0), 100))
           "ETH/USD" -> Ok(PriceEntry(expected_price, 100))
           _ -> panic
         }
@@ -998,8 +997,8 @@ pub fn scheduled_update_downgrades_from_kraken_to_cmc_test() {
     list.find(currencies, fn(currency) { currency.id == id })
   }
 
-  let expected_kraken_price = positive_float.from_float_unsafe(100_000.0)
-  let expected_cmc_price = positive_float.from_float_unsafe(100_001.0)
+  let expected_kraken_price = rate_fixture.rate(100_000.0)
+  let expected_cmc_price = rate_fixture.rate(100_001.0)
 
   let kraken_interface =
     KrakenInterface(
@@ -1025,7 +1024,7 @@ pub fn scheduled_update_downgrades_from_kraken_to_cmc_test() {
             1,
             "BTC",
             "Bitcoin",
-            positive_float.from_float_unsafe(1.0),
+            rate_fixture.rate(1.0),
             dict.insert(
               dict.new(),
               "2781",
@@ -1084,7 +1083,7 @@ pub fn stop_unsubscribes_from_kraken_test() {
       subscribe: fn(_) { Nil },
       unsubscribe: fn(_) { process.send(unsub_subject, True) },
       check_for_price: fn(_) {
-        Ok(PriceEntry(positive_float.from_float_unsafe(100_000.0), 100))
+        Ok(PriceEntry(rate_fixture.rate(100_000.0), 100))
       },
     )
 
@@ -1130,7 +1129,7 @@ fn new_refresh_test(source: Source) -> RefreshTest {
   let updates = process.new_subject()
   let provider_calls = process.new_subject()
   let actor_pids = process.new_subject()
-  let price = positive_float.from_float_unsafe(100_000.0)
+  let price = rate_fixture.rate(100_000.0)
   let currencies = [
     Crypto(1, "Bitcoin", "BTC", Some(1)),
     Crypto(1027, "Ethereum", "ETH", Some(2)),
@@ -1160,7 +1159,7 @@ fn new_refresh_test(source: Source) -> RefreshTest {
             parameters.id,
             "BTC",
             "Bitcoin",
-            positive_float.from_float_unsafe(1.0),
+            rate_fixture.rate(1.0),
             dict.insert(dict.new(), "2781", QuoteItem(Some(price), 100)),
           ),
         ))

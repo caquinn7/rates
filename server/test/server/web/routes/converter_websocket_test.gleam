@@ -36,12 +36,12 @@ import server/support/converter_websocket_fixture.{
   bitcoin_id, ethereum_id, usd_id,
 }
 import server/support/kraken_fixture
+import server/support/rate_fixture
 import server/support/websocket_fixture.{type Browser}
 import server/utils/logger.{type LogEntry, type Logger, LogEntry}
 import server/utils/time
 import server/web/routes/converter_websocket
 import shared/currency.{Crypto, Fiat}
-import shared/numbers/positive_float
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response.{CoinMarketCap, RateResponse}
 import shared/subscriptions/subscription_id
@@ -225,7 +225,7 @@ pub fn abrupt_browser_tcp_disconnect_cancels_all_its_subscriptions_test() {
 
 pub fn subscriber_start_failure_closes_socket_and_stops_partial_batch_test() {
   let interest_changes = process.new_subject()
-  let price = positive_float.from_float_unsafe(100_000.0)
+  let price = rate_fixture.rate(100_000.0)
   let kraken_interface =
     KrakenInterface(
       get_kraken_symbol: kraken_symbol.new(_, fn(_) { True }),
@@ -342,7 +342,7 @@ pub fn websocket_logs_lifecycle_and_rate_outcomes_test() {
     RateResponse(
       bitcoin_id,
       usd_id,
-      Some(positive_float.from_float_unsafe(100.0)),
+      Some(rate_fixture.rate(100.0)),
       CoinMarketCap,
       123,
     )
@@ -404,13 +404,13 @@ pub fn resubscribing_with_same_id_drops_in_flight_result_from_old_subscriber_tes
   websocket_fixture.await_dead(old_pid)
 
   // The browser should receive only the replacement subscriber's update.
-  let price = Some(positive_float.from_float_unsafe(100.0))
+  let price = Some(rate_fixture.rate(100.0))
   let conversion =
     CmcConversion(
       bitcoin_id,
       "BTC",
       "Bitcoin",
-      positive_float.from_float_unsafe(1.0),
+      rate_fixture.rate(1.0),
       dict.from_list([#(int.to_string(usd_id), QuoteItem(price, 123))]),
     )
   process.send(release_new, Ok(CmcApiSuccess(CmcStatus(0, None), conversion)))

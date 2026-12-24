@@ -1,7 +1,7 @@
 import gleam/json
 import gleam/option.{None, Some}
-import shared/numbers/positive_float
 import shared/rates/rate_response.{Kraken, RateResponse}
+import shared/support/rate_fixture
 
 pub fn decode_rate_response_json_test() {
   let result =
@@ -11,7 +11,7 @@ pub fn decode_rate_response_json_test() {
   assert Ok(RateResponse(
       1,
       2781,
-      Some(positive_float.from_float_unsafe(100_000.0)),
+      Some(rate_fixture.rate(100_000.0)),
       Kraken,
       1_756_654_456,
     ))
@@ -31,7 +31,7 @@ pub fn encode_rate_response_to_json_test() {
     RateResponse(
       1,
       2781,
-      Some(positive_float.from_float_unsafe(100_000.0)),
+      Some(rate_fixture.rate(100_000.0)),
       Kraken,
       1_756_654_456,
     )

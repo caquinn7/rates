@@ -3,14 +3,14 @@ import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
 import server/integrations/kraken/price_store.{type PriceStore, PriceEntry}
-import shared/numbers/positive_float
+import server/support/rate_fixture
 
 pub fn stores_can_cache_different_quotes_for_the_same_symbol_test() {
   let assert Ok(first) = price_store.new()
   let assert Ok(second) = price_store.new()
   let symbol = "BTC/USD"
-  let first_price = positive_float.from_float_unsafe(90_000.0)
-  let second_price = positive_float.from_float_unsafe(100_000.0)
+  let first_price = rate_fixture.rate(90_000.0)
+  let second_price = rate_fixture.rate(100_000.0)
   price_store.insert(first, symbol, first_price, 1)
   price_store.insert(second, symbol, second_price, 2)
 
@@ -23,7 +23,7 @@ pub fn insert_symbol_that_does_not_exist_test() {
   let assert Ok(store) = price_store.new()
 
   let symbol = "BTC/USD"
-  let expected_price = positive_float.from_float_unsafe(90_000.0)
+  let expected_price = rate_fixture.rate(90_000.0)
   let expected_timestamp = 1
 
   price_store.insert(store, symbol, expected_price, expected_timestamp)
@@ -37,8 +37,8 @@ pub fn insert_symbol_that_exists_test() {
   let assert Ok(store) = price_store.new()
 
   let symbol = "BTC/USD"
-  let first_price = positive_float.from_float_unsafe(90_000.0)
-  let expected_price = positive_float.from_float_unsafe(100_000.0)
+  let first_price = rate_fixture.rate(90_000.0)
+  let expected_price = rate_fixture.rate(100_000.0)
   let expected_timestamp = 2
 
   price_store.insert(store, symbol, first_price, 1)
@@ -57,7 +57,7 @@ pub fn get_price_for_symbol_that_does_not_exist_test() {
 pub fn non_owner_can_read_price_through_handle_test() {
   let assert Ok(store) = price_store.new()
 
-  let price = positive_float.from_float_unsafe(90_000.0)
+  let price = rate_fixture.rate(90_000.0)
   price_store.insert(store, "BTC/USD", price, 1)
 
   let result =
@@ -68,12 +68,7 @@ pub fn non_owner_can_read_price_through_handle_test() {
 
 pub fn non_owner_cannot_insert_price_test() {
   assert_non_owner_cannot_mutate(fn(store) {
-    price_store.insert(
-      store,
-      "BTC/USD",
-      positive_float.from_float_unsafe(100_000.0),
-      2,
-    )
+    price_store.insert(store, "BTC/USD", rate_fixture.rate(100_000.0), 2)
   })
 }
 
@@ -86,7 +81,7 @@ pub fn non_owner_cannot_delete_price_test() {
 pub fn owner_exit_invalidates_the_price_store_handle_test() {
   let symbol = "BTC/USD"
   let ready = process.new_subject()
-  let price = positive_float.from_float_unsafe(90_000.0)
+  let price = rate_fixture.rate(90_000.0)
 
   let owner =
     process.spawn(fn() {
@@ -111,7 +106,7 @@ pub fn owner_exit_invalidates_the_price_store_handle_test() {
     |> process.selector_receive(1000)
 
   let assert Ok(replacement) = price_store.new()
-  let replacement_price = positive_float.from_float_unsafe(100_000.0)
+  let replacement_price = rate_fixture.rate(100_000.0)
   price_store.insert(replacement, symbol, replacement_price, 2)
   assert price_store.get_price(replacement, symbol)
     == Ok(PriceEntry(replacement_price, 2))
@@ -125,12 +120,7 @@ pub fn delete_existing_symbol_test() {
   let assert Ok(store) = price_store.new()
 
   let symbol = "BTC/USD"
-  price_store.insert(
-    store,
-    symbol,
-    positive_float.from_float_unsafe(50_000.0),
-    1,
-  )
+  price_store.insert(store, symbol, rate_fixture.rate(50_000.0), 1)
 
   // Verify it exists first
   let assert Ok(_) = price_store.get_price(store, symbol)
@@ -149,20 +139,15 @@ pub fn delete_non_existent_symbol_test() {
   price_store.delete_price(store, "NON_EXISTENT")
 
   // Store should still be functional
-  price_store.insert(
-    store,
-    "BTC/USD",
-    positive_float.from_float_unsafe(50_000.0),
-    1,
-  )
+  price_store.insert(store, "BTC/USD", rate_fixture.rate(50_000.0), 1)
   let assert Ok(_) = price_store.get_price(store, "BTC/USD")
 }
 
 pub fn delete_one_symbol_preserves_others_test() {
   let assert Ok(store) = price_store.new()
 
-  let btc_price = positive_float.from_float_unsafe(50_000.0)
-  let eth_price = positive_float.from_float_unsafe(3000.0)
+  let btc_price = rate_fixture.rate(50_000.0)
+  let eth_price = rate_fixture.rate(3000.0)
 
   price_store.insert(store, "BTC/USD", btc_price, 1)
   price_store.insert(store, "ETH/USD", eth_price, 2)
@@ -179,7 +164,7 @@ pub fn delete_one_symbol_preserves_others_test() {
 fn assert_non_owner_cannot_mutate(mutate: fn(PriceStore) -> Nil) {
   let assert Ok(store) = price_store.new()
 
-  let price = positive_float.from_float_unsafe(90_000.0)
+  let price = rate_fixture.rate(90_000.0)
   price_store.insert(store, "BTC/USD", price, 1)
 
   let assert Error(exception.Errored(reason)) =

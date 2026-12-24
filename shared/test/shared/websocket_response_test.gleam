@@ -2,10 +2,10 @@ import birdie
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
-import shared/numbers/positive_float
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response.{Kraken, RateResponse}
 import shared/subscriptions/subscription_id
+import shared/support/rate_fixture
 import shared/websocket_response.{
   CurrencyNotFound, ProtocolError, RateUnavailable, SubscriptionFailed,
   SubscriptionUpdate,
@@ -18,13 +18,7 @@ pub fn all_response_variants_round_trip_test() {
   [
     SubscriptionUpdate(
       id,
-      RateResponse(
-        1,
-        2781,
-        Some(positive_float.from_float_unsafe(100.0)),
-        Kraken,
-        123,
-      ),
+      RateResponse(1, 2781, Some(rate_fixture.rate(100.0)), Kraken, 123),
     ),
     SubscriptionUpdate(id, RateResponse(1, 2781, None, Kraken, 123)),
     SubscriptionFailed(id, request, CurrencyNotFound(2781)),
@@ -44,13 +38,7 @@ pub fn encode_subscription_update_test() {
   let update =
     SubscriptionUpdate(
       subscription_id.from_string_unsafe("converter-1"),
-      RateResponse(
-        1,
-        2781,
-        Some(positive_float.from_float_unsafe(1.23)),
-        Kraken,
-        123,
-      ),
+      RateResponse(1, 2781, Some(rate_fixture.rate(1.23)), Kraken, 123),
     )
 
   update

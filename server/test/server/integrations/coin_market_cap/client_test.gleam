@@ -13,7 +13,7 @@ import server/integrations/coin_market_cap/cmc_crypto_currency.{
   CmcCryptoCurrency,
 }
 import server/integrations/coin_market_cap/cmc_fiat_currency.{CmcFiatCurrency}
-import shared/numbers/positive_float
+import server/support/rate_fixture
 
 const success_status = "{\"error_code\":0,\"error_message\":null}"
 
@@ -80,7 +80,7 @@ pub fn conversion_envelopes_preserve_valid_data_and_null_prices_test() {
       1,
       "BTC",
       "Bitcoin",
-      positive_float.from_float_unsafe(1.0),
+      rate_fixture.rate(1.0),
       dict.from_list([#("2781", QuoteItem(None, 1_727_470_620_000))]),
     ),
   )

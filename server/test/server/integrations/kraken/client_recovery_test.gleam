@@ -26,10 +26,10 @@ import server/integrations/kraken/pair_store
 import server/integrations/kraken/price_store
 import server/integrations/kraken/symbol as kraken_symbol
 import server/support/kraken_fixture
+import server/support/rate_fixture
 import server/utils/logger.{type LogEntry, LogEntry}
 import server/utils/retry
 import server/utils/time
-import shared/numbers/positive_float
 
 fn inactivity_test_config() {
   session.Config(..kraken_fixture.config(), inactivity_timeout_ms: 120)
@@ -618,7 +618,7 @@ pub fn concurrent_sessions_keep_their_prices_and_pairs_independent_test() {
     second_socket.control,
     kraken_fixture.Send(kraken_fixture.ticker_json(symbol, 200)),
   )
-  let second_price = positive_float.from_float_unsafe(200.0)
+  let second_price = rate_fixture.rate(200.0)
   let assert Ok(second_quote) =
     retry.attempt(
       fn() {
@@ -1554,7 +1554,7 @@ pub fn normal_close_preserves_cache_counts_and_ignores_old_connection_events_tes
       ConnectionEvent(
         connection.Received(TickerResponse(
           "BTC/USD",
-          positive_float.from_float_unsafe(999.0),
+          rate_fixture.rate(999.0),
           1_794_146_160_999,
         )),
       ),
@@ -1578,7 +1578,7 @@ pub fn normal_close_preserves_cache_counts_and_ignores_old_connection_events_tes
     next_request(fixture, 1)
 
   let assert Ok(current) = price_store.get_price(store, "BTC/USD")
-  assert current.price == positive_float.from_float_unsafe(101.0)
+  assert current.price == rate_fixture.rate(101.0)
   assert process.receive(fixture.opened, 0) == Error(Nil)
 
   set_interests(client.data.subject, second_owner, [])
@@ -2115,7 +2115,7 @@ fn await_pair(store, symbol, expected, retries) {
 }
 
 fn await_symbol_price(store, symbol, expected, retries) {
-  let price = positive_float.from_float_unsafe(expected)
+  let price = rate_fixture.rate(expected)
   case price_store.get_price(store, symbol) {
     Ok(entry) if entry.price == price -> entry
     _ -> {

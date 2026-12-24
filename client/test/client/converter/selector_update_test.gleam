@@ -10,17 +10,17 @@ import client/converter/currency_selector
 import client/converter/side.{Left, Right}
 import client/currency/collection as currency_collection
 import client/support/converter_fixture.{empty_converter}
+import client/support/rate_fixture
 import client/ui/button_dropdown.{ArrowDown, ArrowUp, Enter, Other}
 import gleam/list
 import gleam/option.{None, Some}
 import shared/currency.{Crypto}
-import shared/numbers/positive_float
 
 pub fn with_master_currency_list_updates_master_list_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Right, "100")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(100.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(100.0)))
 
   let new_currencies = [
     Crypto(1, "BTC", "Bitcoin", None),

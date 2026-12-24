@@ -5,8 +5,6 @@ import gleam/json.{type Json}
 import gleam/result
 import shared/internal/numbers as number_ops
 
-pub const max = PositiveFloat(1.7976931348623157e308)
-
 /// A positive floating-point number.
 ///
 /// The `PositiveFloat` type guarantees that the wrapped `Float` is
@@ -14,6 +12,9 @@ pub const max = PositiveFloat(1.7976931348623157e308)
 pub opaque type PositiveFloat {
   PositiveFloat(Float)
 }
+
+/// The positive floating-point value `1.0`.
+pub const one = PositiveFloat(1.0)
 
 /// Creates a `PositiveFloat` from a `Float`,
 /// returning an error if the value is less than or equal to `0.0`.
@@ -23,14 +24,6 @@ pub fn new(f: Float) -> Result(PositiveFloat, Nil) {
   case number_ops.is_finite(f) && f >. 0.0 {
     True -> Ok(PositiveFloat(f))
     False -> Error(Nil)
-  }
-}
-
-/// Panics on invalid input!
-pub fn from_float_unsafe(f: Float) -> PositiveFloat {
-  case new(f) {
-    Ok(p) -> p
-    Error(_) -> panic as "Expected a positive, finite value"
   }
 }
 
@@ -51,17 +44,6 @@ pub fn unwrap(p: PositiveFloat) -> Float {
   with_value(p, function.identity)
 }
 
-/// Attempts to multiply two `PositiveFloat` values,
-/// returning `Error(Nil)` if the result overflows or underflows to zero.
-pub fn multiply(
-  a: PositiveFloat,
-  b: PositiveFloat,
-) -> Result(PositiveFloat, Nil) {
-  use a <- with_value(a)
-  use b <- with_value(b)
-  result.try(number_ops.safe_multiply(a, b), new)
-}
-
 /// Attempts to divide two `PositiveFloat` values,
 /// returning `Error(Nil)` if the result overflows or underflows to zero.
 pub fn divide(
@@ -78,13 +60,6 @@ pub fn is_less_than(a: PositiveFloat, b: PositiveFloat) -> Bool {
   use a <- with_value(a)
   use b <- with_value(b)
   a <. b
-}
-
-/// Returns `True` if the first `PositiveFloat` is strictly greater than the second, otherwise `False`.
-pub fn is_greater_than(a: PositiveFloat, b: PositiveFloat) -> Bool {
-  use a <- with_value(a)
-  use b <- with_value(b)
-  a >. b
 }
 
 /// Converts a `PositiveFloat` to its string representation
@@ -115,6 +90,6 @@ pub fn decoder() -> Decoder(PositiveFloat) {
     Ok(p) -> decode.success(p)
     // Downstream callbacks may receive this placeholder while errors are
     // collected, so it must uphold the PositiveFloat invariant.
-    Error(_) -> decode.failure(PositiveFloat(1.0), "PositiveFloat")
+    Error(_) -> decode.failure(one, "PositiveFloat")
   }
 }

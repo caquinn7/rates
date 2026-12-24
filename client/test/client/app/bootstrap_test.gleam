@@ -10,11 +10,10 @@ import client/converter.{Current, NotTracked, Waiting}
 import client/converter/amount_input
 import client/converter/side.{Left, Right}
 import client/network/rates
-import client/support/app_fixture.{
-  deliver_messages, has_spinner, page_data, perform, quote, rate,
-  receive_response, render, saved_state,
-}
+import client/support/amount_fixture
+import client/support/app_fixture
 import client/support/browser_fixture
+import client/support/rate_fixture
 import client/url_state
 import gleam/int
 import gleam/json
@@ -24,7 +23,6 @@ import gleam/string
 import shared/client_log_level.{Warning}
 import shared/client_state.{ClientState, ConverterState}
 import shared/currency.{Crypto, Fiat}
-import shared/numbers/non_negative_float
 import shared/page_data.{PageData}
 import shared/subscriptions/subscription_id
 import shared/websocket_response.{SubscriptionUpdate}
@@ -39,7 +37,7 @@ pub fn startup_requires_both_default_converter_currencies_test() {
   list.each(cases, fn(example) {
     let #(missing_id, valid_converter) = example
     use <- browser_fixture.with_browser
-    let data = page_data()
+    let data = app_fixture.page_data()
     let currencies =
       list.filter(data.currencies, fn(currency) { currency.id != missing_id })
 
@@ -63,8 +61,9 @@ pub fn startup_requires_both_default_converter_currencies_test() {
 pub fn startup_invalid_resolved_url_reaches_application_update_test() {
   use <- browser_fixture.with_browser
   browser_fixture.set_page_url("ftp://rates.test/")
-  let #(initial, effects) = client.init(PageData(..page_data(), converters: []))
-  perform(effects)
+  let #(initial, effects) =
+    client.init(PageData(..app_fixture.page_data(), converters: []))
+  app_fixture.perform(effects)
 
   assert rates.get_status(initial.rate_connection) == rates.Connecting
   assert browser_fixture.socket_urls() == []
@@ -86,8 +85,9 @@ pub fn startup_socket_constructor_failure_reaches_application_update_test() {
     "SecurityError",
     "Socket blocked",
   )
-  let #(initial, effects) = client.init(PageData(..page_data(), converters: []))
-  perform(effects)
+  let #(initial, effects) =
+    client.init(PageData(..app_fixture.page_data(), converters: []))
+  app_fixture.perform(effects)
 
   assert rates.get_status(initial.rate_connection) == rates.Connecting
   assert browser_fixture.socket_urls() == []
@@ -104,62 +104,66 @@ pub fn startup_socket_constructor_failure_reaches_application_update_test() {
 pub fn startup_preserves_rows_url_and_delayed_loading_test() {
   use <- browser_fixture.with_browser
   let encoded =
-    page_data()
+    app_fixture.page_data()
     |> page_data.encode
     |> json.to_string
   assert !string.contains(encoded, "\"rate\":")
   let assert Ok(data) = json.parse(encoded, page_data.decoder())
   let #(initial, effects) = client.init(data)
 
-  assert saved_state() == ClientState(data.converters)
-  assert url_state.from_converters(initial.converters) == saved_state()
+  assert app_fixture.saved_state() == ClientState(data.converters)
+  assert url_state.from_converters(initial.converters)
+    == app_fixture.saved_state()
   assert list.map(initial.converters, fn(target) {
       converter.get_rate_status(target)
     })
     == [Waiting(1, False), Waiting(2, False), Waiting(3, False)]
   assert initial.next_converter_id == 4
   assert initial.next_loading_token == 4
-  assert !has_spinner(initial)
-  assert !string.contains(render(initial), "price not tracked")
-  assert string.contains(render(initial), "rate-indicator-converter-1")
-  assert string.contains(render(initial), "btn-info")
+  assert !app_fixture.has_spinner(initial)
+  assert !string.contains(app_fixture.render(initial), "price not tracked")
+  assert string.contains(
+    app_fixture.render(initial),
+    "rate-indicator-converter-1",
+  )
+  assert string.contains(app_fixture.render(initial), "btn-info")
 
-  perform(effects)
+  app_fixture.perform(effects)
   assert browser_fixture.pending_timer_count() == 3
   browser_fixture.advance_time(299)
   assert browser_fixture.take_messages() == []
   browser_fixture.advance_time(1)
-  let visible = deliver_messages(initial)
+  let visible = app_fixture.deliver_messages(initial)
   assert list.map(visible.converters, fn(target) {
       converter.get_rate_status(target)
     })
     == [Waiting(1, True), Waiting(2, True), Waiting(3, True)]
-  assert has_spinner(visible)
-  assert saved_state() == ClientState(data.converters)
+  assert app_fixture.has_spinner(visible)
+  assert app_fixture.saved_state() == ClientState(data.converters)
 }
 
 pub fn startup_quotes_settle_rows_independently_test() {
   use <- browser_fixture.with_browser
   let data =
-    PageData(..page_data(), converters: [
+    PageData(..app_fixture.page_data(), converters: [
       ConverterState(1, 2781, 10.0),
       ConverterState(1027, 2781, 20.0),
       ConverterState(2781, 1, 30.0),
     ])
   let #(initial, effects) = client.init(data)
-  perform(effects)
+  app_fixture.perform(effects)
   assert browser_fixture.pending_timer_count() == 3
   browser_fixture.open_socket()
-  let connected = deliver_messages(initial)
+  let connected = app_fixture.deliver_messages(initial)
   let settled =
     connected
-    |> receive_response(SubscriptionUpdate(
+    |> app_fixture.receive_response(SubscriptionUpdate(
       subscription_id.from_string_unsafe("converter-1"),
-      quote(1, 2781, Some(rate(2.0))),
+      app_fixture.quote(1, 2781, Some(rate_fixture.rate(2.0))),
     ))
-    |> receive_response(SubscriptionUpdate(
+    |> app_fixture.receive_response(SubscriptionUpdate(
       subscription_id.from_string_unsafe("converter-2"),
-      quote(1027, 2781, None),
+      app_fixture.quote(1027, 2781, None),
     ))
 
   let assert [current, untracked, waiting] = settled.converters
@@ -172,7 +176,7 @@ pub fn startup_quotes_settle_rows_independently_test() {
   assert converter.get_rate_status(waiting) == Waiting(3, False)
 
   browser_fixture.advance_time(300)
-  let visible = deliver_messages(settled)
+  let visible = app_fixture.deliver_messages(settled)
   let assert [still_current, still_untracked, still_waiting] =
     visible.converters
   assert still_current == current
@@ -181,23 +185,25 @@ pub fn startup_quotes_settle_rows_independently_test() {
 }
 
 pub fn fast_startup_responses_ignore_the_initial_loading_timer_test() {
-  list.each([Some(rate(2.0)), None], fn(price) {
+  list.each([Some(rate_fixture.rate(2.0)), None], fn(price) {
     use <- browser_fixture.with_browser
     let data =
-      PageData(..page_data(), converters: [ConverterState(1, 2781, 10.0)])
+      PageData(..app_fixture.page_data(), converters: [
+        ConverterState(1, 2781, 10.0),
+      ])
     let #(initial, effects) = client.init(data)
-    perform(effects)
+    app_fixture.perform(effects)
     let settled =
-      receive_response(
+      app_fixture.receive_response(
         initial,
         SubscriptionUpdate(
           subscription_id.from_string_unsafe("converter-1"),
-          quote(1, 2781, price),
+          app_fixture.quote(1, 2781, price),
         ),
       )
     browser_fixture.advance_time(300)
-    assert deliver_messages(settled) == settled
-    assert !has_spinner(settled)
+    assert app_fixture.deliver_messages(settled) == settled
+    assert !app_fixture.has_spinner(settled)
   })
 }
 
@@ -233,9 +239,9 @@ pub fn model_from_page_data_constructs_waiting_converters_test() {
   assert converter.get_selected_currency_id(converter2, Left) == 2
   assert converter.get_selected_currency_id(converter2, Right) == 3
   assert converter.get_parsed_amount(converter1, Left)
-    == Some(non_negative_float.from_float_unsafe(100.0))
+    == Some(amount_fixture.amount(100.0))
   assert converter.get_parsed_amount(converter2, Left)
-    == Some(non_negative_float.from_float_unsafe(2.5))
+    == Some(amount_fixture.amount(2.5))
 
   list.each(model.converters, fn(target) {
     assert converter.get_rate(target) == None

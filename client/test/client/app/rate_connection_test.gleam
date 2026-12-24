@@ -12,11 +12,10 @@ import client/converter.{Current, Failed}
 import client/converter/amount_input
 import client/converter/side.{Left, Right}
 import client/network/rates
-import client/support/app_fixture.{
-  amount, deliver_messages, has_spinner, page_data, perform, quote, rate,
-  receive_response, render, saved_state, two_current_converters, update,
-}
+import client/support/amount_fixture
+import client/support/app_fixture
 import client/support/browser_fixture
+import client/support/rate_fixture
 import client/url_state
 import gleam/int
 import gleam/json
@@ -46,7 +45,7 @@ pub fn reconnect_socket_constructor_failure_reaches_application_update_test() {
   browser_fixture.advance_time(1000)
   let assert [retry] = browser_fixture.take_messages()
   assert retry == FromRates(rates.ReconnectDue)
-  let reconnecting = update(disconnected, retry)
+  let reconnecting = app_fixture.update(disconnected, retry)
 
   assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
   assert browser_fixture.socket_urls() == ["https://rates.test/ws/converter"]
@@ -64,33 +63,34 @@ pub fn reconnect_socket_constructor_failure_reaches_application_update_test() {
 
 pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test() {
   use <- browser_fixture.with_browser
-  let data = page_data()
+  let data = app_fixture.page_data()
   let #(initial, effects) = client.init(data)
-  perform(effects)
+  app_fixture.perform(effects)
   browser_fixture.open_socket()
-  let connected = deliver_messages(initial)
+  let connected = app_fixture.deliver_messages(initial)
   assert connected.converters == initial.converters
   assert_subscriptions(browser_fixture.sent_messages())
   let loaded =
-    receive_response(
+    app_fixture.receive_response(
       connected,
       SubscriptionUpdate(
         subscription_id.from_string_unsafe("converter-1"),
-        quote(1, 2781, Some(rate(2.0))),
+        app_fixture.quote(1, 2781, Some(rate_fixture.rate(2.0))),
       ),
     )
   let assert [target, ..] = loaded.converters
   assert converter.get_rate_status(target) == Current
 
   let disconnected =
-    update(loaded, FromRates(rates.FromWebSocket(OnClose(1001))))
+    app_fixture.update(loaded, FromRates(rates.FromWebSocket(OnClose(1001))))
   assert disconnected.converters == loaded.converters
-  let reconnecting = update(disconnected, FromRates(rates.ReconnectDue))
+  let reconnecting =
+    app_fixture.update(disconnected, FromRates(rates.ReconnectDue))
   browser_fixture.open_socket()
-  let reconnected = deliver_messages(reconnecting)
+  let reconnected = app_fixture.deliver_messages(reconnecting)
   assert reconnected.converters == loaded.converters
   assert_subscriptions(list.drop(browser_fixture.sent_messages(), 3))
-  assert saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == ClientState(data.converters)
 }
 
 pub fn reconnect_jitter_and_rounding_control_the_first_retry_test() {
@@ -131,7 +131,7 @@ pub fn reconnect_backoff_caps_and_resets_after_open_test() {
     })
 
   browser_fixture.open_socket()
-  let connected = deliver_messages(after_failures)
+  let connected = app_fixture.deliver_messages(after_failures)
   assert rates.get_status(connected.rate_connection) == rates.Connected
   let disconnected = close_and_deliver(connected)
   let _ = expect_retry(disconnected, 1000, 1)
@@ -170,24 +170,24 @@ pub fn capped_reconnect_delay_includes_jitter_test() {
 
 pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_test() {
   use <- browser_fixture.with_browser
-  let #(initial, effects) = client.init(page_data())
-  perform(effects)
+  let #(initial, effects) = client.init(app_fixture.page_data())
+  app_fixture.perform(effects)
   browser_fixture.open_socket()
-  let connected = deliver_messages(initial)
+  let connected = app_fixture.deliver_messages(initial)
   let initial_messages = browser_fixture.sent_messages()
   assert_subscriptions(initial_messages)
 
   browser_fixture.close_socket(1001)
-  let disconnected = deliver_messages(connected)
+  let disconnected = app_fixture.deliver_messages(connected)
   let updated =
     disconnected
-    |> update(UserClickedDeleteConverter("converter-2"))
-    |> update(UserClickedAddConverter)
-    |> update(client.ConverterMessage(
+    |> app_fixture.update(UserClickedDeleteConverter("converter-2"))
+    |> app_fixture.update(UserClickedAddConverter)
+    |> app_fixture.update(client.ConverterMessage(
       "converter-1",
       converter.UserClickedCurrencySelector(Left),
     ))
-    |> update(client.ConverterMessage(
+    |> app_fixture.update(client.ConverterMessage(
       "converter-1",
       converter.UserSelectedCurrency(
         Left,
@@ -203,15 +203,15 @@ pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_tes
       ConverterState(1, 2781, 30.0),
       ConverterState(1, 2781, 1.0),
     ])
-  assert saved_state() == expected_state
+  assert app_fixture.saved_state() == expected_state
 
   browser_fixture.advance_time(1250)
-  let reconnecting = deliver_messages(updated)
+  let reconnecting = app_fixture.deliver_messages(updated)
   assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
   assert browser_fixture.sent_messages() == initial_messages
 
   browser_fixture.open_socket()
-  let reconnected = deliver_messages(reconnecting)
+  let reconnected = app_fixture.deliver_messages(reconnecting)
 
   assert rates.get_status(reconnected.rate_connection) == rates.Connected
   assert reconnected.converters == reconnecting.converters
@@ -224,24 +224,24 @@ pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_tes
       #("converter-3", RateRequest(1, 2781)),
       #("converter-4", RateRequest(1, 2781)),
     ]
-  assert saved_state() == expected_state
+  assert app_fixture.saved_state() == expected_state
 }
 
 pub fn connected_currency_changes_subscribe_only_the_changed_converter_test() {
   list.each([Left, Right], fn(side) {
     use <- browser_fixture.with_browser
-    let connected = two_current_converters()
+    let connected = app_fixture.two_current_converters()
     let assert [unchanged, _] = connected.converters
     let before = browser_fixture.sent_messages()
     let ethereum = Crypto(1027, "Ethereum", "ETH", Some(2))
 
     let changed =
       connected
-      |> update(client.ConverterMessage(
+      |> app_fixture.update(client.ConverterMessage(
         "converter-2",
         converter.UserClickedCurrencySelector(side),
       ))
-      |> update(client.ConverterMessage(
+      |> app_fixture.update(client.ConverterMessage(
         "converter-2",
         converter.UserSelectedCurrency(side, ethereum),
       ))
@@ -269,11 +269,12 @@ pub fn connected_currency_changes_subscribe_only_the_changed_converter_test() {
 
 pub fn connected_deletion_unsubscribes_only_the_deleted_converter_test() {
   use <- browser_fixture.with_browser
-  let connected = two_current_converters()
+  let connected = app_fixture.two_current_converters()
   let assert [unchanged, _] = connected.converters
   let before = browser_fixture.sent_messages()
 
-  let deleted = update(connected, UserClickedDeleteConverter("converter-2"))
+  let deleted =
+    app_fixture.update(connected, UserClickedDeleteConverter("converter-2"))
 
   assert deleted.converters == [unchanged]
   let assert [message] =
@@ -284,91 +285,98 @@ pub fn connected_deletion_unsubscribes_only_the_deleted_converter_test() {
 
 pub fn connection_failure_before_first_quote_recovers_without_losing_state_test() {
   use <- browser_fixture.with_browser
-  let data = page_data()
+  let data = app_fixture.page_data()
   let #(initial, effects) = client.init(data)
-  perform(effects)
+  app_fixture.perform(effects)
 
   let disconnected =
-    update(initial, FromRates(rates.FromWebSocket(OnClose(1001))))
+    app_fixture.update(initial, FromRates(rates.FromWebSocket(OnClose(1001))))
   assert disconnected.converters == initial.converters
-  assert saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == ClientState(data.converters)
   assert browser_fixture.sent_messages() == []
 
   // Include the first retry's maximum positive jitter.
   browser_fixture.advance_time(1250)
-  let reconnecting = deliver_messages(disconnected)
+  let reconnecting = app_fixture.deliver_messages(disconnected)
   assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
-  assert has_spinner(reconnecting)
+  assert app_fixture.has_spinner(reconnecting)
   assert url_state.from_converters(reconnecting.converters)
     == ClientState(data.converters)
 
   browser_fixture.open_socket()
-  let connected = deliver_messages(reconnecting)
+  let connected = app_fixture.deliver_messages(reconnecting)
   assert_subscriptions(browser_fixture.sent_messages())
   let loaded =
-    receive_response(
+    app_fixture.receive_response(
       connected,
       SubscriptionUpdate(
         subscription_id.from_string_unsafe("converter-1"),
-        quote(1, 2781, Some(rate(2.0))),
+        app_fixture.quote(1, 2781, Some(rate_fixture.rate(2.0))),
       ),
     )
   let assert [target, ..] = loaded.converters
   assert converter.get_rate_status(target) == Current
-  assert converter.get_parsed_amount(target, Right) == Some(amount(0.00000002))
-  assert saved_state() == ClientState(data.converters)
+  assert converter.get_parsed_amount(target, Right)
+    == Some(amount_fixture.amount(0.00000002))
+  assert app_fixture.saved_state() == ClientState(data.converters)
 }
 
 pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
   use <- browser_fixture.with_browser
-  let data = page_data()
+  let data = app_fixture.page_data()
   let #(initial, effects) = client.init(data)
-  perform(effects)
+  app_fixture.perform(effects)
   browser_fixture.open_socket()
-  let connected = deliver_messages(initial)
+  let connected = app_fixture.deliver_messages(initial)
   let id = subscription_id.from_string_unsafe("converter-1")
   let failed =
-    receive_response(
+    app_fixture.receive_response(
       connected,
       SubscriptionFailed(id, RateRequest(1, 2781), RateUnavailable),
     )
   let assert [target, ..] = failed.converters
   assert converter.get_rate_status(target) == Failed(RateUnavailable)
-  assert converter.get_parsed_amount(target, Left) == Some(amount(0.00000001))
+  assert converter.get_parsed_amount(target, Left)
+    == Some(amount_fixture.amount(0.00000001))
   assert amount_input.get_display_text(
       converter.get_converter_input(target, Right).amount_input,
     )
     == ""
   assert string.contains(
-    render(failed),
+    app_fixture.render(failed),
     "Rate unavailable. Retrying automatically.",
   )
-  assert saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == ClientState(data.converters)
 
   let recovered =
-    receive_response(
+    app_fixture.receive_response(
       failed,
-      SubscriptionUpdate(id, quote(1, 2781, Some(rate(2.0)))),
+      SubscriptionUpdate(
+        id,
+        app_fixture.quote(1, 2781, Some(rate_fixture.rate(2.0))),
+      ),
     )
   let assert [target, ..] = recovered.converters
   assert converter.get_rate_status(target) == Current
-  assert converter.get_parsed_amount(target, Right) == Some(amount(0.00000002))
-  assert !string.contains(render(recovered), "Rate unavailable")
+  assert converter.get_parsed_amount(target, Right)
+    == Some(amount_fixture.amount(0.00000002))
+  assert !string.contains(app_fixture.render(recovered), "Rate unavailable")
   assert url_state.from_converters(recovered.converters)
     == ClientState(data.converters)
-  assert saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == ClientState(data.converters)
 }
 
 fn start_empty_client() -> Model {
-  let #(model, effects) = client.init(PageData(..page_data(), converters: []))
-  perform(effects)
+  let #(model, effects) =
+    client.init(PageData(..app_fixture.page_data(), converters: []))
+  app_fixture.perform(effects)
   assert list.length(browser_fixture.socket_urls()) == 1
   model
 }
 
 fn close_and_deliver(model: Model) -> Model {
   browser_fixture.close_socket(1001)
-  let disconnected = deliver_messages(model)
+  let disconnected = app_fixture.deliver_messages(model)
   assert browser_fixture.pending_timer_count() == 1
   disconnected
 }
@@ -381,7 +389,7 @@ fn expect_retry(model: Model, delay: Int, attempt: Int) -> Model {
   browser_fixture.advance_time(1)
   let messages = browser_fixture.take_messages()
   assert messages == [FromRates(rates.ReconnectDue)]
-  let retried = list.fold(messages, model, update)
+  let retried = list.fold(messages, model, app_fixture.update)
   assert rates.get_status(retried.rate_connection)
     == rates.Reconnecting(attempt)
   assert list.length(browser_fixture.socket_urls()) == socket_count + 1

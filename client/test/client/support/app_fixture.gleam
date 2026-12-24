@@ -2,20 +2,20 @@
 //// perform effects or read browser state inside `browser_fixture.with_browser`.
 
 import client.{type Model, type Msg, FromRates}
-import client/browser/websocket.{OnTextMessage}
+import client/browser/websocket
 import client/network/rates
 import client/support/browser_fixture
+import client/support/rate_fixture
 import gleam/dynamic
 import gleam/json
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{type Option, Some}
 import gleam/string
 import lustre/effect.{type Effect}
 import lustre/element
 import shared/client_log_level.{Warning}
 import shared/client_state.{type ClientState, ConverterState}
 import shared/currency.{Crypto, Fiat}
-import shared/numbers/non_negative_float.{type NonNegativeFloat}
 import shared/numbers/positive_float.{type PositiveFloat}
 import shared/page_data.{type PageData, PageData}
 import shared/rates/rate_response.{type RateResponse, Kraken, RateResponse}
@@ -53,24 +53,16 @@ pub fn two_current_converters() -> Model {
   |> deliver_messages
   |> receive_response(SubscriptionUpdate(
     subscription_id.from_string_unsafe("converter-1"),
-    quote(1, 2781, Some(rate(2.0))),
+    quote(1, 2781, Some(rate_fixture.rate(2.0))),
   ))
   |> receive_response(SubscriptionUpdate(
     subscription_id.from_string_unsafe("converter-2"),
-    quote(1, 2781, Some(rate(2.0))),
+    quote(1, 2781, Some(rate_fixture.rate(2.0))),
   ))
 }
 
-pub fn quote(from, to, rate) -> RateResponse {
+pub fn quote(from: Int, to: Int, rate: Option(PositiveFloat)) -> RateResponse {
   RateResponse(from, to, rate, Kraken, 123)
-}
-
-pub fn rate(value: Float) -> PositiveFloat {
-  positive_float.from_float_unsafe(value)
-}
-
-pub fn amount(value: Float) -> NonNegativeFloat {
-  non_negative_float.from_float_unsafe(value)
 }
 
 pub fn saved_state() -> ClientState {
@@ -88,7 +80,7 @@ pub fn receive_response(model: Model, response: WebsocketResponse) -> Model {
   update(
     model,
     FromRates(
-      rates.FromWebSocket(OnTextMessage(
+      rates.FromWebSocket(websocket.OnTextMessage(
         response
         |> websocket_response.encode
         |> json.to_string,

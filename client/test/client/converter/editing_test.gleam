@@ -13,7 +13,9 @@ import client/converter/currency_selector
 import client/converter/side.{type Side, Left, Right}
 import client/currency/formatting
 import client/currency/parsing
+import client/support/amount_fixture
 import client/support/converter_fixture.{empty_converter}
+import client/support/rate_fixture
 import client/ui/auto_resize_input.{type InputEvent, InputEvent, Selection}
 import client/ui/button_dropdown.{ArrowDown}
 import gleam/list
@@ -116,10 +118,9 @@ pub fn entered_digits_survive_live_rates_errors_and_recovery_test() {
         UserBlurredAmount(edited_side, input_event("1.2345678900")),
       )
     let rate_updated =
-      converter.with_rate(blurred, Some(positive_float.from_float_unsafe(3.0)))
+      converter.with_rate(blurred, Some(rate_fixture.rate(3.0)))
     let failed = converter.with_rate_error(rate_updated, RateUnavailable)
-    let recovered =
-      converter.with_rate(failed, Some(positive_float.from_float_unsafe(4.0)))
+    let recovered = converter.with_rate(failed, Some(rate_fixture.rate(4.0)))
 
     [rate_updated, failed, recovered]
     |> list.each(fn(current) {
@@ -136,7 +137,7 @@ pub fn entered_digits_survive_live_rates_errors_and_recovery_test() {
 pub fn overflowing_amount_commit_or_blur_preserves_entry_and_can_be_corrected_test() {
   list.each([#(Left, 2.0), #(Right, 0.5)], fn(test_case) {
     let #(edited_side, value) = test_case
-    let rate = positive_float.from_float_unsafe(value)
+    let rate = rate_fixture.rate(value)
     let calculated_side = side.opposite_side(edited_side)
 
     list.each([False, True], fn(commit_before_blur) {
@@ -193,10 +194,10 @@ pub fn overflowing_amount_commit_or_blur_preserves_entry_and_can_be_corrected_te
 }
 
 pub fn live_rate_overflow_preserves_entry_and_recovers_with_a_valid_rate_test() {
-  let safe_rate = positive_float.from_float_unsafe(1.0)
+  let safe_rate = rate_fixture.rate(1.0)
   list.each([#(Left, 2.0), #(Right, 0.5)], fn(test_case) {
     let #(edited_side, value) = test_case
-    let overflowing_rate = positive_float.from_float_unsafe(value)
+    let overflowing_rate = rate_fixture.rate(value)
     let calculated_side = side.opposite_side(edited_side)
     let initial = converter.with_rate(new_mixed_converter(), Some(safe_rate))
     let #(pending, revision) =
@@ -233,10 +234,10 @@ pub fn live_rate_overflow_preserves_entry_and_recovers_with_a_valid_rate_test() 
 }
 
 pub fn pending_overflowing_amount_uses_latest_rate_test() {
-  let safe_rate = positive_float.from_float_unsafe(1.0)
+  let safe_rate = rate_fixture.rate(1.0)
   list.each([#(Left, 2.0), #(Right, 0.5)], fn(test_case) {
     let #(edited_side, value) = test_case
-    let overflowing_rate = positive_float.from_float_unsafe(value)
+    let overflowing_rate = rate_fixture.rate(value)
     let initial = converter.with_rate(new_mixed_converter(), Some(safe_rate))
     let #(pending, revision) =
       enter_text(focus(initial, edited_side), edited_side, "1.0e308")
@@ -287,10 +288,7 @@ pub fn finalizing_edits_for_currency_changes_or_rate_loss_preserves_digits_test(
           == #(current, [])
 
         let recovered =
-          converter.with_rate(
-            current,
-            Some(positive_float.from_float_unsafe(3.0)),
-          )
+          converter.with_rate(current, Some(rate_fixture.rate(3.0)))
         assert amount_input.get_display_text(amount_input(
             recovered,
             edited_side,
@@ -399,8 +397,7 @@ pub fn seeded_amounts_keep_existing_formatting_until_edited_test() {
       #(1, 2),
       "1.23456789",
     )
-  let original =
-    converter.with_rate(original, Some(positive_float.from_float_unsafe(2.0)))
+  let original = converter.with_rate(original, Some(rate_fixture.rate(2.0)))
   assert amount_input.get_display_text(amount_input(original, Left)) == "1.2346"
   assert amount_input.get_entered_text(amount_input(original, Left)) == None
   assert amount_input.get_display_text(amount_input(original, Right)) == "2.47"
@@ -756,11 +753,8 @@ pub fn pending_draft_waits_for_debounce_and_uses_latest_rate_test() {
     let #(pending, revision) = enter_text(focused, edited_side, "1200")
 
     let rate_updated =
-      converter.with_rate(pending, Some(positive_float.from_float_unsafe(3.0)))
-    assert converter.update(
-        pending,
-        RateReceived(Some(positive_float.from_float_unsafe(3.0))),
-      )
+      converter.with_rate(pending, Some(rate_fixture.rate(3.0)))
+    assert converter.update(pending, RateReceived(Some(rate_fixture.rate(3.0))))
       == #(rate_updated, [])
 
     assert draft_text(rate_updated, edited_side) == "1200"
@@ -785,7 +779,7 @@ pub fn invalid_draft_survives_live_rates_and_can_be_corrected_test() {
     let invalid = commit_draft(pending, edited_side, revision)
 
     let rate_updated =
-      converter.with_rate(invalid, Some(positive_float.from_float_unsafe(3.0)))
+      converter.with_rate(invalid, Some(rate_fixture.rate(3.0)))
 
     assert draft_text(rate_updated, edited_side) == "1,00"
     assert amount_input.get_display_text(amount_input(
@@ -808,10 +802,7 @@ pub fn committed_draft_and_selection_survive_live_rates_test() {
     let committed = commit_draft(pending, edited_side, revision)
 
     let rate_updated =
-      converter.with_rate(
-        committed,
-        Some(positive_float.from_float_unsafe(3.0)),
-      )
+      converter.with_rate(committed, Some(rate_fixture.rate(3.0)))
 
     assert draft_text(rate_updated, edited_side) == "120.00"
     assert amount_input(rate_updated, edited_side)
@@ -863,8 +854,7 @@ pub fn immediate_untouched_blur_preserves_full_precision_test() {
 
 pub fn untouched_focus_blur_does_not_replace_live_updated_amount_test() {
   let focused = focus(new_converter(), Right)
-  let rate_updated =
-    converter.with_rate(focused, Some(positive_float.from_float_unsafe(3.0)))
+  let rate_updated = converter.with_rate(focused, Some(rate_fixture.rate(3.0)))
 
   assert draft_text(rate_updated, Right) == "2000"
   assert amount_input.get_display_text(amount_input(rate_updated, Right))
@@ -935,18 +925,12 @@ pub fn receiving_rate_reports_restored_left_amount_once_test() {
   assert converter.get_parsed_amount(rate_lost, Left) == None
 
   let #(recovered, effects) =
-    converter.update(
-      rate_lost,
-      RateReceived(Some(positive_float.from_float_unsafe(4.0))),
-    )
+    converter.update(rate_lost, RateReceived(Some(rate_fixture.rate(4.0))))
   assert effects == [LeftAmountRestored]
   assert_parsed_amount(recovered, Left, 25.0)
 
   let #(updated, effects) =
-    converter.update(
-      recovered,
-      RateReceived(Some(positive_float.from_float_unsafe(2.0))),
-    )
+    converter.update(recovered, RateReceived(Some(rate_fixture.rate(2.0))))
   assert effects == []
   assert_parsed_amount(updated, Left, 50.0)
 }
@@ -1003,7 +987,7 @@ fn new_converter() -> Converter {
       #(1, 2),
       "1000",
     )
-  converter.with_rate(converter, Some(positive_float.from_float_unsafe(2.0)))
+  converter.with_rate(converter, Some(rate_fixture.rate(2.0)))
 }
 
 fn new_mixed_converter() -> Converter {
@@ -1014,7 +998,7 @@ fn new_mixed_converter() -> Converter {
       #(1, 2),
       "1000",
     )
-  converter.with_rate(converter, Some(positive_float.from_float_unsafe(2.0)))
+  converter.with_rate(converter, Some(rate_fixture.rate(2.0)))
 }
 
 fn input_event(text: String) -> InputEvent {
@@ -1123,7 +1107,7 @@ pub fn update_user_focused_amount_only_updates_targeted_side_test() {
   let target =
     empty_converter()
     |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
+    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
   let #(target, _) = converter.update(target, UserClickedCurrencySelector(Left))
   let #(target, _) =
     converter.update(target, UserFilteredCurrencies(Left, "bit"))
@@ -1139,7 +1123,7 @@ pub fn update_user_focused_amount_only_updates_targeted_side_test() {
   assert left.currency_selector == original_left.currency_selector
   assert amount_input.get_edit_draft(left.amount_input) == Some("100")
   assert amount_input.get_parsed(left.amount_input)
-    == Some(non_negative_float.from_float_unsafe(100.0))
+    == Some(amount_fixture.amount(100.0))
   assert converter.get_converter_input(result, Right) == original_right
 }
 

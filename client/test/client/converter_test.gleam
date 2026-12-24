@@ -5,12 +5,12 @@ import client/converter/amount_input
 import client/converter/currency_selector
 import client/converter/side.{Left, Right}
 import client/currency/collection as currency_collection
+import client/support/amount_fixture
 import client/support/converter_fixture.{empty_converter}
+import client/support/rate_fixture
 import gleam/list
 import gleam/option.{None, Some}
 import shared/currency.{Crypto}
-import shared/numbers/non_negative_float
-import shared/numbers/positive_float
 import shared/rates/rate_request.{RateRequest}
 import shared/websocket_response.{RateUnavailable}
 
@@ -84,7 +84,7 @@ pub fn new_returns_ok_with_valid_inputs_test() {
   assert amount_input.get_parsed(right_converter_input.amount_input) == None
 
   assert amount_input.get_parsed(left_converter_input.amount_input)
-    == Some(non_negative_float.from_float_unsafe(100.5))
+    == Some(amount_fixture.amount(100.5))
 }
 
 // with_master_currency_list
@@ -134,7 +134,7 @@ pub fn loading_indicator_operations_reject_settled_rate_statuses_test() {
   let waiting = converter.waiting_for_rate(empty_converter())
   let assert Ok(armed) = converter.arm_loading_indicator(waiting, 1)
   let settled = [
-    converter.with_rate(armed, Some(positive_float.from_float_unsafe(2.0))),
+    converter.with_rate(armed, Some(rate_fixture.rate(2.0))),
     converter.with_rate(armed, None),
     converter.with_rate_error(armed, RateUnavailable),
   ]

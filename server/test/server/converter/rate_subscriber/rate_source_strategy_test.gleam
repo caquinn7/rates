@@ -14,8 +14,8 @@ import server/integrations/coin_market_cap/cmc_conversion.{
 }
 import server/integrations/kraken/price_store.{PriceEntry}
 import server/integrations/kraken/symbol as kraken_symbol
+import server/support/rate_fixture
 import shared/currency.{Crypto, Fiat}
-import shared/numbers/positive_float
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response
 
@@ -172,7 +172,7 @@ pub fn execute_strategy_returns_kraken_response_when_kraken_price_is_found_test(
 
   let assert KrakenStrategy(_) = strategy
 
-  let expected_price = positive_float.from_float_unsafe(50_000.0)
+  let expected_price = rate_fixture.rate(50_000.0)
   let config =
     StrategyConfig(
       check_for_kraken_price: fn(_) {
@@ -202,10 +202,7 @@ pub fn inverse_kraken_rates_preserve_the_provider_timestamp_test() {
   let config =
     StrategyConfig(
       check_for_kraken_price: fn(_) {
-        Ok(PriceEntry(
-          positive_float.from_float_unsafe(50_000.0),
-          1_794_146_160_550,
-        ))
+        Ok(PriceEntry(rate_fixture.rate(50_000.0), 1_794_146_160_550))
       },
       request_cmc_conversion: fn(_) { panic as "CMC must not be used" },
       on_kraken_fallback: fn(_) { panic as "Kraken failure not expected" },
@@ -219,7 +216,7 @@ pub fn inverse_kraken_rates_preserve_the_provider_timestamp_test() {
     )
 
   let assert Ok(response) = result
-  assert response.rate == Some(positive_float.from_float_unsafe(0.00002))
+  assert response.rate == Some(rate_fixture.rate(0.00002))
   assert response.timestamp == 1_794_146_160_550
   assert next_source == KrakenStrategy(symbol)
 }
@@ -244,7 +241,7 @@ pub fn execute_strategy_falls_back_to_cmc_when_kraken_price_not_found_test() {
 
   let assert KrakenStrategy(_) = strategy
 
-  let expected_price = positive_float.from_float_unsafe(100_000.0)
+  let expected_price = rate_fixture.rate(100_000.0)
   let events = process.new_subject()
   let request_cmc_conversion = fn(conversion_params: CmcConversionParameters) {
     process.send(events, CmcRequested)
@@ -254,7 +251,7 @@ pub fn execute_strategy_falls_back_to_cmc_when_kraken_price_not_found_test() {
         conversion_params.id,
         "BTC",
         "Bitcoin",
-        positive_float.from_float_unsafe(1.0),
+        rate_fixture.rate(1.0),
         dict.from_list([#("2781", QuoteItem(Some(expected_price), 1000))]),
       ),
     ))
@@ -287,7 +284,7 @@ pub fn execute_strategy_falls_back_to_cmc_when_kraken_price_not_found_test() {
 pub fn execute_strategy_returns_cmc_response_when_successful_test() {
   let rate_request = RateRequest(1, 2781)
 
-  let expected_price = positive_float.from_float_unsafe(100_000.0)
+  let expected_price = rate_fixture.rate(100_000.0)
   let cmc_get_rate = fn(conversion_params: CmcConversionParameters) {
     Ok(CmcApiSuccess(
       CmcStatus(0, None),
@@ -295,7 +292,7 @@ pub fn execute_strategy_returns_cmc_response_when_successful_test() {
         conversion_params.id,
         "BTC",
         "Bitcoin",
-        positive_float.from_float_unsafe(1.0),
+        rate_fixture.rate(1.0),
         dict.from_list([#("2781", QuoteItem(Some(expected_price), 1000))]),
       ),
     ))

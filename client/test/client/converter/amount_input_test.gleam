@@ -1,11 +1,11 @@
 import client/converter/amount_input.{Increased}
+import client/support/amount_fixture
 import client/ui/auto_resize_input.{type InputEvent, InputEvent, Selection}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import shared/currency.{Crypto}
-import shared/numbers/non_negative_float
 
 const bitcoin = Crypto(1, "Bitcoin", "BTC", None)
 
@@ -36,8 +36,7 @@ pub fn placeholder_operations_preserve_pending_edit_test() {
     amount_input.update_draft(committed, InputEvent("12,345.600", 4, 7))
   let selection = Some(Selection("12345.600", 3, 6, revision))
 
-  assert amount_input.get_parsed(pending)
-    == Some(non_negative_float.from_float_unsafe(2.5))
+  assert amount_input.get_parsed(pending) == Some(amount_fixture.amount(2.5))
   assert amount_input.get_entered_text(pending) == Some("2.5000")
 
   let cleared = amount_input.with_cleared_amount(pending)
@@ -77,8 +76,7 @@ pub fn commit_pending_edit_keeps_numeric_and_entered_values_consistent_test() {
       |> amount_input.with_started_edit(event("7"))
     let assert Ok(#(pending, revision)) =
       amount_input.update_draft(focused, event(text))
-    assert amount_input.get_parsed(pending)
-      == Some(non_negative_float.from_float_unsafe(7.0))
+    assert amount_input.get_parsed(pending) == Some(amount_fixture.amount(7.0))
 
     let assert Ok(committed) =
       amount_input.commit_pending_edit(pending, revision)
@@ -86,7 +84,7 @@ pub fn commit_pending_edit_keeps_numeric_and_entered_values_consistent_test() {
     assert amount_input.get_display_text(committed) == display
     assert amount_input.get_entered_text(committed) == Some(retained)
     assert amount_input.get_parsed(committed)
-      == Some(non_negative_float.from_float_unsafe(value))
+      == Some(amount_fixture.amount(value))
     assert amount_input.get_edit_draft(committed)
       == Some(string.replace(text, ",", ""))
     assert amount_input.get_edit_selection(committed) == None
@@ -108,8 +106,7 @@ pub fn stale_revision_is_rejected_and_invalid_draft_can_commit_test() {
   assert revision == first_revision + 1
   assert amount_input.update_draft(pending, event("1,00")) == Error(Nil)
   assert amount_input.commit_pending_edit(pending, first_revision) == Error(Nil)
-  assert amount_input.get_parsed(pending)
-    == Some(non_negative_float.from_float_unsafe(7.0))
+  assert amount_input.get_parsed(pending) == Some(amount_fixture.amount(7.0))
 
   let assert Ok(committed) = amount_input.commit_pending_edit(pending, revision)
   assert amount_input.get_display_text(committed) == "1,00"
@@ -129,8 +126,7 @@ pub fn finish_edit_commits_latest_text_and_invalidates_revision_test() {
 
   let #(finished, committed) = amount_input.finish_edit(pending, "3.1400")
   assert committed
-  assert amount_input.get_parsed(finished)
-    == Some(non_negative_float.from_float_unsafe(3.14))
+  assert amount_input.get_parsed(finished) == Some(amount_fixture.amount(3.14))
   assert amount_input.get_display_text(finished) == "3.1400"
   assert amount_input.get_entered_text(finished) == Some("3.1400")
   assert amount_input.get_edit_draft(finished) == None
@@ -144,7 +140,7 @@ pub fn finish_edit_commits_latest_text_and_invalidates_revision_test() {
 }
 
 pub fn finishing_untouched_edit_preserves_stored_value_test() {
-  let value = non_negative_float.from_float_unsafe(1.23456789)
+  let value = amount_fixture.amount(1.23456789)
   let original =
     amount_input.new()
     |> amount_input.with_parsed_amount(bitcoin, value)
@@ -161,7 +157,7 @@ pub fn finishing_untouched_edit_preserves_stored_value_test() {
   assert amount_input.get_edit_draft(finished) == None
 
   // An untouched edit can outlive a live update to the committed amount.
-  let latest = non_negative_float.from_float_unsafe(3.0)
+  let latest = amount_fixture.amount(3.0)
   let updated = amount_input.with_parsed_amount(focused, bitcoin, latest)
   let #(finished, committed) = amount_input.finish_edit(updated, draft)
   assert !committed

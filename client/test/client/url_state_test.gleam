@@ -7,13 +7,13 @@
 import client/converter.{type Converter}
 import client/converter/side.{Left, Right}
 import client/support/browser_fixture
+import client/support/rate_fixture
 import client/url_state
 import gleam/list
 import gleam/option.{Some}
 import gleam/uri
 import shared/client_state.{type ClientState, ClientState, ConverterState}
 import shared/currency.{Crypto, Fiat}
-import shared/numbers/positive_float
 
 pub fn from_converters_preserves_order_and_amounts_test() {
   let converters = [
@@ -56,8 +56,7 @@ pub fn save_waits_for_all_calculated_left_amounts_test() {
   assert browser_fixture.encoded_state() == previous_state
   assert browser_fixture.url_write_count() == 1
 
-  let resolved =
-    converter.with_rate(pending, Some(positive_float.from_float_unsafe(4.0)))
+  let resolved = converter.with_rate(pending, Some(rate_fixture.rate(4.0)))
   url_state.save([ready, resolved])
   assert browser_fixture.encoded_state() == "v1:1-2-10;2-3-25"
   assert browser_fixture.url_write_count() == 2

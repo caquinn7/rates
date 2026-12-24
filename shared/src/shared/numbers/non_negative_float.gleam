@@ -7,8 +7,6 @@ import gleam/string
 import shared/internal/numbers as number_ops
 import shared/numbers/positive_float.{type PositiveFloat}
 
-pub const max = NonNegativeFloat(1.7976931348623157e308)
-
 /// A non-negative floating-point number.
 ///
 /// The `NonNegativeFloat` type guarantees that the wrapped `Float` is
@@ -27,14 +25,6 @@ pub fn new(f: Float) -> Result(NonNegativeFloat, Nil) {
     True if f <=. 0.0 -> Ok(NonNegativeFloat(0.0))
     True -> Ok(NonNegativeFloat(f))
     False -> Error(Nil)
-  }
-}
-
-/// Panics on invalid input!
-pub fn from_float_unsafe(f: Float) -> NonNegativeFloat {
-  case new(f) {
-    Ok(n) -> n
-    Error(_) -> panic as "Expected a non-negative, finite value"
   }
 }
 
@@ -76,22 +66,6 @@ pub fn unwrap(n: NonNegativeFloat) -> Float {
   with_value(n, function.identity)
 }
 
-/// Returns `True` if the inner value is exactly `0.0`, otherwise `False`.
-pub fn is_zero(n: NonNegativeFloat) -> Bool {
-  with_value(n, fn(f) { f == 0.0 })
-}
-
-/// Attempts to multiply two `NonNegativeFloat` values,
-/// returning `Error(Nil)` if the result overflows.
-pub fn multiply(
-  a: NonNegativeFloat,
-  b: NonNegativeFloat,
-) -> Result(NonNegativeFloat, Nil) {
-  use a <- with_value(a)
-  use b <- with_value(b)
-  result.map(number_ops.safe_multiply(a, b), NonNegativeFloat)
-}
-
 /// Attempts to multiply a `NonNegativeFloat` by a `PositiveFloat`,
 /// returning `Error(Nil)` if the result overflows.
 pub fn multiply_by_positive(
@@ -103,18 +77,6 @@ pub fn multiply_by_positive(
   result.map(number_ops.safe_multiply(a, b), NonNegativeFloat)
 }
 
-/// Attempts to divide two `NonNegativeFloat` values,
-/// returning `Error(Nil)` if the operation fails (e.g., division by zero, overflow).
-pub fn divide(
-  a: NonNegativeFloat,
-  b: NonNegativeFloat,
-) -> Result(NonNegativeFloat, Nil) {
-  use a <- with_value(a)
-  use b <- with_value(b)
-  use <- bool.guard(b == 0.0, Error(Nil))
-  result.try(number_ops.safe_divide(a, b), new)
-}
-
 /// Attempts to divide a `NonNegativeFloat` by a `PositiveFloat`,
 /// returning `Error(Nil)` if the result overflows.
 pub fn divide_by_positive(
@@ -124,20 +86,6 @@ pub fn divide_by_positive(
   use a <- with_value(a)
   use b <- positive_float.with_value(b)
   result.map(number_ops.safe_divide(a, b), NonNegativeFloat)
-}
-
-/// Returns `True` if the first `NonNegativeFloat` is strictly less than the second, otherwise `False`.
-pub fn is_less_than(a: NonNegativeFloat, b: NonNegativeFloat) -> Bool {
-  use a <- with_value(a)
-  use b <- with_value(b)
-  a <. b
-}
-
-/// Returns `True` if the first `NonNegativeFloat` is strictly greater than the second, otherwise `False`.
-pub fn is_greater_than(a: NonNegativeFloat, b: NonNegativeFloat) -> Bool {
-  use a <- with_value(a)
-  use b <- with_value(b)
-  a >. b
 }
 
 /// Converts a `NonNegativeFloat` to its string representation

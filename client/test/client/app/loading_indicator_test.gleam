@@ -6,6 +6,7 @@ import client.{type Model}
 import client/browser/websocket.{OnTextMessage}
 import client/converter.{Waiting}
 import client/network/rates
+import client/support/rate_fixture
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -14,7 +15,6 @@ import lustre/element
 import shared/client_log_level
 import shared/client_state.{ConverterState}
 import shared/currency.{Crypto, Fiat}
-import shared/numbers/positive_float
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response.{Kraken, RateResponse}
@@ -40,7 +40,7 @@ pub fn loading_spinner_replaces_equals_only_after_its_timer_fires_test() {
 }
 
 pub fn fast_rate_responses_never_show_the_spinner_test() {
-  list.each([Some(positive_float.from_float_unsafe(2.0)), None], fn(rate) {
+  list.each([Some(rate_fixture.rate(2.0)), None], fn(rate) {
     let resolved = receive_response(loading_model(1), rate_update(rate))
 
     assert deliver_loading_timer(resolved, 1) == resolved
@@ -77,10 +77,7 @@ pub fn errors_are_visible_immediately_and_ignore_the_loading_timer_test() {
 pub fn arriving_rate_restores_equals_immediately_test() {
   let visible = deliver_loading_timer(loading_model(1), 1)
   let resolved =
-    receive_response(
-      visible,
-      rate_update(Some(positive_float.from_float_unsafe(2.0))),
-    )
+    receive_response(visible, rate_update(Some(rate_fixture.rate(2.0))))
 
   assert !has_loading_spinner(resolved)
   assert has_equal_sign(resolved)

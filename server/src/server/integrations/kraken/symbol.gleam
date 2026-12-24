@@ -48,8 +48,6 @@ pub fn apply_price_direction(
 ) -> Result(PositiveFloat, Nil) {
   case symbol {
     Direct(..) -> Ok(price)
-    Reversed(..) ->
-      positive_float.from_float_unsafe(1.0)
-      |> positive_float.divide(by: price)
+    Reversed(..) -> positive_float.divide(positive_float.one, by: price)
   }
 }
