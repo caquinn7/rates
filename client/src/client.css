@@ -33,3 +33,13 @@
 body {
   font-family: var(--font-mono);
 }
+
+.auto-resize-input {
+  width: var(--auto-resize-input-min-width);
+  min-width: var(--auto-resize-input-min-width);
+  flex-shrink: 0;
+}
+
+@supports (field-sizing: content) {
+  .auto-resize-input { field-sizing: content; width: auto; }
+}

@@ -24,20 +24,6 @@ pub fn contains(element1: Element, element2: Element) -> Bool
 @external(javascript, "./element_ffi.mjs", "textContent")
 pub fn text_content(element: Element) -> String
 
-@external(javascript, "./element_ffi.mjs", "getComputedStyleProperty")
-pub fn get_computed_style_property(
-  element: Element,
-  property_name: String,
-) -> String
-
-@external(javascript, "./element_ffi.mjs", "copyInputStyles")
-pub fn copy_input_styles(from element1: Element, to element2: Element) -> Nil
-
-// Layout
-
-@external(javascript, "./element_ffi.mjs", "offsetWidth")
-pub fn offset_width(element: Element) -> Int
-
 // Interaction
 
 @external(javascript, "./element_ffi.mjs", "focus")
@@ -54,3 +40,7 @@ pub fn set_selection_range(
 
 @external(javascript, "./element_ffi.mjs", "scrollIntoView")
 pub fn scroll_into_view(element: Element) -> Nil
+
+/// Returns an attribute value if present.
+@external(javascript, "./element_ffi.mjs", "getAttribute")
+pub fn get_attribute(element: Element, name: String) -> Result(String, Nil)

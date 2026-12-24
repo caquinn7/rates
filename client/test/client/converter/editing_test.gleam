@@ -1,7 +1,11 @@
+//// Tests the converter's amount editing lifecycle on both sides. Covers draft
+//// validation, formatting and selection restoration, debounced commits, and
+//// how rate updates and currency changes affect pending edits.
+
 import client/converter.{
   type Converter, AmountCommitDue, AmountCommitted, LeftAmountRestored,
-  RateReceived, ScheduleAmountCommit, UserBlurredAmount, UserEnteredAmount,
-  UserFocusedAmount,
+  RateReceived, RestoreAmountSelection, ScheduleAmountCommit, UserBlurredAmount,
+  UserEnteredAmount, UserFocusedAmount,
 }
 import client/converter/amount_input.{type AmountInput}
 import client/converter/currency_selector
@@ -589,6 +593,24 @@ pub fn draft_keeps_decimal_points_and_trailing_zeros_after_commit_test() {
   })
 }
 
+pub fn focusing_grouped_amount_requests_selection_restoration_test() {
+  list.each([Left, Right], fn(edited_side) {
+    let target = new_converter()
+    let displayed =
+      amount_input.get_display_text(amount_input(target, edited_side))
+    let #(focused, effects) =
+      converter.update(
+        target,
+        UserFocusedAmount(edited_side, InputEvent(displayed, 1, 4)),
+      )
+    let assert Some(selection) =
+      amount_input.get_edit_selection(amount_input(focused, edited_side))
+    assert selection.start == 1
+    assert selection.end == 3
+    assert effects == [RestoreAmountSelection(edited_side)]
+  })
+}
+
 pub fn grouped_paste_is_validated_then_ungrouped_with_selection_test() {
   list.each([Left, Right], fn(edited_side) {
     let focused = focus(new_converter(), edited_side)
@@ -597,7 +619,11 @@ pub fn grouped_paste_is_validated_then_ungrouped_with_selection_test() {
     let #(pending, effect) =
       converter.update(focused, UserEnteredAmount(edited_side, pasted_text))
 
-    let assert [ScheduleAmountCommit(_, revision)] = effect
+    let assert [
+      ScheduleAmountCommit(_, revision),
+      RestoreAmountSelection(restored_side),
+    ] = effect
+    assert restored_side == edited_side
     let amount = amount_input(pending, edited_side)
 
     assert amount_input.get_edit_draft(amount) == Some("12345.600")
@@ -1011,7 +1037,7 @@ fn enter_text(
 ) -> #(Converter, Int) {
   let #(pending, effect) =
     converter.update(converter, UserEnteredAmount(side, input_event(text)))
-  let assert [ScheduleAmountCommit(_, revision)] = effect
+  let assert [ScheduleAmountCommit(_, revision), ..] = effect
   #(pending, revision)
 }
 

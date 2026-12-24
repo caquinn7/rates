@@ -1,3 +1,10 @@
+//// Tests when client updates save converter state to the URL and whether the
+//// saved amounts survive a round trip through page data. Covers edits,
+//// currency changes, rate updates, and conversion overflow.
+////
+//// `browser_fixture_ffi.mjs`, through `browser_fixture`, records URL writes
+//// and history state and provides a WebSocket stub for subscription effects.
+
 import client.{type Model, Model}
 import client/browser/websocket.{OnTextMessage}
 import client/browser_fixture

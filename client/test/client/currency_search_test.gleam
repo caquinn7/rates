@@ -1,3 +1,10 @@
+//// Tests how currency search results merge into the shared catalog and update
+//// selectors, including late responses after a converter has been deleted.
+////
+//// `browser_fixture_ffi.mjs`, through `browser_fixture`, lets tests complete
+//// HTTP requests in a chosen order and observe URL writes and WebSocket sends.
+//// `logger_test_ffi.mjs` captures console output for warning assertions.
+
 import client.{type Model, type Msg}
 import client/browser/websocket.{OnOpen}
 import client/browser_fixture

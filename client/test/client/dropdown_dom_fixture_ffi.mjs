@@ -80,21 +80,6 @@ async function runScenario(scenario) {
   };
   window.cancelAnimationFrame = id => frames.delete(id);
 
-  // The amount input measures pixels inside its shadow root. jsdom does not
-  // compute layout, so supply pixel values for the properties it reads.
-  const getComputedStyle = window.getComputedStyle.bind(window);
-  window.getComputedStyle = element => {
-    const style = getComputedStyle(element);
-    if (!(element.getRootNode() instanceof window.ShadowRoot)) return style;
-    return new Proxy(style, {
-      get(target, property) {
-        const value = target[property];
-        const measured = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"];
-        return measured.includes(property) && !value.endsWith("px") ? "0px" : value;
-      },
-    });
-  };
-
   focusCalls = [];
   scrollCalls = [];
   const focus = window.HTMLElement.prototype.focus;
@@ -111,8 +96,13 @@ async function runScenario(scenario) {
 
   try {
     await withBrowserAsync(async () => {
-      const scenarios = await import("./dropdown_interaction_test.mjs");
-      await scenarios[scenario]();
+      if (scenario === "native_amount_dom") {
+        const scenarios = await import("./ui/auto_resize_input_test.mjs");
+        await scenarios.native_amount_dom();
+      } else {
+        const scenarios = await import("./dropdown_interaction_test.mjs");
+        await scenarios[scenario]();
+      }
       checkDomErrors();
     }, window);
   } finally {

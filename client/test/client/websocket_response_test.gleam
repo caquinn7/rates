@@ -1,3 +1,7 @@
+//// Tests how `client.update` routes rate responses to the matching converter,
+//// preserves amount edits on failures, and recovers from rate and protocol
+//// errors. The tests deliver synthetic WebSocket messages directly to update.
+
 import client.{type Model, Model}
 import client/browser/websocket.{OnTextMessage, OnUnsupportedMessageType}
 import client/converter.{type Converter, Current, Failed, NotTracked, Waiting}

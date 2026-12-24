@@ -1,3 +1,7 @@
+//// Tests when a converter shows its loading spinner, restores the equals sign,
+//// or displays an error. The tests send timer and rate messages directly to
+//// `client.update` and check the resulting model and rendered markup.
+
 import client.{type Model}
 import client/browser/websocket.{OnTextMessage}
 import client/converter.{Waiting}

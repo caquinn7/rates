@@ -1,3 +1,11 @@
+//// Tests currency dropdown clicks, filtering, keyboard navigation, selection,
+//// and deferred focus and scrolling in a running Lustre app.
+////
+//// `dropdown_dom_fixture_ffi.mjs` runs each scenario in a Node worker with
+//// jsdom, dispatches DOM events, and records focus and scroll calls.
+//// `browser_fixture_ffi.mjs` supplies HTTP and WebSocket stubs and records URL
+//// writes so the tests can check the effects of selecting a currency.
+
 import client
 import client/browser_fixture
 import client/dropdown_dom_fixture as dom

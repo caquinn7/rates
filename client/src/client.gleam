@@ -19,6 +19,7 @@ import gleam/function
 import gleam/int
 import gleam/json
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import lustre
@@ -41,17 +42,14 @@ const converter_id_prefix = "converter"
 const loading_indicator_delay_ms = 300
 
 /// Starts the client application using the page data embedded in the document.
-/// Registers the auto-resizing input, mounts the Lustre application and
-/// forwards document clicks to its update function.
-/// Panics if the application cannot be initialized.
+/// Mounts the Lustre application and forwards document clicks to its update
+/// function. Panics if the application cannot be initialized.
 pub fn main() -> Nil {
   let assert Ok(json_str) =
     result.map(document.query_selector("#model"), browser_element.text_content)
 
   let assert Ok(page_data) = json.parse(json_str, page_data.decoder())
   logger.set_level(page_data.client_log_level)
-
-  let assert Ok(_) = auto_resize_input.register()
 
   let app = lustre.application(init, update, view)
   let assert Ok(runtime) = lustre.start(app, "#app", page_data)
@@ -339,6 +337,23 @@ fn handle_converter_effect(
         )
 
       #(model, commit_effect)
+    }
+
+    converter.RestoreAmountSelection(side) -> {
+      let selection =
+        converter.get_converter_input(target, side).amount_input
+        |> amount_input.get_edit_selection
+
+      case selection {
+        Some(selection) -> #(
+          model,
+          auto_resize_input.restore_selection(
+            converter.get_amount_input_id(target, side),
+            selection,
+          ),
+        )
+        None -> #(model, effect.none())
+      }
     }
 
     converter.AmountCommitted -> #(model, schedule_state_snapshot())

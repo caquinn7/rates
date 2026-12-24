@@ -1,3 +1,10 @@
+//// Tests client startup from page data, converter row changes, WebSocket
+//// subscriptions and reconnects, and the timers for edits and rate indicators.
+////
+//// `browser_fixture_ffi.mjs`, through `browser_fixture`, stubs WebSocket and
+//// browser history and controls time and reconnect jitter. Tests can drive
+//// socket events, inspect outgoing messages and URL writes, and fire timers.
+
 import client.{
   type Model, type Msg, FromRates, UserClickedAddConverter,
   UserClickedDeleteConverter,
