@@ -19,11 +19,12 @@ import lustre/dev/query
 import lustre/dev/simulate
 import lustre/effect
 import lustre/element
-import shared/client_state.{ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{ClientState}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{RateRequest}
 import shared/subscriptions/subscription_id
-import shared/websocket_request.{Subscribe}
+import shared/subscriptions/websocket_request.{Subscribe}
 
 pub fn startup_single_row_controls_and_add_click_test() {
   use <- browser_fixture.with_browser

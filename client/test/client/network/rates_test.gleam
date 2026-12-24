@@ -8,7 +8,7 @@ import gleam/option.{None}
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response.{Kraken, RateResponse}
 import shared/subscriptions/subscription_id
-import shared/websocket_response.{
+import shared/subscriptions/websocket_response.{
   ProtocolError, RateUnavailable, SubscriptionFailed, SubscriptionUpdate,
 }
 

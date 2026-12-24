@@ -4,7 +4,8 @@ import gleam/option.{None, Some}
 import gleam/string
 import server/web/routes/home
 import shared/client_log_level.{Debug, Warning}
-import shared/client_state.{ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{ClientState}
 import shared/currency.{Crypto, Fiat}
 import shared/page_data
 import wisp

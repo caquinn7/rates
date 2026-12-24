@@ -21,14 +21,15 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import shared/client_log_level.{Warning}
-import shared/client_state.{ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{ClientState}
 import shared/currency.{Crypto, Fiat}
 import shared/page_data.{PageData}
 import shared/subscriptions/subscription_id
-import shared/websocket_response.{SubscriptionUpdate}
+import shared/subscriptions/websocket_response.{SubscriptionUpdate}
 
 pub fn startup_requires_both_default_converter_currencies_test() {
-  let default = client_state.default_converter
+  let default = converter_state.default_converter
   let cases = [
     #(default.from, ConverterState(1027, 2781, 10.0)),
     #(default.to, ConverterState(1, 1027, 10.0)),

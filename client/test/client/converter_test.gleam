@@ -12,7 +12,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import shared/currency.{Crypto}
 import shared/rates/rate_request.{RateRequest}
-import shared/websocket_response.{RateUnavailable}
+import shared/subscriptions/websocket_response.{RateUnavailable}
 
 // new
 

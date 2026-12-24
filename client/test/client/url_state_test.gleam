@@ -12,7 +12,8 @@ import client/url_state
 import gleam/list
 import gleam/option.{Some}
 import gleam/uri
-import shared/client_state.{type ClientState, ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{type ClientState, ClientState}
 import shared/currency.{Crypto, Fiat}
 
 pub fn from_converters_preserves_order_and_amounts_test() {
@@ -106,7 +107,7 @@ fn assert_saved_url(expected: ClientState, writes: Int) -> Nil {
   let assert Ok(params) = uri.parse_query(query)
   let state_params = list.filter(params, fn(param) { param.0 == "state" })
   let assert [#(_, encoded)] = state_params
-  assert client_state.decode(encoded) == Ok(expected)
+  assert converter_url.decode(encoded) == Ok(expected)
   assert list.filter(params, fn(param) { param.0 != "state" })
     == [#("tag", "one"), #("tag", "two words"), #("escaped&key", "a+b&c")]
   assert browser_fixture.url_write_count() == writes

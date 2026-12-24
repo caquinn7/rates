@@ -30,7 +30,7 @@ import lustre/element/html
 import lustre/element/keyed
 import lustre/event
 import rsvp
-import shared/client_state.{ConverterState}
+import shared/converter_state.{ConverterState}
 import shared/currency.{type Currency}
 import shared/page_data.{type PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
@@ -100,7 +100,7 @@ pub fn model_with_converter(model: Model, converter: Converter) -> Model {
 /// loading indicators. Panics if the catalog lacks a currency required by the
 /// default converter.
 pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
-  let ConverterState(from:, to:, ..) = client_state.default_converter
+  let ConverterState(from:, to:, ..) = converter_state.default_converter
   list.each([from, to], fn(id) {
     let assert True =
       list.any(flags.currencies, fn(currency) { currency.id == id })
@@ -387,7 +387,7 @@ fn handle_converter_effect(
 }
 
 fn add_converter(model: Model) -> #(Model, Effect(Msg)) {
-  let ConverterState(from:, to:, amount:) = client_state.default_converter
+  let ConverterState(from:, to:, amount:) = converter_state.default_converter
 
   let assert Ok(new_converter) =
     converter.new(

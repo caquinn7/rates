@@ -11,8 +11,10 @@ import shared/rates/rate_request.{type RateRequest}
 import shared/rates/rate_response.{type RateResponse}
 import shared/subscriptions/subscription_id.{type SubscriptionId}
 import shared/subscriptions/subscription_request.{SubscriptionRequest}
-import shared/websocket_request.{type WebsocketRequest, Subscribe, Unsubscribe}
-import shared/websocket_response.{
+import shared/subscriptions/websocket_request.{
+  type WebsocketRequest, Subscribe, Unsubscribe,
+}
+import shared/subscriptions/websocket_response.{
   type SubscriptionError, ProtocolError, SubscriptionFailed, SubscriptionUpdate,
 }
 

@@ -3,7 +3,7 @@ import gleam/json
 import shared/rates/rate_request.{RateRequest}
 import shared/subscriptions/subscription_id
 import shared/subscriptions/subscription_request.{SubscriptionRequest}
-import shared/websocket_request.{Subscribe, Unsubscribe, encode}
+import shared/subscriptions/websocket_request.{Subscribe, Unsubscribe, encode}
 
 pub fn encode_subscribe_test() {
   let assert Ok(sub_id) = subscription_id.new("1")

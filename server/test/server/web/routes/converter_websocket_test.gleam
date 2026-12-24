@@ -45,8 +45,8 @@ import shared/currency.{Crypto, Fiat}
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response.{CoinMarketCap, RateResponse}
 import shared/subscriptions/subscription_id
-import shared/websocket_request
-import shared/websocket_response.{
+import shared/subscriptions/websocket_request
+import shared/subscriptions/websocket_response.{
   type WebsocketResponse, CurrencyNotFound, ProtocolError, RateUnavailable,
   SubscriptionFailed, SubscriptionUpdate,
 }

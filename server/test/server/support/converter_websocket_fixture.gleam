@@ -27,8 +27,8 @@ import shared/currency.{Crypto, Fiat}
 import shared/rates/rate_request.{RateRequest}
 import shared/subscriptions/subscription_id.{type SubscriptionId}
 import shared/subscriptions/subscription_request.{SubscriptionRequest}
-import shared/websocket_request
-import shared/websocket_response.{type WebsocketResponse}
+import shared/subscriptions/websocket_request
+import shared/subscriptions/websocket_response.{type WebsocketResponse}
 
 pub const bitcoin_id = 1
 

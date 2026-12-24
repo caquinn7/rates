@@ -14,13 +14,14 @@ import gleam/json
 import gleam/list
 import gleam/option.{Some}
 import shared/client_log_level.{Off}
-import shared/client_state.{ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{ClientState}
 import shared/currency.{Crypto, Fiat}
 import shared/page_data.{type PageData, PageData}
 import shared/rates/rate_request.{RateRequest}
 import shared/subscriptions/subscription_id
 import shared/subscriptions/subscription_request.{SubscriptionRequest}
-import shared/websocket_request.{Subscribe}
+import shared/subscriptions/websocket_request.{Subscribe}
 
 const first_left = "currency-selector-converter-1-left"
 
@@ -40,7 +41,7 @@ pub fn document_clicks() -> Promise(Nil) {
   assert selections() == ["BTC", "USD", "ETH", "BTC"]
   assert browser_fixture.url_write_count() == 1
   assert list.length(browser_fixture.sent_messages()) == 2
-  assert client_state.decode(browser_fixture.encoded_state())
+  assert converter_url.decode(browser_fixture.encoded_state())
     == Ok(ClientState(initial_data().converters))
   let before = baseline()
 
@@ -347,7 +348,7 @@ fn assert_unchanged(before: Baseline) -> Nil {
 fn assert_selection(
   before: Baseline,
   symbols: List(String),
-  states: List(client_state.ConverterState),
+  states: List(converter_state.ConverterState),
   converter_id: String,
   from: Int,
   to: Int,
@@ -355,7 +356,7 @@ fn assert_selection(
   assert dom.visible_selectors() == []
   assert selections() == symbols
   assert browser_fixture.url_write_count() == before.writes + 1
-  assert client_state.decode(browser_fixture.encoded_state())
+  assert converter_url.decode(browser_fixture.encoded_state())
     == Ok(ClientState(states))
   let sent = browser_fixture.sent_messages()
   assert list.take(sent, list.length(before.sent)) == before.sent

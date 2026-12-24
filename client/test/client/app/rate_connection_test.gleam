@@ -22,14 +22,15 @@ import gleam/json
 import gleam/list
 import gleam/option.{Some}
 import gleam/string
-import shared/client_state.{ClientState, ConverterState}
+import shared/converter_state.{ConverterState}
+import shared/converter_url.{ClientState}
 import shared/currency.{Crypto}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
 import shared/subscriptions/subscription_id
 import shared/subscriptions/subscription_request.{SubscriptionRequest}
-import shared/websocket_request.{Subscribe, Unsubscribe}
-import shared/websocket_response.{
+import shared/subscriptions/websocket_request.{Subscribe, Unsubscribe}
+import shared/subscriptions/websocket_response.{
   RateUnavailable, SubscriptionFailed, SubscriptionUpdate,
 }
 

@@ -44,7 +44,7 @@ import server/web/routes/market_websocket
 import server/web/services.{type Services, Services}
 import shared/client_log_level.{Warning}
 import shared/subscriptions/subscription_id
-import shared/websocket_response.{SubscriptionUpdate}
+import shared/subscriptions/websocket_response.{SubscriptionUpdate}
 
 const router_config =
   router.Config(

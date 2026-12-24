@@ -13,13 +13,13 @@ import gleam/option.{None, Some}
 import gleam/string
 import lustre/element
 import shared/client_log_level
-import shared/client_state.{ConverterState}
+import shared/converter_state.{ConverterState}
 import shared/currency.{Crypto, Fiat}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response.{Kraken, RateResponse}
 import shared/subscriptions/subscription_id
-import shared/websocket_response.{
+import shared/subscriptions/websocket_response.{
   CurrencyNotFound, RateUnavailable, SubscriptionFailed, SubscriptionUpdate,
 }
 

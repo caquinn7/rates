@@ -6,7 +6,8 @@ import lustre/attribute
 import lustre/element.{type Element}
 import lustre/element/html
 import shared/client_log_level.{type Level}
-import shared/client_state.{type ClientState, type ConverterState, ClientState}
+import shared/converter_state.{type ConverterState}
+import shared/converter_url.{type ClientState, ClientState}
 import shared/currency.{type Currency}
 import shared/page_data.{type PageData, PageData}
 import wisp.{type Response}
@@ -31,13 +32,13 @@ pub fn resolve_page_data(
 ) -> PageData {
   let client_state = case client_state {
     Some(state) -> state
-    None -> ClientState([client_state.default_converter])
+    None -> ClientState([converter_state.default_converter])
   }
 
   let converters = {
     let validated = filter_valid_converters(client_state.converters, currencies)
     case validated {
-      [] -> [client_state.default_converter]
+      [] -> [converter_state.default_converter]
       _ -> validated
     }
   }

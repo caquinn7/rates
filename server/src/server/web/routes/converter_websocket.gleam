@@ -22,8 +22,8 @@ import server/utils/logger.{type Logger}
 import shared/numbers/positive_float
 import shared/rates/rate_response.{type RateResponse, RateResponse}
 import shared/subscriptions/subscription_id.{type SubscriptionId}
-import shared/websocket_request.{Subscribe, Unsubscribe}
-import shared/websocket_response.{
+import shared/subscriptions/websocket_request.{Subscribe, Unsubscribe}
+import shared/subscriptions/websocket_response.{
   type WebsocketResponse, ProtocolError, SubscriptionFailed, SubscriptionUpdate,
 }
 
