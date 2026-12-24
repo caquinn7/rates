@@ -101,30 +101,36 @@ pub fn model_with_converter(model: Model, converter: Converter) -> Model {
 /// default converter.
 pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
   let ConverterState(from:, to:, ..) = converter_state.default_converter
-  list.each([from, to], fn(id) {
-    let assert True =
-      list.any(flags.currencies, fn(currency) { currency.id == id })
-      as {
-        "currency catalog is missing default converter currency ID "
-        <> int.to_string(id)
-      }
-    Nil
-  })
+  assert_default_currencies_found(from, to, flags.currencies)
 
   let model = model_from_page_data(flags)
-
   let #(model, loading_effects) =
     list.fold(model.converters, #(model, []), fn(acc, target) {
       let #(model, effects) = acc
       let #(model, loading_effect) = schedule_loading_indicator(model, target)
       #(model, [loading_effect, ..effects])
     })
-
   url_state.save(model.converters)
 
   let init_websocket_effect = effect.map(rates.connect(), FromRates)
-
   #(model, effect.batch([init_websocket_effect, ..loading_effects]))
+}
+
+fn assert_default_currencies_found(
+  from: Int,
+  to: Int,
+  currencies: List(Currency),
+) -> Nil {
+  list.each([from, to], fn(id) {
+    case list.any(currencies, fn(currency) { currency.id == id }) {
+      True -> Nil
+      False ->
+        panic as {
+          "currency catalog is missing default converter currency ID "
+          <> int.to_string(id)
+        }
+    }
+  })
 }
 
 /// Builds the initial model from the page's currency catalog and converter
