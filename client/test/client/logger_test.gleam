@@ -1,12 +1,13 @@
 import client/browser/websocket.{OnUnsupportedMessageType}
 import client/logger
 import client/network/rates
+import client/support/console_capture
 import gleam/string
 import shared/client_log_level.{Debug, Error, Info, Off, Warning}
 
 pub fn thresholds_and_runtime_changes_test() {
   let output =
-    capture(
+    console_capture.capture(
       fn() {
         logger.set_level(Debug)
         messages()
@@ -40,7 +41,7 @@ pub fn thresholds_and_runtime_changes_test() {
 
 pub fn unsupported_websocket_message_type_is_logged_test() {
   let output =
-    capture(
+    console_capture.capture(
       fn() {
         logger.set_level(Warning)
         let _ =
@@ -60,9 +61,6 @@ pub fn unsupported_websocket_message_type_is_logged_test() {
 /// Captures synchronous console log calls made during `run` as pipe-separated
 /// `method:message` entries in call order. Restores the original console methods
 /// and invokes `cleanup` even if `run` throws.
-@external(javascript, "./logger_test_ffi.mjs", "capture")
-fn capture(run: fn() -> Nil, cleanup: fn() -> Nil) -> String
-
 fn messages() {
   logger.debug("debug")
   logger.info("info")

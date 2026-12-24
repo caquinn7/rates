@@ -1,8 +1,8 @@
 import client/browser/websocket.{
   OnClose, OnOpen, OnTextMessage, OnUnsupportedMessageType,
 }
-import client/browser_fixture
 import client/network/rates
+import client/support/browser_fixture
 import gleam/json
 import gleam/option.{None}
 import shared/rates/rate_request.{RateRequest}

@@ -1,4 +1,4 @@
-import { toList, Ok, Error } from "../gleam.mjs";
+import { toList, Ok, Error } from "../../gleam.mjs";
 
 let activeBrowser;
 

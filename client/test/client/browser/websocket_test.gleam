@@ -1,7 +1,7 @@
 import client/browser/websocket.{
   InvalidUrl, OnClose, OnTextMessage, OnUnsupportedMessageType, SocketInitFailed,
 }
-import client/browser_fixture
+import client/support/browser_fixture
 import gleam/dynamic
 import gleam/list
 import lustre/effect

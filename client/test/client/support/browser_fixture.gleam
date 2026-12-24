@@ -1,5 +1,5 @@
-//// Shared browser stubs and effect helpers for synchronous client tests.
-//// Call the fixture helpers inside the callback passed to `with_browser`.
+//// Shared browser stubs and effect helpers for client tests. Call the fixture
+//// helpers inside the callback passed to `with_browser` or `with_browser_async`.
 
 import client/browser/websocket.{type WebSocket}
 import gleam/javascript/promise.{type Promise}

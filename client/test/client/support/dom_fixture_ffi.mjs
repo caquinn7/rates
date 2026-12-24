@@ -1,5 +1,5 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { toList } from "../gleam.mjs";
+import { toList } from "../../gleam.mjs";
 import { withBrowserAsync } from "./browser_fixture_ffi.mjs";
 
 let frames;
@@ -7,8 +7,8 @@ let focusCalls;
 let scrollCalls;
 let domErrors;
 
-export async function run(scenario) {
-  const worker = new Worker(new URL(import.meta.url), { workerData: scenario });
+export async function run(modulePath, exportName) {
+  const worker = new Worker(new URL(import.meta.url), { workerData: { modulePath, exportName } });
   let timer;
   try {
     await new Promise((resolve, reject) => {
@@ -51,7 +51,7 @@ if (!isMainThread) {
   );
 }
 
-async function runScenario(scenario) {
+async function runScenario({ modulePath, exportName }) {
   // Lustre subclasses Event and CustomEvent when its modules are evaluated.
   // Import the Gleam scenario after installing the DOM globals in this worker.
   const { JSDOM, VirtualConsole } = await import("jsdom");
@@ -96,13 +96,8 @@ async function runScenario(scenario) {
 
   try {
     await withBrowserAsync(async () => {
-      if (scenario === "native_amount_dom") {
-        const scenarios = await import("./ui/auto_resize_input_test.mjs");
-        await scenarios.native_amount_dom();
-      } else {
-        const scenarios = await import("./dropdown_interaction_test.mjs");
-        await scenarios[scenario]();
-      }
+      const scenarios = await import(new URL(modulePath, import.meta.url));
+      await scenarios[exportName]();
       checkDomErrors();
     }, window);
   } finally {

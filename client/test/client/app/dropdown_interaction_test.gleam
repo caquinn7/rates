@@ -1,14 +1,14 @@
 //// Tests currency dropdown clicks, filtering, keyboard navigation, selection,
 //// and deferred focus and scrolling in a running Lustre app.
 ////
-//// `dropdown_dom_fixture_ffi.mjs` runs each scenario in a Node worker with
+//// `dom_fixture_ffi.mjs` runs each scenario in a Node worker with
 //// jsdom, dispatches DOM events, and records focus and scroll calls.
 //// `browser_fixture_ffi.mjs` supplies HTTP and WebSocket stubs and records URL
 //// writes so the tests can check the effects of selecting a currency.
 
 import client
-import client/browser_fixture
-import client/dropdown_dom_fixture as dom
+import client/support/browser_fixture
+import client/support/dom_fixture as dom
 import gleam/javascript/promise.{type Promise}
 import gleam/json
 import gleam/list
@@ -31,7 +31,7 @@ const second_left = "currency-selector-converter-2-left"
 const second_right = "currency-selector-converter-2-right"
 
 pub fn document_clicks_test() -> Promise(Nil) {
-  dom.run("document_clicks")
+  dom.run("../app/dropdown_interaction_test.mjs", "document_clicks")
 }
 
 pub fn document_clicks() -> Promise(Nil) {
@@ -85,7 +85,10 @@ pub fn document_clicks() -> Promise(Nil) {
 }
 
 pub fn filtering_and_keyboard_navigation_test() -> Promise(Nil) {
-  dom.run("filtering_and_keyboard_navigation")
+  dom.run(
+    "../app/dropdown_interaction_test.mjs",
+    "filtering_and_keyboard_navigation",
+  )
 }
 
 pub fn filtering_and_keyboard_navigation() -> Promise(Nil) {
@@ -178,7 +181,7 @@ pub fn filtering_and_keyboard_navigation() -> Promise(Nil) {
 }
 
 pub fn currency_selection_test() -> Promise(Nil) {
-  dom.run("currency_selection")
+  dom.run("../app/dropdown_interaction_test.mjs", "currency_selection")
 }
 
 pub fn currency_selection() -> Promise(Nil) {
@@ -233,7 +236,7 @@ pub fn currency_selection() -> Promise(Nil) {
 }
 
 pub fn batched_focus_and_scroll_test() -> Promise(Nil) {
-  dom.run("batched_focus_and_scroll")
+  dom.run("../app/dropdown_interaction_test.mjs", "batched_focus_and_scroll")
 }
 
 pub fn batched_focus_and_scroll() -> Promise(Nil) {
