@@ -5,14 +5,17 @@
 import client/converter.{
   type Converter, AmountCommitDue, AmountCommitted, LeftAmountRestored,
   RateReceived, RestoreAmountSelection, ScheduleAmountCommit, UserBlurredAmount,
-  UserEnteredAmount, UserFocusedAmount,
+  UserClickedCurrencySelector, UserEnteredAmount, UserFilteredCurrencies,
+  UserFocusedAmount, UserPressedKeyInCurrencySelector,
 }
 import client/converter/amount_input.{type AmountInput}
 import client/converter/currency_selector
 import client/converter/side.{type Side, Left, Right}
 import client/currency/formatting
 import client/currency/parsing
+import client/support/converter_fixture.{empty_converter}
 import client/ui/auto_resize_input.{type InputEvent, InputEvent, Selection}
+import client/ui/button_dropdown.{ArrowDown}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -1115,3 +1118,55 @@ fn assert_conversion_overflow(
   assert amount_input.get_display_text(calculated) == "amount too large"
   assert_rendered_amount(converter, calculated_side, "amount too large")
 }
+
+pub fn update_user_focused_amount_only_updates_targeted_side_test() {
+  let target =
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(Some(positive_float.from_float_unsafe(2.0)))
+  let #(target, _) = converter.update(target, UserClickedCurrencySelector(Left))
+  let #(target, _) =
+    converter.update(target, UserFilteredCurrencies(Left, "bit"))
+  let #(target, _) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
+
+  let original_left = converter.get_converter_input(target, Left)
+  let original_right = converter.get_converter_input(target, Right)
+  let event = InputEvent(value: "100", selection_start: 3, selection_end: 3)
+  let #(result, _) = converter.update(target, UserFocusedAmount(Left, event))
+
+  let left = converter.get_converter_input(result, Left)
+  assert left.currency_selector == original_left.currency_selector
+  assert amount_input.get_edit_draft(left.amount_input) == Some("100")
+  assert amount_input.get_parsed(left.amount_input)
+    == Some(non_negative_float.from_float_unsafe(100.0))
+  assert converter.get_converter_input(result, Right) == original_right
+}
+
+// update - UserEnteredAmount
+
+pub fn update_user_entered_amount_schedules_conversion_test() {
+  let empty_input = InputEvent(value: "", selection_start: 0, selection_end: 0)
+  let #(focused, _) =
+    converter.update(empty_converter(), UserFocusedAmount(Left, empty_input))
+
+  // Input updates the draft and schedules conversion without parsing yet.
+  let edited_input =
+    InputEvent(value: "123", selection_start: 3, selection_end: 3)
+  let #(pending, schedule_effect) =
+    converter.update(focused, UserEnteredAmount(Left, edited_input))
+  let pending_amount = converter.get_converter_input(pending, Left).amount_input
+  assert amount_input.get_edit_draft(pending_amount) == Some("123")
+  assert amount_input.get_parsed(pending_amount) == None
+  let assert [ScheduleAmountCommit(Left, revision)] = schedule_effect
+
+  // The scheduled callback commits the amount using that revision.
+  let #(committed, commit_effect) =
+    converter.update(pending, AmountCommitDue(Left, revision))
+  let committed_amount =
+    converter.get_converter_input(committed, Left).amount_input
+
+  assert amount_input.get_display_text(committed_amount) == "123"
+  assert commit_effect == [AmountCommitted]
+}
+// update - UserClickedCurrencySelector

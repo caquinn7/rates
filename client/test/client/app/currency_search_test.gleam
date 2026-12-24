@@ -3,17 +3,18 @@
 ////
 //// `browser_fixture_ffi.mjs`, through `browser_fixture`, lets tests complete
 //// HTTP requests in a chosen order and observe URL writes and WebSocket sends.
-//// `logger_test_ffi.mjs` captures console output for warning assertions.
+//// `console_capture_ffi.mjs` captures console output for warning assertions.
 
 import client.{type Model, type Msg}
 import client/browser/websocket.{OnOpen}
-import client/browser_fixture
 import client/converter
 import client/converter/currency_selector as selector
 import client/converter/side.{type Side, Left, Right}
 import client/currency/collection
 import client/logger
 import client/network/rates
+import client/support/browser_fixture
+import client/support/console_capture
 import client/ui/button_dropdown.{ArrowDown}
 import gleam/dynamic
 import gleam/int
@@ -209,7 +210,7 @@ pub fn empty_and_error_responses_preserve_state_test() {
 
   // A failed response logs a warning and leaves the entire model intact.
   let warning =
-    capture(
+    console_capture.capture(
       fn() {
         logger.set_level(Warning)
         let failed =
@@ -429,6 +430,3 @@ fn perform(effects: Effect(Msg), dispatch: fn(Msg) -> Nil) -> Nil {
     fn(_) { Nil },
   )
 }
-
-@external(javascript, "./logger_test_ffi.mjs", "capture")
-fn capture(run: fn() -> Nil, cleanup: fn() -> Nil) -> String

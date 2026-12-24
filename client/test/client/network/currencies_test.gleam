@@ -1,5 +1,5 @@
-import client/browser_fixture
 import client/network/currencies
+import client/support/browser_fixture
 import gleam/dynamic
 import gleam/javascript/promise.{type Promise}
 import gleam/option.{None, Some}

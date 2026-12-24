@@ -4,9 +4,9 @@
 //// `browser_fixture` uses `browser_fixture_ffi.mjs` to stub the current URL
 //// and `history.replaceState` so tests can inspect the result and count writes.
 
-import client/browser_fixture
 import client/converter.{type Converter}
 import client/converter/side.{Left, Right}
+import client/support/browser_fixture
 import client/url_state
 import gleam/list
 import gleam/option.{Some}

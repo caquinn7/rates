@@ -1,4 +1,4 @@
-import client/dropdown_dom_fixture as dom
+import client/support/dom_fixture as dom
 import client/ui/auto_resize_input.{type InputEvent, InputEvent, Selection}
 import gleam/int
 import gleam/javascript/promise.{type Promise}
@@ -31,7 +31,7 @@ fn run(
 ) -> Bool
 
 pub fn native_events_and_batched_selection_test() -> Promise(Nil) {
-  dom.run("native_amount_dom")
+  dom.run("../ui/auto_resize_input_test.mjs", "native_amount_dom")
 }
 
 type Model {

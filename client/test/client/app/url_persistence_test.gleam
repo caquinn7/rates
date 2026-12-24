@@ -7,10 +7,10 @@
 
 import client.{type Model, Model}
 import client/browser/websocket.{OnTextMessage}
-import client/browser_fixture
 import client/converter
 import client/converter/side.{Left, Right}
 import client/network/rates
+import client/support/browser_fixture
 import client/ui/button_dropdown.{ArrowDown, Enter}
 import gleam/json
 import gleam/list
