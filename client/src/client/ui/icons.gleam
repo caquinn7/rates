@@ -77,3 +77,28 @@ pub fn moon() -> Element(msg) {
     ],
   )
 }
+
+pub fn search_icon() -> Element(msg) {
+  svg.svg(
+    [
+      attribute.class(
+        "absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 pointer-events-none",
+      ),
+      attribute.attribute("xmlns", "http://www.w3.org/2000/svg"),
+      attribute.attribute("fill", "none"),
+      attribute.attribute("viewBox", "0 0 24 24"),
+      attribute.attribute("stroke-width", "2"),
+      attribute.attribute("stroke", "currentColor"),
+    ],
+    [
+      svg.path([
+        attribute.attribute("stroke-linecap", "round"),
+        attribute.attribute("stroke-linejoin", "round"),
+        attribute.attribute(
+          "d",
+          "M21 21l-4.35-4.35M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14z",
+        ),
+      ]),
+    ],
+  )
+}
