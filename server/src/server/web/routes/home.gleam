@@ -62,7 +62,7 @@ fn page_scaffold(seed_json: String) -> Element(a) {
   html.html(
     [
       attribute.attribute("lang", "en"),
-      attribute.attribute("data-theme", "dracula"),
+      attribute.attribute("data-theme", "business"),
     ],
     [
       html.head([], [

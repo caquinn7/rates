@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @plugin "daisyui" {
-    themes: lofi, dracula --prefersdark;
+  themes: lofi, business --prefersdark;
 }
 
 @font-face {
@@ -12,10 +12,13 @@
 }
 
 @keyframes glow {
-  0%, 100% {
+
+  0%,
+  100% {
     color: inherit;
     box-shadow: none;
   }
+
   25% {
     color: var(--glow-color);
     box-shadow: 0 0 4px var(--glow-color);
@@ -41,5 +44,8 @@ body {
 }
 
 @supports (field-sizing: content) {
-  .auto-resize-input { field-sizing: content; width: auto; }
+  .auto-resize-input {
+    field-sizing: content;
+    width: auto;
+  }
 }
