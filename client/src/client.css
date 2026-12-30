@@ -6,13 +6,14 @@
 
 @plugin "daisyui/theme" {
   name: "business";
-  default: true;
+  prefersdark: true;
   --color-error: #ff8079;
 }
 
 /* Business Light inherits the remaining tokens from daisyUI's light theme. */
 @plugin "daisyui/theme" {
   name: "light";
+  default: true;
   --color-base-100: #ececec;
   --color-base-200: #e4e4e4;
   --color-base-300: #dadada;
@@ -68,12 +69,9 @@
 .exchange-icon {
   width: 25px;
   height: 25px;
+  color: light-dark(#191919, var(--color-base-content));
   background-color: currentColor;
   mask: url("/static/icons/exchange.svg") center / contain no-repeat;
-}
-
-:root:has(.theme-controller:checked) .exchange-icon {
-  color: #191919;
 }
 
 .connection,
@@ -82,22 +80,66 @@
   color: var(--quiet);
 }
 
-.masthead .swap {
-  width: 44px;
-  height: 44px;
+#theme-picker {
+  position: relative;
 }
 
-.masthead .swap svg {
+#theme-picker button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 44px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+#theme-trigger {
+  width: 44px;
+  justify-content: center;
+}
+
+#theme-trigger svg {
   width: 20px;
   height: 20px;
-  transition-duration: 200ms;
+}
+
+#theme-menu {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  top: calc(100% + 5px);
+  width: 160px;
+  padding: 5px;
+  background: light-dark(#fafafa, #292929);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 0 7px 22px light-dark(#0002, #0005);
+}
+
+#theme-menu button {
+  width: 100%;
+  padding: 0 12px;
+}
+
+#theme-menu svg {
+  width: 17px;
+  height: 17px;
+}
+
+#theme-menu svg + svg {
+  margin-left: auto;
+}
+
+#theme-menu [aria-checked="true"],
+#theme-trigger[aria-expanded="true"] {
+  background: var(--soft);
+}
+
+#theme-picker button:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .masthead .swap svg {
-    transition: none;
-  }
-
   .masthead .animate-ping {
     animation: none;
   }
@@ -135,7 +177,7 @@
 }
 
 .converter-panel button:focus-visible,
-.masthead .swap:has(:focus-visible) {
+#theme-picker button:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }

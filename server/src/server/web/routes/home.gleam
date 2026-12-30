@@ -67,6 +67,16 @@ fn page_scaffold(seed_json: String) -> Element(a) {
         attribute.name("viewport"),
       ]),
       html.title([], "rates"),
+      // Apply saved overrides before the stylesheet can paint the system theme.
+      html.script(
+        [],
+        "try {
+          const theme = localStorage.getItem('rates.theme');
+          if (theme === 'light' || theme === 'dark') {
+            document.documentElement.dataset.theme = theme === 'dark' ? 'business' : 'light';
+          }
+        } catch {}",
+      ),
       html.link([
         attribute.rel("icon"),
         attribute.type_("image/svg+xml"),

@@ -12,7 +12,7 @@ Check it out at [rates.fly.dev](https://rates.fly.dev/?state=v1%3A1-2781%3B1027-
 - **Multiple converters** let you track several currency pairs on one page.
 - **Rate updates** use Kraken prices when available and fall back to CoinMarketCap.
 - **Shareable URLs** save your currency pairs and amounts in the `state` query parameter.
-- **Light and dark themes** can be switched from the page header.
+- **Theme preferences** in the header follow your system appearance by default. Choose Light or Dark to remember an override in this browser, or System to follow your device again.
 - **Market feed** (currently feature-toggled) streams a shared catalog of the top 100 cryptocurrencies with available USD quotes.
 
 ## Local development

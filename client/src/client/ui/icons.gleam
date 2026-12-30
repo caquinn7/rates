@@ -43,10 +43,16 @@ pub fn x() -> Element(msg) {
   )
 }
 
+pub fn monitor() -> Element(msg) {
+  line(
+    "M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 18v3m-4 0h8",
+  )
+}
+
 pub fn sun() -> Element(msg) {
   svg.svg(
     [
-      attribute.class("swap-off h-7 w-10 fill-current"),
+      attribute.class("fill-current"),
       attribute.attribute("aria-hidden", "true"),
       attribute.attribute("xmlns", "http://www.w3.org/2000/svg"),
       attribute.attribute("viewBox", "0 0 24 24"),
@@ -65,7 +71,7 @@ pub fn sun() -> Element(msg) {
 pub fn moon() -> Element(msg) {
   svg.svg(
     [
-      attribute.class("swap-on h-7 w-10 fill-current"),
+      attribute.class("fill-current"),
       attribute.attribute("aria-hidden", "true"),
       attribute.attribute("xmlns", "http://www.w3.org/2000/svg"),
       attribute.attribute("viewBox", "0 0 24 24"),

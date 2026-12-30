@@ -15,7 +15,7 @@ import client/ui/button_dropdown
 import client/ui/clipboard.{type Clipboard}
 import client/ui/connection_status
 import client/ui/icons
-import client/ui/theme.{type Theme}
+import client/ui/theme_controller
 import client/url_state
 import gleam/dict
 import gleam/float
@@ -23,7 +23,7 @@ import gleam/function
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import lustre
@@ -89,8 +89,8 @@ pub type Model {
     now: Int,
     /// Pending clipboard operations and per-button feedback.
     clipboard: Clipboard,
-    /// The active color scheme.
-    theme: Theme,
+    /// The selected appearance and menu visibility.
+    theme: theme_controller.State,
   )
 }
 
@@ -175,7 +175,7 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
     next_loading_token: 1,
     now: window.now(),
     clipboard: clipboard.new(),
-    theme: theme.Dark,
+    theme: theme_controller.new(),
   )
 }
 
@@ -184,15 +184,15 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
 pub type Msg {
   /// A WebSocket or reconnect message from the rate connection.
   FromRates(rates.Msg)
-  /// The user selected a new color scheme.
-  UserChangedTheme(Theme)
+  /// An interaction with the appearance menu.
+  Theme(theme_controller.Msg)
   /// A message to be processed by the converter with the specified ID.
   ConverterMessage(String, converter.Msg)
   /// The user requested a new converter.
   UserClickedAddConverter
   /// The user requested deletion of the converter with the specified ID.
   UserClickedDeleteConverter(String)
-  /// The user clicked in the document, closing open currency dropdowns that
+  /// The user clicked in the document, closing open dropdowns that
   /// do not contain the clicked element.
   UserClickedInDocument(browser_event.Event)
   /// The currency search API returned matching currencies or a request error.
@@ -220,7 +220,14 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
   case msg {
     FromRates(msg) -> handle_rates_message(model, msg)
 
-    UserChangedTheme(theme) -> #(Model(..model, theme:), effect.none())
+    Theme(msg) -> {
+      let #(theme, effect) = theme_controller.update(model.theme, msg)
+      let converters = case theme.is_open && !model.theme.is_open {
+        True -> close_currency_dropdowns(model.converters, None)
+        False -> model.converters
+      }
+      #(Model(..model, theme:, converters:), effect.map(effect, Theme))
+    }
 
     ConverterMessage(converter_id, msg) ->
       handle_converter_message(model, converter_id, msg)
@@ -505,32 +512,42 @@ fn close_external_dropdowns(
     |> browser_event.target
     |> browser_element.cast
 
+  let converters =
+    close_currency_dropdowns(model.converters, Some(clicked_elem))
+  let theme = case
+    model.theme.is_open && !theme_controller.contains(clicked_elem)
+  {
+    True -> theme_controller.State(..model.theme, is_open: False)
+    False -> model.theme
+  }
+  #(Model(..model, converters:, theme:), effect.none())
+}
+
+fn close_currency_dropdowns(
+  converters: List(Converter),
+  except: Option(browser_element.Element),
+) {
   let close_dropdown = fn(converter, side) {
-    let currency_selector =
+    let selector =
       converter.get_converter_input(converter, side).currency_selector
-
-    let currency_selector_id = currency_selector.get_id(currency_selector)
-    let dropdown_visible =
-      currency_selector.is_dropdown_visible(currency_selector)
-
-    case
-      button_dropdown.contains(currency_selector_id, clicked_elem),
-      dropdown_visible
-    {
-      Ok(False), True -> converter.with_toggled_dropdown(converter, side)
-      _, _ -> converter
+    case currency_selector.is_dropdown_visible(selector), except {
+      False, _ -> converter
+      True, None -> converter.with_toggled_dropdown(converter, side)
+      True, Some(target) ->
+        case
+          button_dropdown.contains(currency_selector.get_id(selector), target)
+        {
+          Ok(False) -> converter.with_toggled_dropdown(converter, side)
+          _ -> converter
+        }
     }
   }
 
-  let converters =
-    model.converters
-    |> list.map(fn(converter) {
-      converter
-      |> close_dropdown(Left)
-      |> close_dropdown(Right)
-    })
-
-  #(Model(..model, converters:), effect.none())
+  list.map(converters, fn(converter) {
+    converter
+    |> close_dropdown(Left)
+    |> close_dropdown(Right)
+  })
 }
 
 fn merge_matched_currencies(
@@ -698,7 +715,7 @@ fn header(model: Model) -> Element(Msg) {
   html.header([attribute.class("masthead")], [
     html.h1([], [icons.exchange(), html.text("rates")]),
     connection_status.indicator(rates.get_status(model.rate_connection)),
-    theme.controller(model.theme, UserChangedTheme),
+    element.map(theme_controller.view(model.theme), Theme),
   ])
 }
 

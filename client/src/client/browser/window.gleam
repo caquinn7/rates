@@ -21,3 +21,11 @@ pub fn start_clock(tick: fn(Int) -> Nil) -> Nil
 /// success or `False` if the write fails or the Clipboard API is unavailable.
 @external(javascript, "./window_ffi.mjs", "copy")
 pub fn copy(text: String, on_complete: fn(Bool) -> Nil) -> Nil
+
+/// Reads the appearance resolved by the page before the first paint.
+@external(javascript, "./window_ffi.mjs", "readTheme")
+pub fn read_theme() -> String
+
+/// Applies the appearance immediately and attempts to persist the preference.
+@external(javascript, "./window_ffi.mjs", "applyTheme")
+pub fn apply_theme(preference: String) -> Nil
