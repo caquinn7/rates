@@ -1,5 +1,6 @@
 import lustre/attribute
 import lustre/element.{type Element}
+import lustre/element/html
 import lustre/element/svg
 
 pub fn plus() -> Element(msg) {
@@ -109,8 +110,14 @@ pub fn alert_triangle() {
   line("M12 3L2 21h20L12 3ZM12 9v5m0 3v.1")
 }
 
-pub fn exchange() {
-  line("M3 7h17l-4-4m5 14H4l4 4")
+pub fn exchange() -> Element(msg) {
+  html.span(
+    [
+      attribute.class("exchange-icon"),
+      attribute.attribute("aria-hidden", "true"),
+    ],
+    [],
+  )
 }
 
 pub fn copy() {

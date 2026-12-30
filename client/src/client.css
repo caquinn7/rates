@@ -65,11 +65,14 @@
   letter-spacing: -1.8px;
 }
 
-.masthead h1 svg {
+.exchange-icon {
   width: 25px;
+  height: 25px;
+  background-color: currentColor;
+  mask: url("/static/icons/exchange.svg") center / contain no-repeat;
 }
 
-:root:has(.theme-controller:checked) .masthead h1 svg {
+:root:has(.theme-controller:checked) .exchange-icon {
   color: #191919;
 }
 

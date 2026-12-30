@@ -70,7 +70,7 @@ fn page_scaffold(seed_json: String) -> Element(a) {
       html.link([
         attribute.rel("icon"),
         attribute.type_("image/svg+xml"),
-        attribute.href("/static/favicon.svg"),
+        attribute.href("/static/icons/exchange.svg"),
       ]),
       html.link([
         attribute.rel("stylesheet"),
