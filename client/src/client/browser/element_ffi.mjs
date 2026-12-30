@@ -35,3 +35,24 @@ export function getAttribute(elem, name) {
   const value = elem.getAttribute(name);
   return value === null ? new Error() : new Ok(value);
 }
+
+// Fit the list on the roomier side of its trigger, including when a
+// mobile keyboard resizes the visual viewport after focus.
+export function focusFilter(input) {
+  const menu = input.closest(".dd-dropdown");
+  const view = input.ownerDocument.defaultView;
+  const viewport = view.visualViewport;
+  const fit = () => {
+    const rect = menu.parentElement.getBoundingClientRect();
+    const top = viewport?.offsetTop ?? 0;
+    const above = rect.top - top;
+    const below = top + (viewport?.height ?? view.innerHeight) - rect.bottom;
+    menu.toggleAttribute("data-above", below < 328 && above > below);
+    menu.style.maxHeight = Math.min(320, Math.max(96, Math.max(above, below) - 8)) + "px";
+  };
+  fit();
+  menu.scrollTop = 0;
+  viewport?.addEventListener("resize", fit);
+  input.addEventListener("blur", () => viewport?.removeEventListener("resize", fit), { once: true });
+  input.focus();
+}

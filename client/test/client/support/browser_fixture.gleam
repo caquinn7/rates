@@ -14,6 +14,11 @@ pub fn with_browser(run: fn() -> Nil) -> Nil
 @external(javascript, "./browser_fixture_ffi.mjs", "encodedState")
 pub fn encoded_state() -> String
 
+/// Returns the last text written to the clipboard stub, or an empty string
+/// before the first write. The stub leaves the write promise pending.
+@external(javascript, "./browser_fixture_ffi.mjs", "copiedText")
+pub fn copied_text() -> String
+
 /// Returns the current page URL.
 @external(javascript, "./browser_fixture_ffi.mjs", "pageUrl")
 pub fn page_url() -> String

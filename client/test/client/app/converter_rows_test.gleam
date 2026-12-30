@@ -1,4 +1,4 @@
-//// Tests converter row controls, adding and deleting rows, and allocation of
+//// Tests quote inversion, controls for adding and deleting rows, and allocation of
 //// converter IDs across startup and row changes.
 ////
 //// `browser_fixture_ffi.mjs`, through `browser_fixture`, stubs WebSocket and
@@ -12,9 +12,11 @@ import client/converter/side.{Left, Right}
 import client/support/amount_fixture
 import client/support/app_fixture
 import client/support/browser_fixture
+import client/support/rate_fixture
 import gleam/json
 import gleam/list
 import gleam/option.{Some}
+import gleam/string
 import lustre/dev/query
 import lustre/dev/simulate
 import lustre/effect
@@ -23,8 +25,46 @@ import shared/converter_state.{ConverterState}
 import shared/converter_url.{ClientState}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{RateRequest}
+import shared/rates/rate_response.{RateResponse}
+import shared/rates/source.{CoinMarketCap}
 import shared/subscriptions/subscription_id
 import shared/subscriptions/websocket_request.{Subscribe}
+import shared/subscriptions/websocket_response.{SubscriptionUpdate}
+
+pub fn inverse_changes_only_the_quote_test() {
+  use <- browser_fixture.with_browser
+  let initial = app_fixture.two_current_converters()
+  let writes = browser_fixture.url_write_count()
+  let requests = browser_fixture.sent_messages()
+  let model =
+    initial
+    |> app_fixture.receive_response(SubscriptionUpdate(
+      subscription_id.from_string_unsafe("converter-1"),
+      RateResponse(1, 2781, Some(rate_fixture.rate(4.0)), CoinMarketCap, 1000),
+    ))
+    |> app_fixture.update(client.Tick(13_000))
+  let rendered = app_fixture.render(model)
+  assert string.contains(rendered, "CoinMarketCap · 12s ago")
+  assert string.contains(rendered, "1 BTC ≈ 4 USD")
+  assert string.contains(rendered, "↑")
+  let inverse =
+    app_fixture.update(
+      model,
+      client.ConverterMessage("converter-1", converter.ToggleQuote),
+    )
+  assert string.contains(app_fixture.render(inverse), "1 USD ≈ 0.25 BTC")
+  assert string.contains(app_fixture.render(inverse), "↓")
+  assert browser_fixture.url_write_count() == writes
+  assert browser_fixture.sent_messages() == requests
+  let assert [before, other] = model.converters
+  let assert [after, unchanged] = inverse.converters
+  assert other == unchanged
+  list.each([Left, Right], fn(side) {
+    assert converter.get_converter_input(before, side)
+      == converter.get_converter_input(after, side)
+  })
+  assert !converter.get_quote(converter.waiting_for_rate(after)).inverse
+}
 
 pub fn startup_single_row_controls_and_add_click_test() {
   use <- browser_fixture.with_browser
@@ -35,10 +75,10 @@ pub fn startup_single_row_controls_and_add_click_test() {
       ConverterState(1, 9999, 1.0),
     ])
   let #(initial, _) = client.init(data)
-  assert_row_controls(initial, [#("converter-2", 1, 0)])
+  assert_row_controls(initial, [#("converter-2", 0)])
 
-  let added = click_control(initial, "btn-info")
-  assert_row_controls(added, [#("converter-2", 0, 1), #("converter-4", 1, 1)])
+  let added = click_control(initial, "add-pair")
+  assert_row_controls(added, [#("converter-2", 1), #("converter-4", 1)])
   assert list.map(added.converters, converter.get_rate_status)
     == [Waiting(1, False), Waiting(2, False)]
 }
@@ -55,23 +95,21 @@ pub fn startup_multiple_row_controls_and_delete_clicks_test() {
     ])
   let #(initial, _) = client.init(data)
   assert_row_controls(initial, [
-    #("converter-1", 0, 1),
-    #("converter-3", 0, 1),
-    #("converter-4", 1, 1),
+    #("converter-1", 1),
+    #("converter-3", 1),
+    #("converter-4", 1),
   ])
 
-  let after_first = click_control(initial, "btn-warning")
+  let after_first = click_control(initial, "remove-pair")
   assert_row_controls(after_first, [
-    #("converter-3", 0, 1),
-    #("converter-4", 1, 1),
+    #("converter-3", 1),
+    #("converter-4", 1),
   ])
-  let after_next = click_control(after_first, "btn-warning")
-  assert_row_controls(after_next, [#("converter-4", 1, 0)])
+  let after_next = click_control(after_first, "remove-pair")
+  assert_row_controls(after_next, [#("converter-4", 0)])
   assert list.map(after_next.converters, converter.get_rate_status)
     == [Waiting(3, False)]
 }
-
-// Inspect each real rendered row, including which converter it contains.
 
 pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_test() {
   use <- browser_fixture.with_browser
@@ -146,14 +184,20 @@ pub fn waiting_converters_still_allow_adding_a_converter_test() {
   assert app_fixture.saved_state() == ClientState(expected_converters)
 }
 
-fn assert_row_controls(model: Model, expected: List(#(String, Int, Int))) {
+/// Inspect each real rendered row, including which converter it contains.
+fn assert_row_controls(model: Model, expected: List(#(String, Int))) {
+  assert list.length(query.find_all(
+      client.view(model),
+      query.element(query.class("add-pair")),
+    ))
+    == 1
   let rows = converter_rows(model)
   assert list.length(rows) == list.length(expected)
 
   rows
   |> list.zip(expected)
   |> list.each(fn(pair) {
-    let #(row, #(id, adds, deletes)) = pair
+    let #(row, #(id, deletes)) = pair
     assert list.length(query.find_all(
         row,
         query.element(query.id("rate-indicator-" <> id)),
@@ -161,12 +205,7 @@ fn assert_row_controls(model: Model, expected: List(#(String, Int, Int))) {
       == 1
     assert list.length(query.find_all(
         row,
-        query.element(query.class("btn-info")),
-      ))
-      == adds
-    assert list.length(query.find_all(
-        row,
-        query.element(query.class("btn-warning")),
+        query.element(query.class("remove-pair")),
       ))
       == deletes
   })
@@ -180,8 +219,7 @@ fn converter_rows(model: Model) -> List(element.Element(Msg)) {
   ))
 }
 
-// Click the first matching control in the full application view.
-
+/// Click the first matching control in the full application view.
 fn click_control(model: Model, class: String) -> Model {
   simulate.application(
     init: fn(model) { #(model, effect.none()) },

@@ -5,13 +5,17 @@ import client/browser/window
 import client/converter.{type Converter}
 import client/converter/amount_input
 import client/converter/currency_selector
-import client/converter/side.{type Side, Left, Right}
+import client/converter/quote
+import client/converter/side.{Left, Right}
 import client/logger
 import client/network/currencies
 import client/network/rates
 import client/ui/auto_resize_input
 import client/ui/button_dropdown
+import client/ui/clipboard.{type Clipboard}
+import client/ui/connection_status
 import client/ui/icons
+import client/ui/theme.{type Theme}
 import client/url_state
 import gleam/dict
 import gleam/float
@@ -54,6 +58,10 @@ pub fn main() -> Nil {
   let app = lustre.application(init, update, view)
   let assert Ok(runtime) = lustre.start(app, "#app", page_data)
 
+  window.start_clock(fn(now) {
+    lustre.send(runtime, lustre.dispatch(Tick(now)))
+  })
+
   document.add_event_listener("click", fn(event) {
     event
     |> UserClickedInDocument
@@ -77,6 +85,12 @@ pub type Model {
     /// The next unique loading indicator token across all converters, used
     /// to distinguish successive requests and their timers.
     next_loading_token: Int,
+    /// Shared wall clock for provider ages in Unix milliseconds.
+    now: Int,
+    /// Pending clipboard operations and per-button feedback.
+    clipboard: Clipboard,
+    /// The active color scheme.
+    theme: Theme,
   )
 }
 
@@ -159,6 +173,9 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
     rate_connection: rates.new(),
     next_converter_id: list.length(page_data.converters) + 1,
     next_loading_token: 1,
+    now: window.now(),
+    clipboard: clipboard.new(),
+    theme: theme.Dark,
   )
 }
 
@@ -167,6 +184,8 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
 pub type Msg {
   /// A WebSocket or reconnect message from the rate connection.
   FromRates(rates.Msg)
+  /// The user selected a new color scheme.
+  UserChangedTheme(Theme)
   /// A message to be processed by the converter with the specified ID.
   ConverterMessage(String, converter.Msg)
   /// The user requested a new converter.
@@ -178,8 +197,15 @@ pub type Msg {
   UserClickedInDocument(browser_event.Event)
   /// The currency search API returned matching currencies or a request error.
   ApiReturnedMatchedCurrencies(Result(List(Currency), rsvp.Error(String)))
-  /// The reset is due for a converter ID, side and indicator revision.
-  AppScheduledRateChangeIndicatorReset(String, Side, Int)
+  /// The reset is due for a converter ID and indicator revision.
+  AppScheduledRateChangeIndicatorReset(String, Int)
+  /// The shared clock advanced.
+  Tick(Int)
+  /// A request to copy an amount or link, the result of the copy, or a
+  /// timer to clear the button's feedback.
+  Clipboard(clipboard.Msg)
+  /// Share a snapshot including edits that have not reached the URL yet.
+  CopyLink
   /// The loading indicator delay elapsed for a converter ID and request token.
   /// The indicator is shown only if the converter is still waiting for that rate.
   AppScheduledLoadingIndicator(String, Int)
@@ -193,6 +219,8 @@ pub type Msg {
 pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
   case msg {
     FromRates(msg) -> handle_rates_message(model, msg)
+
+    UserChangedTheme(theme) -> #(Model(..model, theme:), effect.none())
 
     ConverterMessage(converter_id, msg) ->
       handle_converter_message(model, converter_id, msg)
@@ -212,8 +240,24 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     ApiReturnedMatchedCurrencies(Ok(matched_currencies)) ->
       merge_matched_currencies(model, matched_currencies)
 
-    AppScheduledRateChangeIndicatorReset(converter_id, side, revision) ->
-      reset_rate_change_indicator(model, converter_id, side, revision)
+    Tick(now) -> #(Model(..model, now:), effect.none())
+
+    CopyLink -> {
+      let rows = list.map(model.converters, converter.finish_amount_edits)
+      case url_state.can_save(rows) {
+        True ->
+          update(model, Clipboard(clipboard.Copy("link", url_state.url(rows))))
+        False -> #(model, effect.none())
+      }
+    }
+
+    Clipboard(msg) -> {
+      let #(clipboard, effect) = clipboard.update(model.clipboard, msg)
+      #(Model(..model, clipboard:), effect.map(effect, Clipboard))
+    }
+
+    AppScheduledRateChangeIndicatorReset(converter_id, revision) ->
+      reset_rate_change_indicator(model, converter_id, revision)
 
     AppScheduledLoadingIndicator(converter_id, expected_token) ->
       show_loading_indicator(model, converter_id, expected_token)
@@ -272,26 +316,25 @@ fn handle_rate_update(
   sub_id: SubscriptionId,
   response: rate_response.RateResponse,
 ) -> #(Model, Effect(Msg)) {
-  let RateResponse(from, to, rate, _source, _timestamp) = response
+  let RateResponse(from, to, rate, source, timestamp) = response
 
   case matching_converter(model, sub_id, RateRequest(from, to)) {
     Ok(converter) -> {
-      let side = side.opposite_side(converter.get_last_edited(converter))
-      let previous_revision = indicator_revision(converter, side)
+      let previous_revision = converter.get_quote(converter).revision
+      let converter = converter.with_provider(converter, source, timestamp)
       let #(model, app_effect) =
         update_converter(model, converter, converter.RateReceived(rate))
       let assert Ok(updated) =
         find_converter(model, converter.get_id(converter))
-      let revision = indicator_revision(updated, side)
+      let revision = converter.get_quote(updated).revision
       let reset_indicator_effect = case revision != previous_revision {
         True ->
           schedule_message(
             AppScheduledRateChangeIndicatorReset(
               converter.get_id(converter),
-              side,
               revision,
             ),
-            3000,
+            quote.movement_hold_ms + quote.movement_fade_ms,
           )
         False -> effect.none()
       }
@@ -332,6 +375,15 @@ fn handle_converter_effect(
   converter_effect: converter.Effect,
 ) -> #(Model, Effect(Msg)) {
   case converter_effect {
+    converter.Copy(msg) -> update(model, Clipboard(msg))
+
+    converter.FocusCurrencyButton(side) -> #(
+      model,
+      converter.get_converter_input(target, side).currency_selector
+        |> currency_selector.get_id
+        |> button_dropdown.focus_button,
+    )
+
     converter.ScheduleAmountCommit(side, revision) -> {
       let commit_effect =
         schedule_message(
@@ -516,27 +568,17 @@ fn merge_matched_currencies(
 fn reset_rate_change_indicator(
   model: Model,
   converter_id: String,
-  side: Side,
   revision: Int,
 ) -> #(Model, Effect(Msg)) {
   let model = case find_converter(model, converter_id) {
     Ok(converter) ->
-      case indicator_revision(converter, side) == revision {
-        True ->
-          model_with_converter(
-            model,
-            converter.with_glow_cleared(converter, side),
-          )
+      case converter.get_quote(converter).revision == revision {
+        True -> model_with_converter(model, converter.clear_movement(converter))
         False -> model
       }
     Error(_) -> model
   }
   #(model, effect.none())
-}
-
-fn indicator_revision(converter: Converter, side: Side) -> Int {
-  converter.get_converter_input(converter, side).amount_input
-  |> amount_input.get_indicator_revision
 }
 
 fn show_loading_indicator(
@@ -632,11 +674,7 @@ fn schedule_message(msg: Msg, delay_ms: Int) -> Effect(Msg) {
 /// Renders the client application from the current model, including the
 /// header, connection status, protocol error alert when present, and converters.
 pub fn view(model: Model) -> Element(Msg) {
-  element.fragment([
-    header(model),
-    protocol_error_alert(model),
-    main_content(model),
-  ])
+  element.fragment([header(model), main_content(model)])
 }
 
 fn protocol_error_alert(model: Model) {
@@ -645,166 +683,71 @@ fn protocol_error_alert(model: Model) {
       html.div(
         [
           attribute.role("alert"),
-          attribute.class(
-            "mx-auto max-w-4xl px-4 py-3 text-sm text-base-content",
-          ),
+          attribute.class("protocol-error"),
         ],
-        [html.text("Unable to update live rates. Reload the page.")],
+        [
+          icons.alert_triangle(),
+          html.text("Unable to update live rates. Reload the page."),
+        ],
       )
     False -> element.none()
   }
 }
 
 fn header(model: Model) -> Element(Msg) {
-  let site_name =
-    html.h1(
-      [
-        attribute.class("w-full max-w-screen-xl text-4xl"),
-      ],
-      [
-        html.text("rates"),
-      ],
-    )
-
-  html.div([attribute.class("navbar border-b")], [
-    html.div([attribute.class("flex-1 pl-4")], [site_name]),
-    html.div([attribute.class("flex-none gap-4 pr-4 flex items-center")], [
-      connection_status_indicator(model),
-      theme_controller(),
-    ]),
-  ])
-}
-
-fn connection_status_indicator(model: Model) -> Element(Msg) {
-  let indicator = fn(color_class) {
-    html.div([attribute.class("inline-grid *:[grid-area:1/1]")], [
-      html.div([attribute.class("status animate-ping " <> color_class)], []),
-      html.div([attribute.class("status " <> color_class)], []),
-    ])
-  }
-
-  let badge = fn(indicator, text) {
-    html.div([attribute.class("badge border-none")], [
-      indicator,
-      html.text(text),
-    ])
-  }
-
-  case rates.get_status(model.rate_connection) {
-    rates.Connected -> badge(indicator("status-success"), "Connected")
-    rates.Connecting -> badge(indicator("status-warning"), "Connecting")
-    rates.Reconnecting(attempts) ->
-      badge(
-        indicator("status-error"),
-        "Reconnecting (" <> int.to_string(attempts) <> ")",
-      )
-  }
-}
-
-fn theme_controller() {
-  html.label([attribute.class("swap swap-rotate")], [
-    html.input([
-      attribute.type_("checkbox"),
-      attribute.class("theme-controller"),
-      attribute.value("lofi"),
-    ]),
-    icons.sun(),
-    icons.moon(),
+  html.header([attribute.class("masthead")], [
+    html.h1([], [icons.exchange(), html.text("rates")]),
+    connection_status.indicator(rates.get_status(model.rate_connection)),
+    theme.controller(model.theme, UserChangedTheme),
   ])
 }
 
 fn main_content(model: Model) -> Element(Msg) {
-  let converter_count = list.length(model.converters)
-  let converter_rows =
-    list.index_map(model.converters, fn(converter, index) {
-      let is_last_converter = converter_count - 1 == index
-      let row = converter_row(converter, is_last_converter, converter_count > 1)
-      #(converter.get_id(converter), row)
+  let rows =
+    list.map(model.converters, fn(target) {
+      let id = converter.get_id(target)
+      let remove_btn = case list.length(model.converters) > 1 {
+        True ->
+          html.button(
+            [
+              attribute.class("remove-pair"),
+              attribute.attribute("aria-label", "Remove pair"),
+              attribute.attribute("title", "Remove pair"),
+              event.on_click(UserClickedDeleteConverter(id)),
+            ],
+            [icons.x()],
+          )
+        False -> element.none()
+      }
+
+      #(
+        id,
+        html.div([attribute.class("pair")], [
+          target
+            |> converter.view(model.now, model.clipboard)
+            |> element.map(ConverterMessage(id, _)),
+          remove_btn,
+        ]),
+      )
     })
 
-  html.div([attribute.class("container max-w-4xl mx-auto px-4")], [
-    html.div([attribute.class("flex justify-center")], [
-      keyed.div(
-        [attribute.class("converters flex flex-col mt-4")],
-        converter_rows,
+  let shareable =
+    model.converters
+    |> list.map(converter.finish_amount_edits)
+    |> url_state.can_save
+
+  html.main([attribute.class("converter-panel")], [
+    protocol_error_alert(model),
+    keyed.div([attribute.class("converters")], rows),
+    html.footer([], [
+      html.button(
+        [attribute.class("add-pair"), event.on_click(UserClickedAddConverter)],
+        [icons.plus(), html.text("Add pair")],
       ),
+      clipboard.button(model.clipboard, "link", "Copy link", case shareable {
+        True -> Some(CopyLink)
+        False -> None
+      }),
     ]),
   ])
-}
-
-fn converter_row(
-  converter: Converter,
-  show_add: Bool,
-  show_delete: Bool,
-) -> Element(Msg) {
-  html.div(
-    [
-      attribute.class(
-        "grid grid-cols-[3rem_1fr_3rem] items-center gap-x-4 w-full max-w-fit",
-      ),
-    ],
-    [
-      html.div(
-        [
-          attribute.class("col-start-1 row-start-2 md:row-start-1"),
-        ],
-        [left_column(show_add)],
-      ),
-      html.div(
-        [
-          attribute.class(
-            "col-span-3 col-start-1 row-start-1 min-w-0 md:col-span-1 md:col-start-2",
-          ),
-        ],
-        [converter_elem(converter)],
-      ),
-      html.div(
-        [
-          attribute.class("col-start-3 row-start-2 md:row-start-1"),
-        ],
-        [right_column(show_delete, converter)],
-      ),
-    ],
-  )
-}
-
-fn converter_elem(converter: Converter) -> Element(Msg) {
-  converter
-  |> converter.view
-  |> element.map(ConverterMessage(converter.get_id(converter), _))
-}
-
-fn left_column(show_add: Bool) -> Element(Msg) {
-  case show_add {
-    True ->
-      html.div([attribute.class("w-12 flex justify-center")], [
-        button("btn-info", icons.plus(), UserClickedAddConverter),
-      ])
-    False -> element.none()
-  }
-}
-
-fn right_column(show_delete: Bool, converter: Converter) -> Element(Msg) {
-  case show_delete {
-    True ->
-      html.div([attribute.class("w-12 flex justify-center")], [
-        button(
-          "btn-warning",
-          icons.x(),
-          UserClickedDeleteConverter(converter.get_id(converter)),
-        ),
-      ])
-    False -> element.none()
-  }
-}
-
-fn button(color_class: String, icon: Element(a), on_click: a) -> Element(a) {
-  html.button(
-    [
-      attribute.class(color_class),
-      attribute.class("btn btn-circle"),
-      event.on_click(on_click),
-    ],
-    [icon],
-  )
 }

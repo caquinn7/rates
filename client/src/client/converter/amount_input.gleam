@@ -9,7 +9,7 @@ import shared/currency.{type Currency}
 import shared/numbers/non_negative_float.{type NonNegativeFloat}
 
 /// State of an individual amount field, including its committed value, display
-/// text, rate-change indicator and any active editing session.
+/// text and any active editing session.
 pub opaque type AmountInput {
   AmountInput(
     /// Text displayed outside an edit session, including formatted amounts,
@@ -20,10 +20,6 @@ pub opaque type AmountInput {
     /// Ungrouped text retained after a successful user edit to preserve the
     /// entered precision. Calculated amounts have no retained entered text.
     entered_text: Option(String),
-    /// Optional border color indicating a rate change.
-    border_color: Option(RateChangeColor),
-    /// Identifies the most recent rate-change indicator shown on this input.
-    indicator_revision: Int,
     /// The current editing session, if one is active.
     active_edit: Option(AmountEditSession),
     /// Counter used to identify the current draft and invalidate stale commits.
@@ -44,46 +40,35 @@ type AmountEditSession {
   )
 }
 
-pub type RateChangeColor {
-  Increased
-  Decreased
-  NoChange
-}
-
-/// Creates an empty amount input with no parsed amount, active edit or border
-/// color. The input starts with revision `0`.
+/// Creates an empty amount input.
 pub fn new() -> AmountInput {
   AmountInput(
     display_text: "",
     parsed: None,
     entered_text: None,
-    border_color: None,
-    indicator_revision: 0,
     active_edit: None,
     revision: 0,
   )
 }
 
 /// Clears the displayed amount, parsed value and retained entered text.
-/// Preserves the active edit and border color.
+/// Preserves the active edit.
 pub fn with_cleared_amount(input: AmountInput) -> AmountInput {
   with_unparsed_amount(input, "")
 }
 
-/// Displays the untracked-price message and clears the parsed amount, retained
-/// entered text and rate-change border color. Preserves the active edit.
+/// Displays the untracked-price message and clears the parsed amount and retained
+/// entered text. Preserves the active edit.
 pub fn with_untracked_price(input: AmountInput) -> AmountInput {
   input
   |> with_unparsed_amount("price not tracked")
-  |> with_border_color(None)
 }
 
 /// Displays the conversion overflow message and clears the parsed amount,
-/// retained entered text and rate-change border color. Preserves the active edit.
+/// retained entered text. Preserves the active edit.
 pub fn with_conversion_overflow(input: AmountInput) -> AmountInput {
   input
   |> with_unparsed_amount("amount too large")
-  |> with_border_color(None)
 }
 
 fn with_unparsed_amount(
@@ -121,23 +106,6 @@ pub fn with_amount(
   }
 }
 
-/// Sets the rate-change border color or clears it when `color` is `None`.
-pub fn with_border_color(
-  input: AmountInput,
-  color: Option(RateChangeColor),
-) -> AmountInput {
-  let revision = case color {
-    Some(_) -> input.indicator_revision + 1
-    None -> input.indicator_revision
-  }
-  AmountInput(..input, border_color: color, indicator_revision: revision)
-}
-
-/// Returns the revision of the most recently displayed rate-change indicator.
-pub fn get_indicator_revision(input: AmountInput) -> Int {
-  input.indicator_revision
-}
-
 /// Returns the full numeric amount when available.
 pub fn get_parsed(input: AmountInput) -> Option(NonNegativeFloat) {
   input.parsed
@@ -151,11 +119,6 @@ pub fn get_display_text(input: AmountInput) -> String {
 /// Returns the ungrouped text retained from a successful user edit, if any.
 pub fn get_entered_text(input: AmountInput) -> Option(String) {
   input.entered_text
-}
-
-/// Returns the current rate-change border color, if any.
-pub fn get_border_color(input: AmountInput) -> Option(RateChangeColor) {
-  input.border_color
 }
 
 /// Returns the selection adjustment requested by the active edit, if any.
@@ -345,28 +308,29 @@ fn selection_for_rewrite(
   }
 }
 
-fn rate_change_color_to_css_var(color: RateChangeColor) -> String {
-  case color {
-    Increased -> "--color-success"
-    Decreased -> "--color-error"
-    NoChange -> "--color-info"
+/// Use the visible precision, including trailing zeroes in a valid draft.
+pub fn copy_value(input: AmountInput) -> Option(String) {
+  let text =
+    input
+    |> get_edit_draft
+    |> option.unwrap(input.display_text)
+
+  case currency_parsing.parse_amount(text) {
+    Ok(_) -> Some(string.replace(text, ",", ""))
+    Error(_) -> None
   }
 }
 
-/// Renders an auto-resizing amount input with the given ID and disabled state.
-/// Displays the active draft or committed text, applies the selection and
-/// border color, and connects the supplied focus, change and blur handlers.
+/// Render the active draft or committed amount.
 pub fn view(
   id: String,
+  label: String,
   input: AmountInput,
   disabled: Bool,
   on_focus: fn(InputEvent) -> msg,
   on_change: fn(InputEvent) -> msg,
   on_blur: fn(InputEvent) -> msg,
 ) -> Element(msg) {
-  let border_color =
-    option.map(input.border_color, rate_change_color_to_css_var)
-
   let #(value, selection) = case input.active_edit {
     Some(edit) -> #(edit.draft, edit.selection)
     None -> #(input.display_text, None)
@@ -375,9 +339,8 @@ pub fn view(
   auto_resize_input.view(AutoResizeInput(
     id:,
     value:,
-    min_width: 184,
+    label:,
     disabled:,
-    border_color:,
     selection:,
     on_focus:,
     on_change:,

@@ -1,8 +1,9 @@
 //// Tests how amounts and rates produce conversions and rate-change indicators.
 
 import client/converter
-import client/converter/amount_input.{Decreased, Increased, NoChange}
+import client/converter/amount_input
 import client/converter/currency_selector
+import client/converter/quote.{Decreased, Increased}
 import client/converter/side.{Left, Right}
 import client/currency/formatting as currency_formatting
 import client/support/amount_fixture
@@ -198,161 +199,28 @@ pub fn with_rate_transitions_from_none_to_some_test() {
   assert converter.get_rate(result) == rate
 }
 
-pub fn with_rate_sets_border_color_to_none_when_no_parsed_amount_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "invalid")
-
-  let rate = Some(rate_fixture.rate(2.5))
-  let result = converter.with_rate(target, rate)
-
-  // Right side should not glow when there's no conversion
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    == None
-}
-
-pub fn with_rate_sets_border_color_to_none_when_rate_is_none_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "100")
-
-  let result = converter.with_rate(target, None)
-
-  // Right side should not glow when rate is None (shows "price not tracked")
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    == None
-}
-
-pub fn with_rate_sets_right_border_color_to_some_when_left_side_edited_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "50")
-
-  let rate = Some(rate_fixture.rate(3.0))
-  let result = converter.with_rate(target, rate)
-
-  // Right side should glow
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    != None
-  // Left side should not glow
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Left).amount_input,
-    )
-    == None
-}
-
-pub fn with_rate_sets_left_border_color_to_some_when_right_side_edited_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Right, "200")
-
-  let rate = Some(rate_fixture.rate(5.0))
-  let result = converter.with_rate(target, rate)
-
-  // Left side should glow
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Left).amount_input,
-    )
-    != None
-  // Right side should not glow
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    == None
-}
-
-// rate change colors
-
-pub fn with_rate_border_color_returns_no_change_when_rates_equal_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
-
-  let result = converter.with_rate(target, Some(rate_fixture.rate(2.0)))
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    == Some(NoChange)
-}
-
-pub fn with_rate_border_color_returns_increased_when_rate_increases_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
-
-  let result = converter.with_rate(target, Some(rate_fixture.rate(3.0)))
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    == Some(Increased)
-}
-
-pub fn with_rate_border_color_returns_decreased_when_rate_decreases_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(rate_fixture.rate(3.0)))
-
-  let result = converter.with_rate(target, Some(rate_fixture.rate(2.0)))
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    == Some(Decreased)
-}
-
-pub fn with_rate_border_color_returns_no_change_when_no_previous_rate_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "100")
-    |> converter.with_rate(None)
-
-  let result = converter.with_rate(target, Some(rate_fixture.rate(2.0)))
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    == Some(NoChange)
-}
-
-pub fn with_rate_border_color_returns_none_when_new_rate_is_none_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
-
-  let result = converter.with_rate(target, None)
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    == None
-}
-
-// with_glow_cleared
-
-pub fn with_glow_cleared_sets_border_color_to_none_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "50")
-    |> converter.with_rate(Some(rate_fixture.rate(3.0)))
-
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    != None
-
-  let result = converter.with_glow_cleared(target, Right)
-
-  assert amount_input.get_border_color(
-      converter.get_converter_input(result, Right).amount_input,
-    )
-    == None
+pub fn movement_is_independent_of_edited_side_and_amount_validity_test() {
+  list.each([Left, Right], fn(side) {
+    list.each(["100", "invalid"], fn(text) {
+      let initial =
+        empty_converter()
+        |> converter.with_amount(side, text)
+        |> converter.with_rate(Some(rate_fixture.rate(2.0)))
+      assert converter.get_quote(initial).movement == None
+      let equal = converter.with_rate(initial, Some(rate_fixture.rate(2.0)))
+      assert converter.get_quote(equal).movement == None
+      let up = converter.with_rate(equal, Some(rate_fixture.rate(3.0)))
+      assert converter.get_quote(up).movement == Some(Increased)
+      let down = converter.with_rate(up, Some(rate_fixture.rate(2.0)))
+      assert converter.get_quote(down).movement == Some(Decreased)
+      assert converter.get_quote(converter.clear_movement(down)).movement
+        == None
+      assert converter.get_quote(converter.with_rate(down, None)).movement
+        == None
+      assert converter.get_quote(converter.waiting_for_rate(down)).movement
+        == None
+    })
+  })
 }
 
 // with_amount

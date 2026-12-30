@@ -12,6 +12,15 @@ export function runBeforePaint(effect, matches) {
         const name = elements.get(selector);
         if (name === undefined) return null;
         return {
+          ownerDocument: { defaultView: { innerHeight: 800 } },
+          closest() {
+            return {
+              parentElement: { getBoundingClientRect: () => ({ top: 0, bottom: 40 }) },
+              toggleAttribute() {},
+              style: {},
+            };
+          },
+          addEventListener() {},
           focus() { calls.push(["focus", name]); },
           scrollIntoView() { calls.push(["scroll", name]); },
         };

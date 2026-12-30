@@ -44,6 +44,7 @@ function setupBrowser(domWindow) {
     url: new URL("https://rates.test/"),
     historyState: { page: "rates" },
     writes: 0,
+    copiedText: "",
     now: 0,
     nextTimerId: 1,
     timers: [],
@@ -55,7 +56,18 @@ function setupBrowser(domWindow) {
   };
   activeBrowser = browser;
 
-  const window = domWindow ?? { get location() { return browser.url; } };
+  const window = domWindow ?? {
+    get location() { return browser.url; },
+    navigator: {
+      clipboard: {
+        writeText(text) {
+          browser.copiedText = text;
+          // Keep completion pending so no callback runs after fixture cleanup.
+          return new Promise(() => {});
+        },
+      },
+    },
+  };
   const previousSetTimeout = window.setTimeout;
   window.setTimeout = (callback, delay) => {
     const id = browser.nextTimerId++;
@@ -172,6 +184,10 @@ function pendingRequest(id) {
 
 export function encodedState() {
   return activeBrowser.url.searchParams.get("state") ?? "";
+}
+
+export function copiedText() {
+  return activeBrowser.copiedText;
 }
 
 export function pageUrl() {

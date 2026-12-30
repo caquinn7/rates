@@ -2,8 +2,9 @@ import client/currency/collection.{type CurrencyCollection} as currency_collecti
 import client/currency/filtering as currency_filtering
 import client/ui/button_dropdown.{
   type NavKey, ArrowDown, ArrowUp, Button, ButtonDropdown, Dropdown,
-  DropdownOption, Enter, Flat, Grouped, Other,
+  DropdownOption, Enter, Escape, Flat, Grouped, Other,
 }
+import client/ui/currency_icon
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -198,7 +199,10 @@ pub fn view(
       fn(currency, index) {
         DropdownOption(
           key: int.to_string(currency.id),
-          display: html.text(currency.symbol <> " - " <> currency.name),
+          display: html.div([], [
+            currency_icon.view(currency),
+            html.span([], [html.text(currency.symbol <> " - " <> currency.name)]),
+          ]),
           is_focused: Some(index) == selector.focused_index,
           on_click: on_select(currency),
         )
@@ -215,13 +219,20 @@ pub fn view(
       "ArrowUp" -> ArrowUp
       "ArrowDown" -> ArrowDown
       "Enter" -> Enter
+      "Escape" -> Escape
       _ -> Other
     })
   }
 
   ButtonDropdown(
     id: selector.id,
-    button: Button(selector.selected_currency.symbol, on_btn_click),
+    button: Button(
+      element.fragment([
+        currency_icon.view(selector.selected_currency),
+        html.span([], [html.text(selector.selected_currency.symbol)]),
+      ]),
+      on_btn_click,
+    ),
     dropdown: Dropdown(
       filter: selector.currency_filter,
       options: dropdown_options,

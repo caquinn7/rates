@@ -4,8 +4,8 @@ const input = () => document.getElementById("amount");
 let calls = [];
 export function describe() {
   const el = input();
-  return [el.tagName === "INPUT", el.value, el.style.getPropertyValue("--auto-resize-input-min-width"),
-    el.style.fontFamily, el.classList.contains("animate-glow"), el.style.getPropertyValue("--glow-color"),
+  return [el.tagName === "INPUT", el.value, el.getAttribute("aria-label"),
+    el.inputMode, el.classList.contains("animate-glow"), el.style.getPropertyValue("--digits"),
     el.hasAttribute("data-selection-revision")];
 }
 export function focusWithSelection(start, end) {

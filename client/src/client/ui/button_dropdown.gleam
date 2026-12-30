@@ -31,8 +31,8 @@ pub type ButtonDropdown(msg) {
 /// Configuration for the button that triggers the dropdown.
 pub type Button(msg) {
   Button(
-    /// The text displayed on the button.
-    text: String,
+    /// The content displayed on the button.
+    content: Element(msg),
     /// The message dispatched when the button is clicked.
     on_click: msg,
   )
@@ -84,6 +84,8 @@ pub type NavKey {
   ArrowDown
   /// The Enter key, used to confirm the focused option.
   Enter
+  /// The Escape key, used to close the dropdown and return focus to its button.
+  Escape
   /// Any other key.
   Other
 }
@@ -116,10 +118,21 @@ pub fn calculate_next_focused_index(
   })
 }
 
+/// Focuses the dropdown's trigger button after rendering and before paint.
+/// Does nothing if the wrapper with the given ID or its button is missing.
+pub fn focus_button(id: String) -> Effect(msg) {
+  effect.before_paint(fn(_, _) {
+    case document.query_selector("#" <> id <> " > button") {
+      Ok(trigger) -> browser_element.focus(trigger)
+      Error(_) -> Nil
+    }
+  })
+}
+
 /// Focuses the dropdown's filter input after rendering and before paint.
 /// Does nothing if the dropdown or filter is missing or the dropdown is hidden.
 pub fn focus_filter(id: String) -> Effect(msg) {
-  with_visible_dropdown_element(id, "input", browser_element.focus)
+  with_visible_dropdown_element(id, "input", browser_element.focus_filter)
 }
 
 /// Scrolls to the option that is focused after rendering and before paint.
@@ -164,31 +177,29 @@ pub fn contains(
 /// and event handlers. The dropdown stays in the DOM and is hidden when
 /// `show_dropdown` is `False`.
 pub fn view(button_dropdown: ButtonDropdown(msg)) -> Element(msg) {
-  html.div([attribute.class("relative"), attribute.id(button_dropdown.id)], [
-    button(button_dropdown.button),
+  html.div([attribute.class("selector"), attribute.id(button_dropdown.id)], [
+    button(button_dropdown.button, button_dropdown.show_dropdown),
     dropdown(button_dropdown.dropdown, button_dropdown.show_dropdown),
   ])
 }
 
-fn button(button: Button(msg)) -> Element(msg) {
+fn button(button: Button(msg), visible: Bool) -> Element(msg) {
   html.button(
     [
-      attribute.class("inline-flex items-center px-3 py-3"),
-      attribute.class(
-        "w-full rounded-r-lg border-2 border-base-content cursor-pointer",
-      ),
-      attribute.class(
-        "font-normal text-3xl text-left bg-base-content text-secondary-content",
-      ),
+      attribute.class("picker"),
+      attribute.attribute("aria-expanded", case visible {
+        True -> "true"
+        False -> "false"
+      }),
       event.on_click(button.on_click),
     ],
     [
-      html.text(button.text),
+      button.content,
       svg.svg(
         [
           attribute.attribute("viewBox", "0 0 20 20"),
           attribute.attribute("xmlns", "http://www.w3.org/2000/svg"),
-          attribute.class("ml-2 h-6 w-6 fill-current"),
+          attribute.class("size-4 shrink-0 fill-current"),
         ],
         [
           svg.path([
@@ -223,12 +234,6 @@ fn dropdown(dropdown: Dropdown(msg), visible: Bool) -> Element(msg) {
   html.div(
     [
       attribute.class("dd-dropdown"),
-      attribute.class(
-        "absolute z-10 border rounded-lg shadow-lg bg-base-100 max-h-64 overflow-y-auto",
-      ),
-      attribute.class(
-        "min-w-max left-1/2 transform -translate-x-1/2 w-auto translate-y-3",
-      ),
       attribute.hidden(!visible),
     ],
     [filter_elem, options_elem],
@@ -243,6 +248,8 @@ fn filter_input(
   html.div([attribute.class("relative")], [
     html.input([
       attribute.type_("text"),
+      attribute.attribute("aria-label", "Search currencies"),
+      attribute.placeholder("Search currencies"),
       attribute.class(
         "w-full p-2 pl-8 border-b focus:outline-none bg-base-100 text-base-content",
       ),
@@ -258,7 +265,7 @@ fn option_group(group: #(String, List(DropdownOption(msg)))) -> Element(msg) {
   let #(title, options) = group
 
   let group_title_div =
-    html.div([attribute.class("px-2 py-1 text-lg")], [
+    html.div([attribute.class("px-3 py-1 text-xs")], [
       html.text(title),
     ])
 
@@ -275,13 +282,10 @@ fn options_container(options: List(DropdownOption(msg))) -> Element(msg) {
 fn option(option: DropdownOption(msg)) -> Element(msg) {
   html.div(
     [
-      attribute.class("dd-option px-6 py-1 cursor-pointer"),
-      attribute.class("hover:bg-base-content hover:text-secondary-content"),
+      attribute.attribute("data-option-id", option.key),
+      attribute.class("dd-option"),
       case option.is_focused {
-        True ->
-          attribute.class(
-            "dd-option-focused bg-base-content text-secondary-content",
-          )
+        True -> attribute.class("dd-option-focused")
         False -> attribute.none()
       },
       event.on_click(option.on_click),

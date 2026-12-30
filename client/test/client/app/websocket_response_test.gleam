@@ -11,6 +11,7 @@ import client/network/rates
 import client/support/amount_fixture
 import client/support/rate_fixture
 import client/ui/auto_resize_input.{type InputEvent, InputEvent}
+import client/ui/clipboard
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -69,6 +70,8 @@ pub fn rate_failure_only_updates_the_matching_converter_test() {
     rendered_page,
     "Using last known rate. Rate unavailable. Retrying automatically.",
   )
+  assert !string.contains(rendered_page, "1 BTC ≈")
+  assert string.contains(rendered_page, "1 ETH ≈")
   assert string.contains(rendered_page, "role=\"status\"")
 }
 
@@ -125,7 +128,11 @@ pub fn failure_before_the_first_rate_preserves_the_entered_amount_test() {
   assert amount_input.get_display_text(amount_input(failed_bitcoin, Right))
     == ""
 
-  let rendered_converter = failed_bitcoin |> converter.view |> element.to_string
+  let rendered_converter =
+    failed_bitcoin
+    |> converter.view(0, clipboard.new())
+    |> element.to_string
+
   assert string.contains(
     rendered_converter,
     "Unable to load this currency right now.",
@@ -156,7 +163,7 @@ pub fn successful_rate_update_clears_the_error_test() {
 
   let rendered_converter =
     recovered_bitcoin
-    |> converter.view
+    |> converter.view(0, clipboard.new())
     |> element.to_string
   assert !string.contains(rendered_converter, "last known")
 }
@@ -343,21 +350,6 @@ fn model_with_two_converters() -> Model {
       RateRequest(ethereum_id, usd_id),
       Some(positive_rate(3.0)),
     ))
-  // Let the initial quote indicators settle before testing later events.
-  let #(model, _) =
-    client.update(
-      model,
-      client.AppScheduledRateChangeIndicatorReset(
-        bitcoin_converter_id,
-        Right,
-        1,
-      ),
-    )
-  let #(model, _) =
-    client.update(
-      model,
-      client.AppScheduledRateChangeIndicatorReset("converter-2", Right, 1),
-    )
   model
 }
 

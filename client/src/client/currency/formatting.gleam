@@ -22,20 +22,17 @@ pub fn format_entered_amount(text: String) -> String {
 /// Formats a `NonNegativeFloat` amount as a human-readable string with appropriate
 /// precision and comma grouping.
 ///
-/// - The decimal precision varies based on the size of the amount:
-///     - 0.0 → 0 decimal places
-///     - ≥ 1.0 → 4 decimal places
-///     - ≥ 0.01 → 6 decimal places
-///     - < 0.01 → 8 decimal places
+/// Uses `determine_max_precision` to select the precision for the currency
+/// and amount.
 ///
 /// The integer portion of the result is grouped with commas (e.g., `1,234.56`).
 /// Trailing zeroes in the decimal portion are removed (e.g., `1.2300` becomes `1.23`).
 ///
 /// ### Examples
 /// ```gleam
-/// format_currency_amount(NonNegativeFloat(1234.567)) // => "1,234.567"
-/// format_currency_amount(NonNegativeFloat(0.00000123)) // => "0.00000123"
-/// format_currency_amount(NonNegativeFloat(1.2300)) // => "1.23"
+/// format_currency_amount(usd, NonNegativeFloat(1234.567)) // => "1,234.57"
+/// format_currency_amount(usd, NonNegativeFloat(0.123371)) // => "0.1234"
+/// format_currency_amount(usd, NonNegativeFloat(0.00000123)) // => "0.00000123"
 /// ```
 pub fn format_currency_amount(
   currency: Currency,
@@ -94,7 +91,8 @@ fn add_comma_grouping(int_string: String) -> String {
 ///
 /// ### Fiat currencies
 /// - `0` decimal places if the amount is effectively zero
-/// - `2` decimal places for normal values (≥ 0.01)
+/// - `2` decimal places for amounts of at least `1.0`
+/// - `4` decimal places for amounts of at least `0.01` but less than `1.0`
 /// - `8` decimal places for sub-cent values (< 0.01 but non-zero),
 ///   to avoid rounding small but meaningful amounts down to zero
 ///
@@ -131,6 +129,7 @@ pub fn determine_max_precision(
           _ if a <=. epsilon -> 0
           // sub-cent fiat needs more precision
           _ if a +. epsilon <. 0.01 -> 8
+          _ if a +. epsilon <. 1.0 -> 4
           _ -> 2
         }
       })

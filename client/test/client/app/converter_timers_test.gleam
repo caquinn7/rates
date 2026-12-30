@@ -7,6 +7,7 @@
 import client.{UserClickedAddConverter, UserClickedDeleteConverter}
 import client/converter.{NotTracked, Waiting}
 import client/converter/amount_input
+import client/converter/quote
 import client/converter/side.{Left, Right}
 import client/support/amount_fixture
 import client/support/app_fixture
@@ -23,6 +24,8 @@ import shared/subscriptions/subscription_id
 import shared/subscriptions/websocket_response.{
   RateUnavailable, SubscriptionFailed, SubscriptionUpdate,
 }
+
+const movement_duration_ms = 5500
 
 pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
   use <- browser_fixture.with_browser
@@ -87,13 +90,10 @@ pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
   assert app_fixture.saved_state() == expected_state
   assert browser_fixture.url_write_count() == previous_writes + 2
 
-  browser_fixture.advance_time(1999)
+  browser_fixture.advance_time(movement_duration_ms - 1001)
   assert browser_fixture.take_messages() == []
   browser_fixture.advance_time(1)
-  assert browser_fixture.take_messages()
-    == [
-      client.AppScheduledRateChangeIndicatorReset("converter-1", Right, 1),
-    ]
+  assert browser_fixture.take_messages() == []
 }
 
 pub fn startup_loading_timer_does_not_affect_a_replacement_converter_test() {
@@ -206,8 +206,9 @@ pub fn deleted_converter_amount_timer_cannot_commit_replacement_edit_test() {
 
 pub fn overlapping_rate_updates_keep_the_new_indicator_until_its_own_timer_test() {
   use <- browser_fixture.with_browser
-  let initial = app_fixture.two_current_converters()
-  browser_fixture.advance_time(2900)
+  let initial =
+    app_fixture.two_current_converters() |> change("converter-1", 2.5)
+  browser_fixture.advance_time(movement_duration_ms - 100)
   let id = subscription_id.from_string_unsafe("converter-1")
   let changed =
     app_fixture.receive_response(
@@ -218,68 +219,45 @@ pub fn overlapping_rate_updates_keep_the_new_indicator_until_its_own_timer_test(
       ),
     )
   let assert [target, _] = changed.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    == Some(amount_input.Increased)
+  assert converter.get_quote(target).movement == Some(quote.Increased)
 
-  // The initial quote's timer must not clear the more recent indication.
+  // The previous movement's timer must not clear the more recent indication.
   browser_fixture.advance_time(100)
   let after_old_timer = app_fixture.deliver_messages(changed)
   let assert [target, other] = after_old_timer.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    == Some(amount_input.Increased)
-  assert amount_input.get_border_color(
-      converter.get_converter_input(other, Right).amount_input,
-    )
-    == None
+  assert converter.get_quote(target).movement == Some(quote.Increased)
+  assert converter.get_quote(other).movement == None
 
-  browser_fixture.advance_time(2899)
+  browser_fixture.advance_time(movement_duration_ms - 101)
   assert browser_fixture.take_messages() == []
   browser_fixture.advance_time(1)
   let settled = app_fixture.deliver_messages(after_old_timer)
   let assert [target, _] = settled.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    == None
+  assert converter.get_quote(target).movement == None
 }
 
-pub fn unchanged_rate_refreshes_the_indicator_for_its_full_duration_test() {
+pub fn unchanged_rate_does_not_restart_the_indicator_test() {
   use <- browser_fixture.with_browser
-  let initial = app_fixture.two_current_converters()
-  browser_fixture.advance_time(2900)
-  let id = subscription_id.from_string_unsafe("converter-1")
-  let refreshed =
-    app_fixture.receive_response(
-      initial,
-      SubscriptionUpdate(
-        id,
-        app_fixture.quote(1, 2781, Some(rate_fixture.rate(2.0))),
-      ),
-    )
+  let initial =
+    app_fixture.two_current_converters() |> change("converter-1", 3.0)
+  browser_fixture.advance_time(movement_duration_ms - 100)
+  let refreshed = change(initial, "converter-1", 3.0)
+  let assert [target, _] = refreshed.converters
+  assert converter.get_quote(target).movement == Some(quote.Increased)
   browser_fixture.advance_time(100)
   let after_old_timer = app_fixture.deliver_messages(refreshed)
   let assert [target, _] = after_old_timer.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    == Some(amount_input.NoChange)
-  browser_fixture.advance_time(2900)
+  assert converter.get_quote(target).movement == None
+  browser_fixture.advance_time(movement_duration_ms - 100)
   let settled = app_fixture.deliver_messages(after_old_timer)
   let assert [target, _] = settled.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    == None
+  assert converter.get_quote(target).movement == None
 }
 
-pub fn rate_received_during_pending_edit_does_not_extend_existing_indicator_test() {
+pub fn rate_received_during_pending_edit_updates_quote_test() {
   use <- browser_fixture.with_browser
   let initial = app_fixture.two_current_converters()
-  browser_fixture.advance_time(2900)
+  browser_fixture.advance_time(movement_duration_ms - 100)
   let pending =
     initial
     |> app_fixture.update(client.ConverterMessage(
@@ -300,23 +278,17 @@ pub fn rate_received_during_pending_edit_does_not_extend_existing_indicator_test
       ),
     )
   let assert [target, _] = received.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    == Some(amount_input.NoChange)
+  assert converter.get_quote(target).movement == Some(quote.Increased)
   browser_fixture.advance_time(100)
   let after_old_timer = app_fixture.deliver_messages(received)
   let assert [target, _] = after_old_timer.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    == None
+  assert converter.get_quote(target).movement == Some(quote.Increased)
 }
 
-pub fn indicator_timers_are_independent_for_each_side_test() {
+pub fn indicator_follows_quote_when_editing_right_test() {
   use <- browser_fixture.with_browser
   let initial = app_fixture.two_current_converters()
-  browser_fixture.advance_time(2900)
+  browser_fixture.advance_time(movement_duration_ms - 100)
   let assert [target, _] = initial.converters
   let switched =
     client.model_with_converter(
@@ -335,26 +307,18 @@ pub fn indicator_timers_are_independent_for_each_side_test() {
   browser_fixture.advance_time(100)
   let after_old_timer = app_fixture.deliver_messages(received)
   let assert [target, _] = after_old_timer.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    == None
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Left).amount_input,
-    )
-    == Some(amount_input.Increased)
-  browser_fixture.advance_time(2900)
+  assert converter.get_quote(target).movement == Some(quote.Increased)
+  browser_fixture.advance_time(movement_duration_ms - 100)
   let settled = app_fixture.deliver_messages(after_old_timer)
   let assert [target, _] = settled.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Left).amount_input,
-    )
-    == None
+  assert converter.get_quote(target).movement == None
 }
 
 pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test() {
   use <- browser_fixture.with_browser
-  let original = app_fixture.two_current_converters()
+  let original =
+    app_fixture.two_current_converters()
+    |> change("converter-2", 3.0)
   browser_fixture.advance_time(100)
   let deleted_id = subscription_id.from_string_unsafe("converter-2")
   let replacement_id = subscription_id.from_string_unsafe("converter-3")
@@ -366,12 +330,10 @@ pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test(
       replacement_id,
       app_fixture.quote(1, 2781, Some(rate_fixture.rate(4.0))),
     ))
+  let replacement = change(replacement, "converter-3", 4.5)
   let assert [_, target] = replacement.converters
-  assert converter.get_rate(target) == Some(rate_fixture.rate(4.0))
-  assert amount_input.get_border_color(
-      converter.get_converter_input(target, Right).amount_input,
-    )
-    == Some(amount_input.NoChange)
+  assert converter.get_rate(target) == Some(rate_fixture.rate(4.5))
+  assert converter.get_quote(target).movement == Some(quote.Increased)
 
   list.each(
     [
@@ -386,21 +348,28 @@ pub fn deleted_converter_rate_messages_and_reset_cannot_affect_replacement_test(
     },
   )
 
-  browser_fixture.advance_time(2900)
+  browser_fixture.advance_time(movement_duration_ms - 100)
   let messages = browser_fixture.take_messages()
   assert list.contains(
     messages,
-    client.AppScheduledRateChangeIndicatorReset("converter-2", Right, 1),
+    client.AppScheduledRateChangeIndicatorReset("converter-2", 1),
   )
   let after_old_reset = list.fold(messages, replacement, app_fixture.update)
-  let assert [_, still_glowing] = after_old_reset.converters
-  assert still_glowing == target
+  let assert [_, still_showing] = after_old_reset.converters
+  assert still_showing == target
 
   browser_fixture.advance_time(100)
   let after_new_reset = app_fixture.deliver_messages(after_old_reset)
   let assert [_, settled] = after_new_reset.converters
-  assert amount_input.get_border_color(
-      converter.get_converter_input(settled, Right).amount_input,
-    )
-    == None
+  assert converter.get_quote(settled).movement == None
+}
+
+fn change(model, id, price) {
+  app_fixture.receive_response(
+    model,
+    SubscriptionUpdate(
+      subscription_id.from_string_unsafe(id),
+      app_fixture.quote(1, 2781, Some(rate_fixture.rate(price))),
+    ),
+  )
 }

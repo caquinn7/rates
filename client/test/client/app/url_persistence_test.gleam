@@ -1,9 +1,9 @@
 //// Tests when client updates save converter state to the URL and whether the
 //// saved amounts survive a round trip through page data. Covers edits,
-//// currency changes, rate updates, and conversion overflow.
+//// copied links, currency changes, rate updates, and conversion overflow.
 ////
 //// `browser_fixture_ffi.mjs`, through `browser_fixture`, records URL writes
-//// and history state and provides a WebSocket stub for subscription effects.
+//// and history state, captures clipboard writes, and stubs WebSocket.
 
 import client.{type Model, Model}
 import client/browser/websocket
@@ -14,6 +14,7 @@ import client/support/amount_fixture
 import client/support/app_fixture
 import client/support/browser_fixture
 import client/support/rate_fixture
+import client/ui/auto_resize_input.{InputEvent}
 import client/ui/button_dropdown.{ArrowDown, Enter}
 import gleam/json
 import gleam/list
@@ -38,6 +39,28 @@ const ethereum_id = 1027
 const usd_id = 2781
 
 const converter_id = "converter-1"
+
+pub fn copy_link_snapshots_pending_right_edit_without_changing_history_test() {
+  use <- browser_fixture.with_browser
+  browser_fixture.set_page_url("https://rates.test/?extra=yes")
+  let model =
+    app_fixture.two_current_converters()
+    |> app_fixture.update(client.ConverterMessage(
+      converter_id,
+      converter.UserFocusedAmount(Right, InputEvent("20", 2, 2)),
+    ))
+    |> app_fixture.update(client.ConverterMessage(
+      converter_id,
+      converter.UserEnteredAmount(Right, InputEvent("50", 2, 2)),
+    ))
+  let before = browser_fixture.page_url()
+  let writes = browser_fixture.url_write_count()
+  let _ = app_fixture.update(model, client.CopyLink)
+  assert browser_fixture.page_url() == before
+  assert browser_fixture.url_write_count() == writes
+  assert browser_fixture.copied_text()
+    == "https://rates.test/?extra=yes&state=v1%3A1-2781-25%3B1-2781-20"
+}
 
 pub fn url_snapshot_preserves_history_state_test() {
   use <- browser_fixture.with_browser
@@ -264,7 +287,7 @@ pub fn clicking_currency_option_saves_url_in_both_dropdown_modes_test() {
     query.descendant(
       of: query.element(query.id("currency-selector-converter-1-left")),
       matching: query.class("dd-option")
-        |> query.and(query.text("ETH - Ethereum")),
+        |> query.and(query.data("option-id", "1027")),
     )
 
   list.each(["", "ETH"], fn(filter) {
@@ -419,6 +442,7 @@ pub fn right_amount_overflow_defers_url_snapshot_until_recovery_test() {
     updated |> client.model_with_converter(overflowed) |> snapshot
   assert browser_fixture.encoded_state() == previous_url
   assert browser_fixture.url_write_count() == previous_writes
+  assert app_fixture.update(overflowed, client.CopyLink) == overflowed
 
   let recovered =
     app_fixture.receive_response(

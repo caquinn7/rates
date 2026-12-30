@@ -2,6 +2,7 @@ import client/ui/button_dropdown.{ArrowDown, ArrowUp, Enter, Other}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import lustre/dev/query
 import lustre/effect.{type Effect}
 import lustre/element
 import lustre/element/html
@@ -121,7 +122,7 @@ pub fn rendered_dropdown_marks_only_the_focused_option_test() {
     let dropdown =
       button_dropdown.ButtonDropdown(
         id: "picker",
-        button: button_dropdown.Button("Select", Nil),
+        button: button_dropdown.Button(html.text("Select"), Nil),
         dropdown: button_dropdown.Dropdown(
           filter: "",
           options: [
@@ -139,17 +140,11 @@ pub fn rendered_dropdown_marks_only_the_focused_option_test() {
         show_dropdown: True,
       )
 
-    let rendered =
-      dropdown
-      |> button_dropdown.view
-      |> element.to_string
-
-    assert string.contains(rendered, "class=\"dd-dropdown ")
-    assert list.length(string.split(rendered, "dd-option-focused")) == 2
-    assert string.contains(
-      rendered,
-      "dd-option-focused bg-base-content text-secondary-content\">Two",
-    )
+    let view = button_dropdown.view(dropdown)
+    assert string.contains(element.to_string(view), "dd-dropdown")
+    let assert [focused] =
+      query.find_all(view, query.element(query.class("dd-option-focused")))
+    assert query.matches(focused, query.text("Two"))
   })
 }
 

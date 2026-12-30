@@ -141,10 +141,10 @@ pub fn filtering_and_keyboard_navigation() -> Promise(Nil) {
 
   dom.clear_targets()
   use _ <- promise.await(key_and_render(first_left, "Escape"))
-  assert highlighted(first_left) == ["XRP - XRP"]
+  assert dom.visible_selectors() == []
   assert dom.scroll_targets() == []
-  assert_open(first_left)
-
+  assert dom.focus_targets() == [#(first_left, False)]
+  use _ <- promise.await(click_and_render(button(first_left)))
   use _ <- promise.await(input_and_render(first_left, "ETH"))
   assert highlighted(first_left) == []
   assert dom.texts(options(first_left)) == ["ETH - Ethereum"]
@@ -292,7 +292,7 @@ pub fn batched_focus_and_scroll() -> Promise(Nil) {
   dom.clear_targets()
   dom.click(button(first_left))
   dom.keydown(filter(first_left), "ArrowDown")
-  dom.click(".btn-warning")
+  dom.click(".remove-pair")
   use _ <- promise.map(dom.flush())
   assert dom.visible_selectors() == []
   assert selections() == ["ETH", "BTC"]
