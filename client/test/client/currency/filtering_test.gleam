@@ -1,105 +1,109 @@
+import client/currency/collection
 import client/currency/filtering
-import gleam/list
 import gleam/option.{None, Some}
-import shared/currency.{Crypto, Fiat}
+import shared/currency.{type Currency, Crypto, Fiat}
 
-pub fn currency_matches_filter_returns_true_when_symbol_matches_test() {
-  let bitcoin = Crypto(1, "BTC", "Bitcoin", None)
-
-  assert filtering.currency_matches_filter(bitcoin, "BTC") == True
-  assert filtering.currency_matches_filter(bitcoin, "btc") == True
-  assert filtering.currency_matches_filter(bitcoin, "TC") == True
+pub fn filter_matches_symbols_ignoring_case_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", None)
+  assert options([bitcoin], 0, "BTC") == [bitcoin]
+  assert options([bitcoin], 0, "btc") == [bitcoin]
+  assert options([bitcoin], 0, "TC") == [bitcoin]
 }
 
-pub fn currency_matches_filter_returns_true_when_name_matches_test() {
-  let bitcoin = Crypto(1, "BTC", "Bitcoin", None)
-
-  assert filtering.currency_matches_filter(bitcoin, "Bitcoin") == True
-  assert filtering.currency_matches_filter(bitcoin, "bitcoin") == True
-  assert filtering.currency_matches_filter(bitcoin, "coin") == True
+pub fn filter_matches_names_ignoring_case_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", None)
+  assert options([bitcoin], 0, "Bitcoin") == [bitcoin]
+  assert options([bitcoin], 0, "bitcoin") == [bitcoin]
+  assert options([bitcoin], 0, "coin") == [bitcoin]
 }
 
-pub fn currency_matches_filter_returns_false_when_no_match_test() {
-  let bitcoin = Crypto(1, "BTC", "Bitcoin", None)
-
-  assert filtering.currency_matches_filter(bitcoin, "ETH") == False
-  assert filtering.currency_matches_filter(bitcoin, "Ethereum") == False
-  assert filtering.currency_matches_filter(bitcoin, "xyz") == False
+pub fn filter_returns_empty_when_nothing_matches_test() {
+  let bitcoin = Crypto(1, "Bitcoin", "BTC", None)
+  assert options([bitcoin], 0, "ETH") == []
+  assert options([bitcoin], 0, "Ethereum") == []
+  assert options([bitcoin], 0, "xyz") == []
 }
 
-pub fn currency_matches_filter_works_with_fiat_test() {
+pub fn filter_matches_fiat_test() {
   let usd = Fiat(2781, "US Dollar", "USD", "$")
-
-  assert filtering.currency_matches_filter(usd, "USD") == True
-  assert filtering.currency_matches_filter(usd, "Dollar") == True
-  assert filtering.currency_matches_filter(usd, "us") == True
-  assert filtering.currency_matches_filter(usd, "EUR") == False
+  assert options([usd], 0, "USD") == [usd]
+  assert options([usd], 0, "Dollar") == [usd]
+  assert options([usd], 0, "us") == [usd]
+  assert options([usd], 0, "EUR") == []
 }
 
-pub fn get_default_currencies_returns_top_5_cryptos_plus_usd_test() {
+pub fn filter_excludes_selected_id_and_sorts_matching_groups_test() {
+  let usd = Fiat(2781, "US Dollar", "USD", "$")
+  let tether = Crypto(3, "Tether", "USDT", Some(3))
+  let coin = Crypto(6, "USD Coin", "USDC", Some(6))
+  let currencies = [usd, coin, tether]
+  assert options(currencies, coin.id, "uSd") == [tether, usd]
+  assert options(currencies, usd.id, "uSd") == [tether, coin]
+}
+
+pub fn filter_excludes_selected_currency_before_limiting_defaults_test() {
+  let first = Crypto(1, "Bitcoin", "BTC", Some(1))
+  let second = Crypto(2, "Ethereum", "ETH", Some(2))
+  let third = Crypto(3, "Tether", "USDT", Some(3))
+  let fourth = Crypto(4, "BNB", "BNB", Some(4))
+  let fifth = Crypto(5, "Solana", "SOL", Some(5))
+  let sixth = Crypto(6, "USD Coin", "USDC", Some(6))
+  let seventh = Crypto(7, "XRP", "XRP", Some(7))
+  let usd = Fiat(2781, "US Dollar", "USD", "$")
+  let eur = Fiat(2782, "Euro", "EUR", "€")
   let currencies = [
-    Crypto(1, "BTC", "Bitcoin", Some(1)),
-    Crypto(2, "ETH", "Ethereum", Some(2)),
-    Crypto(3, "USDT", "Tether", Some(3)),
-    Crypto(4, "BNB", "BNB", Some(4)),
-    Crypto(5, "SOL", "Solana", Some(5)),
-    // rank 6 - should be excluded
-    Crypto(6, "USDC", "USD Coin", Some(6)),
-    // rank 7 - should be excluded
-    Crypto(7, "XRP", "XRP", Some(7)),
-    // USD - should be included
+    seventh,
+    sixth,
+    fifth,
+    fourth,
+    third,
+    second,
+    first,
+    usd,
+    eur,
+  ]
+
+  assert options(currencies, first.id, "")
+    == [second, third, fourth, fifth, sixth, usd]
+  assert options(currencies, usd.id, "")
+    == [first, second, third, fourth, fifth]
+}
+
+pub fn filter_defaults_handle_fewer_than_5_cryptos_test() {
+  let currencies = [
+    Crypto(1, "Bitcoin", "BTC", Some(1)),
+    Crypto(2, "Ethereum", "ETH", Some(2)),
     Fiat(2781, "US Dollar", "USD", "$"),
-    // EUR - should be excluded
+  ]
+
+  let expected = [
+    Crypto(1, "Bitcoin", "BTC", Some(1)),
+    Crypto(2, "Ethereum", "ETH", Some(2)),
+    Fiat(2781, "US Dollar", "USD", "$"),
+  ]
+
+  assert options(currencies, 0, "") == expected
+}
+
+pub fn filter_defaults_handle_no_usd_test() {
+  let currencies = [
+    Crypto(1, "Bitcoin", "BTC", Some(1)),
+    Crypto(2, "Ethereum", "ETH", Some(2)),
     Fiat(2782, "Euro", "EUR", "€"),
   ]
 
   let expected = [
-    Crypto(1, "BTC", "Bitcoin", Some(1)),
-    Crypto(2, "ETH", "Ethereum", Some(2)),
-    Crypto(3, "USDT", "Tether", Some(3)),
-    Crypto(4, "BNB", "BNB", Some(4)),
-    Crypto(5, "SOL", "Solana", Some(5)),
-    Fiat(2781, "US Dollar", "USD", "$"),
+    Crypto(1, "Bitcoin", "BTC", Some(1)),
+    Crypto(2, "Ethereum", "ETH", Some(2)),
   ]
 
-  assert filtering.get_default_currencies(currencies) == expected
+  assert options(currencies, 0, "") == expected
 }
 
-pub fn get_default_currencies_handles_fewer_than_5_cryptos_test() {
-  let currencies = [
-    Crypto(1, "BTC", "Bitcoin", Some(1)),
-    Crypto(2, "ETH", "Ethereum", Some(2)),
-    Fiat(2781, "US Dollar", "USD", "$"),
-  ]
-
-  let expected = [
-    Crypto(1, "BTC", "Bitcoin", Some(1)),
-    Crypto(2, "ETH", "Ethereum", Some(2)),
-    Fiat(2781, "US Dollar", "USD", "$"),
-  ]
-
-  assert filtering.get_default_currencies(currencies) == expected
+pub fn filter_defaults_handle_empty_list_test() {
+  assert options([], 0, "") == []
 }
 
-pub fn get_default_currencies_handles_no_usd_test() {
-  let currencies = [
-    Crypto(1, "BTC", "Bitcoin", Some(1)),
-    Crypto(2, "ETH", "Ethereum", Some(2)),
-    Fiat(2782, "Euro", "EUR", "€"),
-  ]
-
-  let expected = [
-    Crypto(1, "BTC", "Bitcoin", Some(1)),
-    Crypto(2, "ETH", "Ethereum", Some(2)),
-  ]
-
-  assert filtering.get_default_currencies(currencies) == expected
-}
-
-pub fn get_default_currencies_handles_empty_list_test() {
-  let currencies = []
-
-  let result = filtering.get_default_currencies(currencies)
-
-  assert list.is_empty(result)
+fn options(currencies: List(Currency), excluded_id: Int, text: String) {
+  filtering.filter(currencies, excluded_id, text) |> collection.flatten
 }

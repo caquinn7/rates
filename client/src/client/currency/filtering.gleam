@@ -1,38 +1,41 @@
-import client/currency/collection as currency_collection
+import client/currency/collection.{type CurrencyCollection}
 import gleam/list
 import gleam/string
 import shared/currency.{type Currency, Crypto, Fiat}
 
-pub fn get_default_currencies(
-  all_currencies: List(Currency),
-) -> List(Currency) {
-  // want top 5 ranked cryptos
-  let cryptos =
-    all_currencies
-    |> list.filter(fn(currency) {
-      case currency {
-        Crypto(..) -> True
-        Fiat(..) -> False
-      }
-    })
-    |> list.sort(currency_collection.compare_currencies)
-    |> list.take(5)
+const usd_id = 2781
 
-  // just want USD
-  let fiats =
-    all_currencies
-    |> list.filter(fn(currency) { currency.id == 2781 })
+/// Excludes the selected ID before choosing the first five cryptocurrencies
+/// and USD for an empty search, or matching names and symbols ignoring case.
+pub fn filter(
+  currencies: List(Currency),
+  excluded_id: Int,
+  text: String,
+) -> CurrencyCollection {
+  let available_currencies =
+    list.filter(currencies, fn(currency) { currency.id != excluded_id })
 
-  cryptos
-  |> list.append(fiats)
-}
+  case text {
+    "" ->
+      available_currencies
+      |> list.filter(fn(currency) {
+        case currency {
+          Crypto(..) -> True
+          Fiat(..) -> currency.id == usd_id
+        }
+      })
+      |> collection.from_list
+      |> collection.take_cryptos(5)
 
-pub fn currency_matches_filter(currency: Currency, filter_str: String) -> Bool {
-  let is_match = fn(str) {
-    str
-    |> string.lowercase
-    |> string.contains(string.lowercase(filter_str))
+    _ -> {
+      let query = string.lowercase(text)
+
+      available_currencies
+      |> list.filter(fn(currency) {
+        string.contains(string.lowercase(currency.name), query)
+        || string.contains(string.lowercase(currency.symbol), query)
+      })
+      |> collection.from_list
+    }
   }
-
-  is_match(currency.name) || is_match(currency.symbol)
 }
