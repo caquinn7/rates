@@ -115,6 +115,8 @@ pub fn reconnect_backoff_caps_and_resets_after_open_test() {
   browser_fixture.set_random(0.5)
   let initial = start_empty_client()
 
+  assert string.contains(app_fixture.render(initial), ">Connecting<")
+
   // Each failed socket doubles the base delay until it reaches 30 seconds.
   // Continue past 32 attempts to exercise the cap over a prolonged outage.
   let after_failures =
@@ -134,7 +136,9 @@ pub fn reconnect_backoff_caps_and_resets_after_open_test() {
   browser_fixture.open_socket()
   let connected = app_fixture.deliver_messages(after_failures)
   assert rates.get_status(connected.rate_connection) == rates.Connected
+  assert string.contains(app_fixture.render(connected), ">Connected<")
   let disconnected = close_and_deliver(connected)
+  assert string.contains(app_fixture.render(disconnected), ">Connecting<")
   let _ = expect_retry(disconnected, 1000, 1)
   Nil
 }
@@ -393,6 +397,10 @@ fn expect_retry(model: Model, delay: Int, attempt: Int) -> Model {
   let retried = list.fold(messages, model, app_fixture.update)
   assert rates.get_status(retried.rate_connection)
     == rates.Reconnecting(attempt)
+  assert string.contains(
+    app_fixture.render(retried),
+    ">Reconnecting (" <> int.to_string(attempt) <> ")<",
+  )
   assert list.length(browser_fixture.socket_urls()) == socket_count + 1
   assert browser_fixture.pending_timer_count() == 0
   retried

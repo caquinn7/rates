@@ -155,3 +155,16 @@ fn run_before_paint(
   effect: Effect(Nil),
   matches: List(#(String, String)),
 ) -> List(#(String, String))
+
+/// Without a visual viewport the dropdown fits against window.innerHeight.
+pub fn dropdown_fit_boundaries_test() {
+  let focus = button_dropdown.focus_filter("picker")
+  assert fit_menu(focus, 400, 328) == #(False, "320px")
+  assert fit_menu(focus, 400, 327) == #(True, "320px")
+  assert fit_menu(focus, 200, 200) == #(False, "192px")
+  assert fit_menu(focus, 70, 50) == #(True, "96px")
+  assert fit_menu(focus, 30, 120) == #(False, "112px")
+}
+
+@external(javascript, "./button_dropdown_test_ffi.mjs", "fitMenu")
+fn fit_menu(effect: Effect(Nil), above: Int, below: Int) -> #(Bool, String)

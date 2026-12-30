@@ -15,7 +15,7 @@ pub fn with_browser(run: fn() -> Nil) -> Nil
 pub fn encoded_state() -> String
 
 /// Returns the last text written to the clipboard stub, or an empty string
-/// before the first write. The stub leaves the write promise pending.
+/// before the first write. Writes stay pending until finished with `finish_copy`.
 @external(javascript, "./browser_fixture_ffi.mjs", "copiedText")
 pub fn copied_text() -> String
 
@@ -84,7 +84,7 @@ pub fn receive_text_message(text: String) -> Nil
 @external(javascript, "./browser_fixture_ffi.mjs", "receiveBinaryMessages")
 pub fn receive_binary_messages() -> Nil
 
-/// Returns the number of scheduled fake timers that have not fired.
+/// Returns the number of pending one-shot timeouts, excluding intervals.
 @external(javascript, "./browser_fixture_ffi.mjs", "pendingTimerCount")
 pub fn pending_timer_count() -> Int
 
@@ -118,3 +118,13 @@ pub fn complete_request(
 /// Rejects a pending HTTP request as a network failure.
 @external(javascript, "./browser_fixture_ffi.mjs", "rejectRequest")
 pub fn reject_request(id: Int) -> Nil
+
+/// All attempted writes in request order, including failed and pending writes.
+@external(javascript, "./browser_fixture_ffi.mjs", "clipboardWrites")
+pub fn clipboard_writes() -> List(#(Int, String))
+
+/// Resolves the pending clipboard write with the given ID when `success` is
+/// `True`, or rejects it with a permission error when `False`. Throws if the
+/// ID from `clipboard_writes` is unknown or the write has already finished.
+@external(javascript, "./browser_fixture_ffi.mjs", "finishCopy")
+pub fn finish_copy(id: Int, success: Bool) -> Nil

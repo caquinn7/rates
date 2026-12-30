@@ -167,3 +167,25 @@ fn event(text: String) -> InputEvent {
   let offset = string.length(text)
   InputEvent(text, offset, offset)
 }
+
+pub fn copy_uses_visible_precision_and_rejects_non_numeric_text_test() {
+  let empty = amount_input.new()
+  let calculated =
+    amount_input.with_parsed_amount(
+      empty,
+      bitcoin,
+      amount_fixture.amount(12_345.678912),
+    )
+  assert amount_input.copy_value(calculated) == Some("12345.6789")
+  list.each(
+    [
+      empty,
+      amount_input.with_untracked_price(empty),
+      amount_input.with_conversion_overflow(empty),
+      amount_input.with_amount(empty, bitcoin, "oops"),
+    ],
+    fn(input) {
+      assert amount_input.copy_value(input) == None
+    },
+  )
+}
