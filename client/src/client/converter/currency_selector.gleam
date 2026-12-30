@@ -1,8 +1,7 @@
 import client/currency/collection.{type CurrencyCollection} as currency_collection
 import client/currency/filtering as currency_filtering
 import client/ui/button_dropdown.{
-  type NavKey, ArrowDown, ArrowUp, Button, ButtonDropdown, Dropdown,
-  DropdownOption, Enter, Escape, Flat, Grouped, Other,
+  type NavKey, Button, ButtonDropdown, Dropdown, DropdownOption, Flat, Grouped,
 }
 import client/ui/currency_icon
 import gleam/int
@@ -206,16 +205,6 @@ pub fn view(
   let dropdown_mode = case selector.currency_filter {
     "" -> Flat
     _ -> Grouped
-  }
-
-  let on_keydown = fn(key) {
-    on_keydown(case key {
-      "ArrowUp" -> ArrowUp
-      "ArrowDown" -> ArrowDown
-      "Enter" -> Enter
-      "Escape" -> Escape
-      _ -> Other
-    })
   }
 
   ButtonDropdown(

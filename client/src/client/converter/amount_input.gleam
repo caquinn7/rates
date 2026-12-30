@@ -157,17 +157,7 @@ pub fn with_started_edit(input: AmountInput, event: InputEvent) -> AmountInput {
     None, None -> input.display_text
     None, Some(value) -> editing_string(value)
   }
-  let revision = input.revision + 1
-
-  AmountInput(
-    ..input,
-    revision:,
-    active_edit: Some(AmountEditSession(
-      draft:,
-      pending: False,
-      selection: selection_for_rewrite(event, draft, revision),
-    )),
-  )
+  with_edit(input, event, draft, pending: False)
 }
 
 /// Returns the updated input and its revision when an active edit receives
@@ -186,23 +176,31 @@ pub fn update_draft(
         Ok(_) -> string.replace(event.value, ",", "")
         Error(_) -> event.value
       }
-      let revision = input.revision + 1
-
-      Ok(#(
-        AmountInput(
-          ..input,
-          revision:,
-          active_edit: Some(AmountEditSession(
-            draft:,
-            pending: True,
-            selection: selection_for_rewrite(event, draft, revision),
-          )),
-        ),
-        revision,
-      ))
+      let updated = with_edit(input, event, draft, pending: True)
+      Ok(#(updated, updated.revision))
     }
     None -> Error(Nil)
   }
+}
+
+/// Advances the draft revision and maps the selection for any text rewrite.
+fn with_edit(
+  input: AmountInput,
+  event: InputEvent,
+  draft: String,
+  pending pending: Bool,
+) -> AmountInput {
+  let revision = input.revision + 1
+
+  AmountInput(
+    ..input,
+    revision:,
+    active_edit: Some(AmountEditSession(
+      draft:,
+      pending:,
+      selection: selection_for_rewrite(event, draft, revision),
+    )),
+  )
 }
 
 /// Commits the pending draft when its revision matches the supplied revision.

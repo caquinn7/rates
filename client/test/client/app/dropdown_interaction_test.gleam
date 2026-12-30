@@ -105,6 +105,12 @@ pub fn filtering_and_keyboard_navigation() -> Promise(Nil) {
   ))
   use _ <- promise.await(navigate(first_left, "ArrowDown", "ETH - Ethereum"))
 
+  dom_fixture.clear_targets()
+  use _ <- promise.await(key_and_render(first_left, "ArrowLeft"))
+  assert highlighted(first_left) == ["ETH - Ethereum"]
+  assert dom_fixture.scroll_targets() == []
+  assert_open(first_left)
+
   use _ <- promise.await(input_and_render(first_left, "r"))
   assert highlighted(first_left) == []
   assert dom_fixture.texts(groups(first_left)) == ["Crypto", "Fiat"]

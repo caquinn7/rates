@@ -49,8 +49,8 @@ pub type Dropdown(msg) {
     mode: DropdownMode,
     /// Creates a message from the updated filter text.
     on_filter: fn(String) -> msg,
-    /// Creates a message from the key reported by a keydown event on the filter.
-    on_keydown: fn(String) -> msg,
+    /// Creates a message from a navigation key pressed in the filter.
+    on_keydown: fn(NavKey) -> msg,
   )
 }
 
@@ -243,7 +243,7 @@ fn dropdown(dropdown: Dropdown(msg), visible: Bool) -> Element(msg) {
 fn filter_input(
   value: String,
   on_input: fn(String) -> msg,
-  on_keydown: fn(String) -> msg,
+  on_keydown: fn(NavKey) -> msg,
 ) -> Element(msg) {
   html.div([attribute.class("relative")], [
     html.input([
@@ -255,10 +255,20 @@ fn filter_input(
       ),
       attribute.value(value),
       event.on_input(on_input),
-      event.on_keydown(on_keydown),
+      event.on_keydown(fn(key) { on_keydown(parse_nav_key(key)) }),
     ]),
     icons.search_icon(),
   ])
+}
+
+fn parse_nav_key(key: String) -> NavKey {
+  case key {
+    "ArrowUp" -> ArrowUp
+    "ArrowDown" -> ArrowDown
+    "Enter" -> Enter
+    "Escape" -> Escape
+    _ -> Other
+  }
 }
 
 fn option_group(group: #(String, List(DropdownOption(msg)))) -> Element(msg) {

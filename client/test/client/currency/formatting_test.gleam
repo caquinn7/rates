@@ -234,12 +234,14 @@ pub fn determine_max_precision_crypto_very_small_amount_test() {
 
 // epsilon
 
-pub fn determine_max_precision_crypto_epsilon_near_point_zero_one_test() {
+pub fn determine_max_precision_epsilon_near_point_zero_one_test() {
   let p = amount_fixture.amount(0.01 -. 5.0e-13)
+  assert formatting.determine_max_precision(fiat, p) == 4
   assert formatting.determine_max_precision(crypto, p) == 6
 }
 
-pub fn determine_max_precision_crypto_epsilon_near_one_test() {
+pub fn determine_max_precision_epsilon_near_one_test() {
   let p = amount_fixture.amount(1.0 -. 5.0e-13)
+  assert formatting.determine_max_precision(fiat, p) == 2
   assert formatting.determine_max_precision(crypto, p) == 4
 }

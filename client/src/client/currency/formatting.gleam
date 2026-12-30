@@ -110,28 +110,17 @@ pub fn determine_max_precision(
   currency: Currency,
   amount: NonNegativeFloat,
 ) -> Int {
-  // comparison tolerance
   let epsilon = 1.0e-12
+  let #(normal_precision, small_precision) = case currency {
+    Crypto(..) -> #(4, 6)
+    Fiat(..) -> #(2, 4)
+  }
 
-  case currency {
-    Crypto(..) ->
-      non_negative_float.with_value(amount, fn(a) {
-        case a {
-          _ if a <=. epsilon -> 0
-          _ if a +. epsilon >=. 1.0 -> 4
-          _ if a +. epsilon >=. 0.01 -> 6
-          _ -> 8
-        }
-      })
-    Fiat(..) ->
-      non_negative_float.with_value(amount, fn(a) {
-        case a {
-          _ if a <=. epsilon -> 0
-          // sub-cent fiat needs more precision
-          _ if a +. epsilon <. 0.01 -> 8
-          _ if a +. epsilon <. 1.0 -> 4
-          _ -> 2
-        }
-      })
+  use value <- non_negative_float.with_value(amount)
+  case value {
+    _ if value <=. epsilon -> 0
+    _ if value +. epsilon >=. 1.0 -> normal_precision
+    _ if value +. epsilon >=. 0.01 -> small_precision
+    _ -> 8
   }
 }

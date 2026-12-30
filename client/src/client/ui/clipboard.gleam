@@ -16,11 +16,15 @@ pub opaque type Clipboard {
   Clipboard(
     /// The last request number issued across all buttons.
     revision: Int,
-    /// Maps each active button's key to its request number and outcome.
-    /// `None` means the write is pending. `Some(True)` means it succeeded
-    /// and `Some(False)` means it failed.
-    controls: Dict(String, #(Int, Option(Bool))),
+    /// Maps each active button's key to its request number and write status.
+    controls: Dict(String, #(Int, WriteStatus)),
   )
+}
+
+type WriteStatus {
+  Pending
+  Succeeded
+  Failed
 }
 
 /// Creates an initial state with no pending writes or visible feedback.
@@ -48,7 +52,7 @@ pub fn update(clipboard: Clipboard, msg: Msg) -> #(Clipboard, Effect(Msg)) {
   case msg {
     Copy(key, text) -> {
       let revision = clipboard.revision + 1
-      let controls = dict.insert(clipboard.controls, key, #(revision, None))
+      let controls = dict.insert(clipboard.controls, key, #(revision, Pending))
       #(
         Clipboard(revision, controls),
         effect.from(fn(dispatch) {
@@ -58,9 +62,13 @@ pub fn update(clipboard: Clipboard, msg: Msg) -> #(Clipboard, Effect(Msg)) {
     }
     Finished(key, revision, ok) ->
       case dict.get(clipboard.controls, key) {
-        Ok(#(current, None)) if revision == current -> {
+        Ok(#(current, Pending)) if revision == current -> {
+          let status = case ok {
+            True -> Succeeded
+            False -> Failed
+          }
           let controls =
-            dict.insert(clipboard.controls, key, #(revision, Some(ok)))
+            dict.insert(clipboard.controls, key, #(revision, status))
           #(
             Clipboard(..clipboard, controls:),
             effect.from(fn(dispatch) {
@@ -99,12 +107,14 @@ pub fn button(
   action: Option(msg),
 ) -> Element(msg) {
   let is_link = key == "link"
-  let #(icon, feedback) = case dict.get(clipboard.controls, key) {
-    Ok(#(_, Some(True))) -> #(icons.check(), "Copied")
-    Ok(#(_, Some(False))) -> #(icons.x(), "Copy failed")
-    _ if is_link -> #(icons.link(), "")
+  let control = dict.get(clipboard.controls, key)
+  let #(content, feedback) = case control {
+    Ok(#(_, Succeeded)) -> #(icons.check(), "Copied")
+    Ok(#(_, Failed)) -> #(icons.x(), "Copy failed")
+    _ if is_link -> #(element.fragment([icons.link(), html.text(label)]), "")
     _ -> #(icons.copy(), "")
   }
+
   html.button(
     [
       attribute.class(case is_link {
@@ -119,18 +129,14 @@ pub fn button(
       },
     ],
     [
-      icon,
-      case is_link && feedback == "" {
-        True -> html.text(label)
-        False -> element.none()
-      },
+      content,
       html.span(
         [
           attribute.role("status"),
-          attribute.class(case is_link {
-            True -> "link-feedback"
-            False if feedback == "Copy failed" -> "copy-error"
-            False -> "sr-only"
+          attribute.class(case is_link, control {
+            True, _ -> "link-feedback"
+            False, Ok(#(_, Failed)) -> "copy-error"
+            False, _ -> "sr-only"
           }),
         ],
         [html.text(feedback)],
