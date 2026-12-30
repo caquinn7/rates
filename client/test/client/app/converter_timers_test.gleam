@@ -33,10 +33,7 @@ pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
     PageData(..app_fixture.page_data(), converters: [
       ConverterState(1, 2781, 10.0),
     ])
-  let #(initial, effects) = client.init(data)
-  app_fixture.perform(effects)
-  browser_fixture.open_socket()
-  let connected = app_fixture.deliver_messages(initial)
+  let connected = app_fixture.connected_client(data)
   let id = subscription_id.from_string_unsafe("converter-1")
   let loaded =
     app_fixture.receive_response(

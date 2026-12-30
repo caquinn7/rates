@@ -175,10 +175,7 @@ pub fn capped_reconnect_delay_includes_jitter_test() {
 
 pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_test() {
   use <- browser_fixture.with_browser
-  let #(initial, effects) = client.init(app_fixture.page_data())
-  app_fixture.perform(effects)
-  browser_fixture.open_socket()
-  let connected = app_fixture.deliver_messages(initial)
+  let connected = app_fixture.connected_client(app_fixture.page_data())
   let initial_messages = browser_fixture.sent_messages()
   assert_subscriptions(initial_messages)
 
@@ -329,10 +326,7 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
 pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
   use <- browser_fixture.with_browser
   let data = app_fixture.page_data()
-  let #(initial, effects) = client.init(data)
-  app_fixture.perform(effects)
-  browser_fixture.open_socket()
-  let connected = app_fixture.deliver_messages(initial)
+  let connected = app_fixture.connected_client(data)
   let id = subscription_id.from_string_unsafe("converter-1")
   let failed =
     app_fixture.receive_response(

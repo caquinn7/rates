@@ -147,10 +147,7 @@ pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_te
       ConverterState(1027, 2781, 30.0),
       ConverterState(1, 9999, 40.0),
     ])
-  let #(initial, effects) = client.init(data)
-  app_fixture.perform(effects)
-  browser_fixture.open_socket()
-  let connected = app_fixture.deliver_messages(initial)
+  let connected = app_fixture.connected_client(data)
   assert list.map(connected.converters, converter.get_id)
     == ["converter-1", "converter-3"]
   assert connected.next_converter_id == 5
@@ -182,10 +179,7 @@ pub fn converter_ids_keep_increasing_after_skipped_initial_rows_and_deletions_te
 pub fn waiting_converters_still_allow_adding_a_converter_test() {
   use <- browser_fixture.with_browser
   let data = app_fixture.page_data()
-  let #(initial, effects) = client.init(data)
-  app_fixture.perform(effects)
-  browser_fixture.open_socket()
-  let connected = app_fixture.deliver_messages(initial)
+  let connected = app_fixture.connected_client(data)
 
   // Keep the existing rows and append a converter with the default state.
   let updated = app_fixture.update(connected, UserClickedAddConverter)

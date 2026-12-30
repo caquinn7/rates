@@ -42,19 +42,20 @@ pub fn page_data() -> PageData {
   )
 }
 
-pub fn two_current_converters() -> Model {
-  let data =
-    PageData(..page_data(), converters: [
-      ConverterState(1, 2781, 10.0),
-      ConverterState(1, 2781, 20.0),
-    ])
+/// Starts the client and delivers the socket open event without supplying rates.
+pub fn connected_client(data: PageData) -> Model {
   let #(initial, effects) = client.init(data)
-
   perform(effects)
   browser_fixture.open_socket()
+  deliver_messages(initial)
+}
 
-  initial
-  |> deliver_messages
+pub fn two_current_converters() -> Model {
+  PageData(..page_data(), converters: [
+    ConverterState(1, 2781, 10.0),
+    ConverterState(1, 2781, 20.0),
+  ])
+  |> connected_client
   |> receive_response(SubscriptionUpdate(
     subscription_id.from_string_unsafe("converter-1"),
     quote(1, 2781, Some(rate_fixture.rate(2.0))),
