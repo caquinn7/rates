@@ -2,7 +2,7 @@ import client/browser/document
 import client/browser/element as browser_element
 import client/browser/event as browser_event
 import client/browser/window
-import client/converter.{type Converter}
+import client/converter.{type Converter, type NewConverterError}
 import client/converter/amount_input
 import client/converter/currency_selector
 import client/converter/quote
@@ -12,7 +12,7 @@ import client/network/currencies
 import client/network/rates
 import client/ui/auto_resize_input
 import client/ui/button_dropdown
-import client/ui/clipboard.{type Clipboard}
+import client/ui/clipboard.{type Clipboard, Copy}
 import client/ui/connection_status
 import client/ui/icons
 import client/ui/theme_controller
@@ -34,7 +34,7 @@ import lustre/element/html
 import lustre/element/keyed
 import lustre/event
 import rsvp
-import shared/converter_state.{ConverterState}
+import shared/converter_state.{type ConverterState, ConverterState}
 import shared/currency.{type Currency}
 import shared/page_data.{type PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
@@ -119,11 +119,7 @@ pub fn init(flags: PageData) -> #(Model, Effect(Msg)) {
 
   let model = model_from_page_data(flags)
   let #(model, loading_effects) =
-    list.fold(model.converters, #(model, []), fn(acc, target) {
-      let #(model, effects) = acc
-      let #(model, loading_effect) = schedule_loading_indicator(model, target)
-      #(model, [loading_effect, ..effects])
-    })
+    list.map_fold(model.converters, model, schedule_loading_indicator)
   url_state.save(model.converters)
 
   let init_websocket_effect = effect.map(rates.connect(), FromRates)
@@ -153,14 +149,8 @@ fn assert_default_currencies_found(
 pub fn model_from_page_data(page_data: PageData) -> Model {
   let converters =
     page_data.converters
-    |> list.index_map(fn(converter_state, i) {
-      converter.new(
-        converter_id_prefix <> "-" <> int.to_string(i + 1),
-        page_data.currencies,
-        #(converter_state.from, converter_state.to),
-        float.to_string(converter_state.amount),
-      )
-      |> result.map(converter.waiting_for_rate)
+    |> list.index_map(fn(state, i) {
+      new_converter(i + 1, page_data.currencies, state)
       |> result.map_error(fn(err) {
         logger.warning("error building converter: " <> string.inspect(err))
       })
@@ -177,6 +167,21 @@ pub fn model_from_page_data(page_data: PageData) -> Model {
     clipboard: clipboard.new(),
     theme: theme_controller.new(),
   )
+}
+
+/// Builds a converter from its saved or default state, ready to await a rate.
+fn new_converter(
+  id: Int,
+  currencies: List(Currency),
+  state: ConverterState,
+) -> Result(Converter, NewConverterError) {
+  converter.new(
+    converter_id_prefix <> "-" <> int.to_string(id),
+    currencies,
+    #(state.from, state.to),
+    float.to_string(state.amount),
+  )
+  |> result.map(converter.waiting_for_rate)
 }
 
 /// Events that update the client application, including rate connection events,
@@ -249,14 +254,12 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 
     Tick(now) -> #(Model(..model, now:), effect.none())
 
-    CopyLink -> {
-      let rows = list.map(model.converters, converter.finish_amount_edits)
-      case url_state.can_save(rows) {
-        True ->
-          update(model, Clipboard(clipboard.Copy("link", url_state.url(rows))))
-        False -> #(model, effect.none())
+    CopyLink ->
+      case url_state.shareable_snapshot(model.converters) {
+        Some(rows) ->
+          update(model, Clipboard(Copy("link", url_state.url(rows))))
+        None -> #(model, effect.none())
       }
-    }
 
     Clipboard(msg) -> {
       let #(clipboard, effect) = clipboard.update(model.clipboard, msg)
@@ -323,30 +326,15 @@ fn handle_rate_update(
   sub_id: SubscriptionId,
   response: rate_response.RateResponse,
 ) -> #(Model, Effect(Msg)) {
-  let RateResponse(from, to, rate, source, timestamp) = response
+  let RateResponse(from:, to:, rate:, source:, timestamp:) = response
 
   case matching_converter(model, sub_id, RateRequest(from, to)) {
-    Ok(converter) -> {
-      let previous_revision = converter.get_quote(converter).revision
-      let converter = converter.with_provider(converter, source, timestamp)
-      let #(model, app_effect) =
-        update_converter(model, converter, converter.RateReceived(rate))
-      let assert Ok(updated) =
-        find_converter(model, converter.get_id(converter))
-      let revision = converter.get_quote(updated).revision
-      let reset_indicator_effect = case revision != previous_revision {
-        True ->
-          schedule_message(
-            AppScheduledRateChangeIndicatorReset(
-              converter.get_id(converter),
-              revision,
-            ),
-            quote.movement_hold_ms + quote.movement_fade_ms,
-          )
-        False -> effect.none()
-      }
-      #(model, effect.batch([reset_indicator_effect, app_effect]))
-    }
+    Ok(converter) ->
+      update_converter(
+        model,
+        converter.with_provider(converter, source, timestamp),
+        converter.RateReceived(rate),
+      )
     Error(_) -> #(model, effect.none())
   }
 }
@@ -401,6 +389,14 @@ fn handle_converter_effect(
 
       #(model, commit_effect)
     }
+
+    converter.ScheduleRateChangeIndicatorReset(revision) -> #(
+      model,
+      schedule_message(
+        AppScheduledRateChangeIndicatorReset(converter.get_id(target), revision),
+        quote.movement_hold_ms + quote.movement_fade_ms,
+      ),
+    )
 
     converter.RestoreAmountSelection(side) -> {
       let selection =
@@ -457,35 +453,27 @@ fn focus_currency_button(target: Converter, side: side.Side) -> Effect(Msg) {
 }
 
 fn add_converter(model: Model) -> #(Model, Effect(Msg)) {
-  let ConverterState(from:, to:, amount:) = converter_state.default_converter
-
-  let assert Ok(new_converter) =
-    converter.new(
-      get_next_converter_id(model),
+  let assert Ok(target) =
+    new_converter(
+      model.next_converter_id,
       model.currencies,
-      #(from, to),
-      float.to_string(amount),
+      converter_state.default_converter,
     )
-  let new_converter = converter.waiting_for_rate(new_converter)
 
   let model =
     Model(
       ..model,
-      converters: list.append(model.converters, [new_converter]),
+      converters: list.append(model.converters, [target]),
       next_converter_id: model.next_converter_id + 1,
     )
-  let #(model, subscribe_effect) = request_converter_rate(model, new_converter)
+  let #(model, subscribe_effect) = request_converter_rate(model, target)
 
   url_state.save(model.converters)
 
   #(
     model,
-    effect.batch([subscribe_effect, focus_currency_button(new_converter, Left)]),
+    effect.batch([subscribe_effect, focus_currency_button(target, Left)]),
   )
-}
-
-fn get_next_converter_id(model: Model) -> String {
-  converter_id_prefix <> "-" <> int.to_string(model.next_converter_id)
 }
 
 fn delete_converter(
@@ -749,10 +737,15 @@ fn header(model: Model) -> Element(Msg) {
 }
 
 fn main_content(model: Model) -> Element(Msg) {
+  let can_remove = case model.converters {
+    [_, _, ..] -> True
+    _ -> False
+  }
+
   let rows =
     list.map(model.converters, fn(target) {
       let id = converter.get_id(target)
-      let remove_btn = case list.length(model.converters) > 1 {
+      let remove_btn = case can_remove {
         True ->
           html.button(
             [
@@ -777,10 +770,10 @@ fn main_content(model: Model) -> Element(Msg) {
       )
     })
 
-  let shareable =
+  let copy_link =
     model.converters
-    |> list.map(converter.finish_amount_edits)
-    |> url_state.can_save
+    |> url_state.shareable_snapshot
+    |> option.map(fn(_) { CopyLink })
 
   html.main([attribute.class("converter-panel")], [
     protocol_error_alert(model),
@@ -790,10 +783,7 @@ fn main_content(model: Model) -> Element(Msg) {
         [attribute.class("add-pair"), event.on_click(UserClickedAddConverter)],
         [icons.plus(), html.text("Add pair")],
       ),
-      clipboard.button(model.clipboard, "link", "Copy link", case shareable {
-        True -> Some(CopyLink)
-        False -> None
-      }),
+      clipboard.button(model.clipboard, "link", "Copy link", copy_link),
     ]),
   ])
 }

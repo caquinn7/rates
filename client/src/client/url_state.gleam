@@ -3,7 +3,7 @@ import client/browser/window
 import client/converter.{type Converter}
 import client/converter/side.{Left, Right}
 import gleam/list
-import gleam/option
+import gleam/option.{type Option, None, Some}
 import shared/converter_state.{ConverterState}
 import shared/converter_url.{type ClientState, ClientState}
 import shared/numbers/non_negative_float
@@ -36,6 +36,18 @@ pub fn save(converters: List(Converter)) -> Nil {
   case can_save(converters) {
     True -> history.replace_url(url(converters))
     False -> Nil
+  }
+}
+
+/// Resolves pending edits on a copy of the converters for sharing.
+/// Returns `None` if the resulting amounts cannot be saved to the URL.
+pub fn shareable_snapshot(
+  converters: List(Converter),
+) -> Option(List(Converter)) {
+  let snapshot = list.map(converters, converter.finish_amount_edits)
+  case can_save(snapshot) {
+    True -> Some(snapshot)
+    False -> None
   }
 }
 

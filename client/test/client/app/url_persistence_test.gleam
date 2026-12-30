@@ -55,7 +55,8 @@ pub fn copy_link_snapshots_pending_right_edit_without_changing_history_test() {
     ))
   let before = browser_fixture.page_url()
   let writes = browser_fixture.url_write_count()
-  let _ = app_fixture.update(model, client.CopyLink)
+  let copied = app_fixture.update(model, client.CopyLink)
+  assert copied.converters == model.converters
   assert browser_fixture.page_url() == before
   assert browser_fixture.url_write_count() == writes
   assert browser_fixture.copied_text()

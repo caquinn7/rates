@@ -5,12 +5,13 @@
 //// and `history.replaceState` so tests can inspect the result and count writes.
 
 import client/converter.{type Converter}
-import client/converter/side.{Left, Right}
+import client/converter/side.{type Side, Left, Right}
 import client/support/browser_fixture
 import client/support/rate_fixture
+import client/ui/auto_resize_input.{InputEvent}
 import client/url_state
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/uri
 import shared/converter_state.{ConverterState}
 import shared/converter_url.{type ClientState, ClientState}
@@ -39,6 +40,52 @@ pub fn from_converters_uses_default_amount_when_unparseable_test() {
 
   assert url_state.from_converters([target])
     == ClientState([ConverterState(1, 2, 1.0)])
+}
+
+pub fn shareable_snapshot_resolves_pending_edits_in_row_order_test() {
+  let first =
+    new_converter("first", #(1, 2), "10")
+    |> pending_edit(Left, "10", "35")
+  let second =
+    new_converter("second", #(2, 3), "20")
+    |> converter.with_rate(Some(rate_fixture.rate(4.0)))
+    |> pending_edit(Right, "80", "100")
+
+  let assert Some(snapshot) = url_state.shareable_snapshot([first, second])
+  assert url_state.from_converters(snapshot)
+    == ClientState([ConverterState(1, 2, 35.0), ConverterState(2, 3, 25.0)])
+  assert url_state.from_converters([first, second])
+    == ClientState([ConverterState(1, 2, 10.0), ConverterState(2, 3, 20.0)])
+}
+
+pub fn shareable_snapshot_rejects_pending_right_edit_without_a_rate_test() {
+  let ready = new_converter("first", #(1, 2), "10")
+  let pending =
+    new_converter("second", #(2, 3), "20")
+    |> pending_edit(Right, "", "100")
+
+  assert url_state.can_save([ready, pending])
+  assert url_state.shareable_snapshot([ready, pending]) == None
+}
+
+/// Leaves an amount draft pending before its scheduled commit.
+fn pending_edit(
+  target: Converter,
+  side: Side,
+  initial: String,
+  draft: String,
+) -> Converter {
+  let #(focused, _) =
+    converter.update(
+      target,
+      converter.UserFocusedAmount(side, InputEvent(initial, 0, 0)),
+    )
+  let #(pending, _) =
+    converter.update(
+      focused,
+      converter.UserEnteredAmount(side, InputEvent(draft, 0, 0)),
+    )
+  pending
 }
 
 pub fn save_waits_for_all_calculated_left_amounts_test() {

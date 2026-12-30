@@ -625,6 +625,8 @@ pub type Msg {
 pub type Effect {
   /// Schedule a delayed `AmountCommitDue` message for a side and edit revision.
   ScheduleAmountCommit(Side, Int)
+  /// Schedule a reset for the current rate movement after the indicator fades.
+  ScheduleRateChangeIndicatorReset(Int)
   /// Pass the amount copy request to the application's clipboard handler.
   Copy(clipboard.Msg)
   /// Return focus to the currency button on the specified side after the
@@ -677,6 +679,12 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
       }
       let effects = case restored_left_amount {
         True -> [LeftAmountRestored, ..effects]
+        False -> effects
+      }
+
+      let revision = updated_converter.quote.revision
+      let effects = case revision != converter.quote.revision {
+        True -> [ScheduleRateChangeIndicatorReset(revision), ..effects]
         False -> effects
       }
 

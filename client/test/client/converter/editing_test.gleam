@@ -211,7 +211,7 @@ pub fn live_rate_overflow_preserves_entry_and_recovers_with_a_valid_rate_test() 
 
     let #(overflowed, effects) =
       converter.update(committed, RateReceived(Some(overflowing_rate)))
-    assert effects == []
+    assert effects == [movement_reset(overflowed)]
     assert_conversion_overflow(overflowed, edited_side, overflowing_rate)
     assert draft_text(overflowed, edited_side) == "1.0e308"
 
@@ -219,8 +219,8 @@ pub fn live_rate_overflow_preserves_entry_and_recovers_with_a_valid_rate_test() 
       converter.update(overflowed, RateReceived(Some(safe_rate)))
     assert effects
       == case edited_side {
-        Left -> []
-        Right -> [LeftAmountRestored]
+        Left -> [movement_reset(recovered)]
+        Right -> [movement_reset(recovered), LeftAmountRestored]
       }
     assert_parsed_amount(recovered, edited_side, 1.0e308)
     assert_parsed_amount(recovered, calculated_side, 1.0e308)
@@ -242,7 +242,7 @@ pub fn pending_overflowing_amount_uses_latest_rate_test() {
     let calculated_side = side.opposite_side(edited_side)
     let #(rate_updated, effects) =
       converter.update(pending, RateReceived(Some(overflowing_rate)))
-    assert effects == []
+    assert effects == [movement_reset(rate_updated)]
     assert amount_input(rate_updated, calculated_side)
       == amount_input(pending, calculated_side)
     assert amount_input.has_pending_edit(amount_input(rate_updated, edited_side))
@@ -753,7 +753,7 @@ pub fn pending_draft_waits_for_debounce_and_uses_latest_rate_test() {
     let rate_updated =
       converter.with_rate(pending, Some(rate_fixture.rate(3.0)))
     assert converter.update(pending, RateReceived(Some(rate_fixture.rate(3.0))))
-      == #(rate_updated, [])
+      == #(rate_updated, [movement_reset(rate_updated)])
 
     assert draft_text(rate_updated, edited_side) == "1200"
     assert amount_input(rate_updated, opposite_side)
@@ -929,7 +929,7 @@ pub fn receiving_rate_reports_restored_left_amount_once_test() {
 
   let #(updated, effects) =
     converter.update(recovered, RateReceived(Some(rate_fixture.rate(2.0))))
-  assert effects == []
+  assert effects == [movement_reset(updated)]
   assert_parsed_amount(updated, Left, 50.0)
 }
 
@@ -1149,4 +1149,11 @@ fn assert_conversion_overflow(
   assert amount_input.copy_value(calculated) == None
   assert amount_input.get_display_text(calculated) == "amount too large"
   assert_rendered_amount(converter, calculated_side, "amount too large")
+}
+
+/// The reset expected for a newly observed rate movement.
+fn movement_reset(target: Converter) -> converter.Effect {
+  converter.ScheduleRateChangeIndicatorReset(
+    converter.get_quote(target).revision,
+  )
 }
