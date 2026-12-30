@@ -12,7 +12,9 @@ import client/converter/side.{Left, Right}
 import client/support/amount_fixture
 import client/support/app_fixture
 import client/support/browser_fixture
+import client/support/dom_fixture
 import client/support/rate_fixture
+import gleam/javascript/promise
 import gleam/json
 import gleam/list
 import gleam/option.{Some}
@@ -64,6 +66,31 @@ pub fn inverse_changes_only_the_quote_test() {
       == converter.get_converter_input(after, side)
   })
   assert !converter.get_quote(converter.waiting_for_rate(after)).inverse
+}
+
+pub fn pair_focus_test() {
+  dom_fixture.run("../app/converter_rows_test.mjs", "pair_focus")
+}
+
+pub fn pair_focus() {
+  use _ <- promise.await(dom_fixture.start(app_fixture.page_data()))
+  use _ <- promise.await(change_rows(".add-pair", "4"))
+  use _ <- promise.await(change_rows(".pair:nth-child(2) .remove-pair", "3"))
+  use _ <- promise.await(change_rows(".pair:last-child .remove-pair", "3"))
+  use _ <- promise.await(change_rows(".pair:first-child .remove-pair", "3"))
+  assert dom_fixture.texts(".remove-pair") == []
+  promise.resolve(Nil)
+}
+
+fn change_rows(control: String, expected_id: String) {
+  dom_fixture.focus(control)
+  dom_fixture.click(control)
+  use _ <- promise.map(dom_fixture.flush())
+  assert dom_fixture.matches(
+    "#currency-selector-converter-" <> expected_id <> "-left > button",
+    ":focus",
+  )
+  assert dom_fixture.visible_selectors() == []
 }
 
 pub fn startup_single_row_controls_and_add_click_test() {

@@ -9,9 +9,10 @@ Check it out at [rates.fly.dev](https://rates.fly.dev/?state=v1%3A1-2781%3B1027-
 
 ## Features
 
-- **Multiple converters** let you track several currency pairs on one page.
+- **Inline conversion** lets you edit either amount in a pair to calculate the other. Add more pairs to compare currencies on the same page.
 - **Rate updates** use Kraken prices when available and fall back to CoinMarketCap.
-- **Shareable URLs** save your currency pairs and amounts in the `state` query parameter.
+- **Unit rates** show the quote source and age when available. Arrows indicate whether the rate rose or fell. Select the rate to invert it without changing the amounts.
+- **Copy and share** an individual amount using its copy button, or select **Copy link** to share all pairs and amounts in the URL’s `state` query parameter.
 - **Theme preferences** in the header follow your system appearance by default. Choose Light or Dark to remember an override in this browser, or System to follow your device again.
 - **Market feed** (currently feature-toggled) streams a shared catalog of the top 100 cryptocurrencies with available USD quotes.
 

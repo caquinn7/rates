@@ -386,9 +386,7 @@ fn handle_converter_effect(
 
     converter.FocusCurrencyButton(side) -> #(
       model,
-      converter.get_converter_input(target, side).currency_selector
-        |> currency_selector.get_id
-        |> button_dropdown.focus_button,
+      focus_currency_button(target, side),
     )
 
     converter.ScheduleAmountCommit(side, revision) -> {
@@ -451,6 +449,13 @@ fn handle_converter_effect(
   }
 }
 
+/// Focuses a pair's currency selector after the row has rendered.
+fn focus_currency_button(target: Converter, side: side.Side) -> Effect(Msg) {
+  converter.get_converter_input(target, side).currency_selector
+  |> currency_selector.get_id
+  |> button_dropdown.focus_button
+}
+
 fn add_converter(model: Model) -> #(Model, Effect(Msg)) {
   let ConverterState(from:, to:, amount:) = converter_state.default_converter
 
@@ -473,7 +478,10 @@ fn add_converter(model: Model) -> #(Model, Effect(Msg)) {
 
   url_state.save(model.converters)
 
-  #(model, subscribe_effect)
+  #(
+    model,
+    effect.batch([subscribe_effect, focus_currency_button(new_converter, Left)]),
+  )
 }
 
 fn get_next_converter_id(model: Model) -> String {
@@ -484,23 +492,44 @@ fn delete_converter(
   model: Model,
   converter_id: String,
 ) -> #(Model, Effect(Msg)) {
-  let model =
-    Model(
-      ..model,
-      converters: list.filter(model.converters, fn(converter) {
-        converter.get_id(converter) != converter_id
-      }),
-    )
+  let #(before, remaining) =
+    list.split_while(model.converters, fn(target) {
+      converter.get_id(target) != converter_id
+    })
+  case remaining {
+    [] -> #(model, effect.none())
+    [_, ..after] -> {
+      let model = Model(..model, converters: list.append(before, after))
+      let unsubscribe =
+        rates.unsubscribe_from_rate(
+          model.rate_connection,
+          subscription_id.from_string_unsafe(converter_id),
+        )
+      url_state.save(model.converters)
+      #(model, effect.batch([unsubscribe, focus_after_removal(before, after)]))
+    }
+  }
+}
 
-  let effect =
-    rates.unsubscribe_from_rate(
-      model.rate_connection,
-      subscription_id.from_string_unsafe(converter_id),
-    )
-
-  url_state.save(model.converters)
-
-  #(model, effect)
+/// Prefer the next pair, then the previous pair at the end of the list.
+fn focus_after_removal(
+  before: List(Converter),
+  after: List(Converter),
+) -> Effect(Msg) {
+  case after {
+    [next, ..] -> focus_currency_button(next, Left)
+    [] ->
+      case list.last(before) {
+        Ok(previous) -> focus_currency_button(previous, Left)
+        Error(_) ->
+          effect.before_paint(fn(_, _) {
+            case document.query_selector(".add-pair") {
+              Ok(button) -> browser_element.focus(button)
+              Error(_) -> Nil
+            }
+          })
+      }
+  }
 }
 
 fn close_external_dropdowns(

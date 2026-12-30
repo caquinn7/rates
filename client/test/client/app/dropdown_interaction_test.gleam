@@ -298,7 +298,7 @@ pub fn batched_focus_and_scroll() -> Promise(Nil) {
   use _ <- promise.map(dom_fixture.flush())
   assert dom_fixture.visible_selectors() == []
   assert selections() == ["ETH", "BTC"]
-  assert dom_fixture.focus_targets() == []
+  assert dom_fixture.focus_targets() == [#(second_left, False)]
   assert dom_fixture.scroll_targets() == []
 }
 
