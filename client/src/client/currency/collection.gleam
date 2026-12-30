@@ -2,7 +2,6 @@ import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/order.{type Order, Eq, Gt, Lt}
-import gleam/pair
 import gleam/string
 import shared/currency.{type Currency, Crypto, Fiat}
 
@@ -10,7 +9,7 @@ import shared/currency.{type Currency, Crypto, Fiat}
 /// and fiat currencies second. Both groups are present even when empty.
 /// Currencies within each group are sorted using `compare_currencies`.
 pub opaque type CurrencyCollection {
-  CurrencyCollection(List(#(CurrencyType, List(Currency))))
+  CurrencyCollection(cryptos: List(Currency), fiats: List(Currency))
 }
 
 pub type CurrencyType {
@@ -42,8 +41,23 @@ pub fn from_list(currencies: List(Currency)) -> CurrencyCollection {
         Fiat(..) -> False
       }
     })
+  CurrencyCollection(cryptos:, fiats:)
+}
 
-  CurrencyCollection([#(CryptoCurrency, cryptos), #(FiatCurrency, fiats)])
+/// Keeps the first `count` cryptocurrencies and all fiat currencies.
+pub fn take_cryptos(
+  collection: CurrencyCollection,
+  count: Int,
+) -> CurrencyCollection {
+  CurrencyCollection(
+    ..collection,
+    cryptos: list.take(collection.cryptos, count),
+  )
+}
+
+/// Returns whether both currency groups are empty.
+pub fn is_empty(collection: CurrencyCollection) -> Bool {
+  list.is_empty(collection.cryptos) && list.is_empty(collection.fiats)
 }
 
 /// Returns the currency at the given flat index within a `CurrencyCollection`.
@@ -63,17 +77,12 @@ pub fn at_index(
 
 /// Flattens a `CurrencyCollection` into a single list of currencies, preserving order.
 pub fn flatten(collection: CurrencyCollection) -> List(Currency) {
-  let CurrencyCollection(currencies) = collection
-  list.flat_map(currencies, pair.second)
+  list.append(collection.cryptos, collection.fiats)
 }
 
 /// Returns the total number of currencies in a `CurrencyCollection`.
 pub fn length(collection: CurrencyCollection) -> Int {
-  let CurrencyCollection(currencies) = collection
-
-  currencies
-  |> list.map(fn(group) { list.length(group.1) })
-  |> int.sum
+  list.length(collection.cryptos) + list.length(collection.fiats)
 }
 
 /// Maps over each currency in the `CurrencyCollection`, passing its flat index to
@@ -87,28 +96,19 @@ pub fn index_map(
   map_type: fn(CurrencyType) -> a,
   map_currency: fn(Currency, Int) -> b,
 ) -> List(#(a, List(b))) {
-  let CurrencyCollection(groups) = collection
-
-  groups
-  |> list.fold(#([], 0), fn(acc, item) {
-    let #(grouped_results, flat_index) = acc
-    let #(currency_type, currencies) = item
-
-    let mapped_type = map_type(currency_type)
-
-    let mapped_currencies =
-      list.index_map(currencies, fn(currency, local_index) {
-        map_currency(currency, flat_index + local_index)
-      })
-
-    let next_results =
-      list.append(grouped_results, [#(mapped_type, mapped_currencies)])
-
-    let next_flat_index = flat_index + list.length(currencies)
-
-    #(next_results, next_flat_index)
-  })
-  |> pair.first
+  let offset = list.length(collection.cryptos)
+  [
+    #(
+      map_type(CryptoCurrency),
+      list.index_map(collection.cryptos, map_currency),
+    ),
+    #(
+      map_type(FiatCurrency),
+      list.index_map(collection.fiats, fn(currency, index) {
+        map_currency(currency, offset + index)
+      }),
+    ),
+  ]
 }
 
 /// Compares two currencies for sorting purposes.

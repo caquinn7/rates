@@ -127,7 +127,7 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
     app_fixture.render(initial),
     "rate-indicator-converter-1",
   )
-  assert string.contains(app_fixture.render(initial), "btn-info")
+  assert string.contains(app_fixture.render(initial), "add-pair")
 
   app_fixture.perform(effects)
   assert browser_fixture.pending_timer_count() == 3

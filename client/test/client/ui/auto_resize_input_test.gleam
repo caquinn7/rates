@@ -81,9 +81,8 @@ fn view(model: Model) -> Element(Msg) {
       auto_resize_input.AutoResizeInput(
         id: "amount",
         value: "1234",
-        min_width: 184,
+        label: "BTC amount",
         disabled: model.disabled,
-        border_color: Some("--color-success"),
         selection: model.selection,
         on_focus: NativeEvent("focus", _),
         on_change: NativeEvent("input", _),
@@ -99,15 +98,7 @@ pub fn native_amount_dom() -> Promise(Nil) {
     lustre.start(lustre.application(init, update, view), "#app", Nil)
   use _ <- promise.await(dom.flush())
   assert describe()
-    == #(
-      True,
-      "1234",
-      "184px",
-      "var(--font-mono)",
-      True,
-      "var(--color-success)",
-      False,
-    )
+    == #(True, "1234", "BTC amount", "decimal", False, "5", False)
   focus_with_selection(1, 3)
   use _ <- promise.await(dom.flush())
   assert observed_event() == "focus:1234:1:3"

@@ -1,7 +1,26 @@
 @import "tailwindcss";
 
 @plugin "daisyui" {
-  themes: lofi, business --prefersdark;
+  themes: false;
+}
+
+@plugin "daisyui/theme" {
+  name: "business";
+  prefersdark: true;
+  --color-error: #ff8079;
+}
+
+/* Business Light inherits the remaining tokens from daisyUI's light theme. */
+@plugin "daisyui/theme" {
+  name: "light";
+  default: true;
+  --color-base-100: #ececec;
+  --color-base-200: #e4e4e4;
+  --color-base-300: #dadada;
+  --color-base-content: #292929;
+  --color-success: #358364;
+  --color-warning: #ad6b16;
+  --color-error: #c44444;
 }
 
 @font-face {
@@ -11,41 +30,484 @@
   font-style: normal;
 }
 
-@keyframes glow {
-
-  0%,
-  100% {
-    color: inherit;
-    box-shadow: none;
-  }
-
-  25% {
-    color: var(--glow-color);
-    box-shadow: 0 0 4px var(--glow-color);
-  }
-}
-
-.animate-glow {
-  animation: glow 2s ease-in-out;
-}
-
 :root {
   --font-mono: 'Roboto Mono', monospace;
 }
 
-body {
-  font-family: var(--font-mono);
+#app {
+  --line: color-mix(in srgb, currentColor 17%, transparent);
+  --soft: color-mix(in srgb, currentColor 6%, transparent);
+  --quiet: color-mix(in srgb, var(--color-base-content) 73%, var(--color-base-100));
+  font: 14px/1.4 system-ui, sans-serif;
+}
+
+.masthead,
+.masthead h1,
+.connection,
+.amount-field,
+.converter-panel button,
+.converter-panel footer,
+.quote,
+.dd-option>div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.masthead {
+  height: 68px;
+  padding: 0 4%;
+  border-bottom: 1px solid var(--line);
+}
+
+.masthead h1 {
+  margin-right: auto;
+  font: bold 25px var(--font-mono);
+  letter-spacing: -1.8px;
+}
+
+.exchange-icon {
+  width: 25px;
+  height: 25px;
+  color: light-dark(#191919, var(--color-base-content));
+  background-color: currentColor;
+  mask: url("/static/icons/exchange.svg") center / contain no-repeat;
+}
+
+.connection,
+.quote {
+  font-size: 12px;
+  color: var(--quiet);
+}
+
+#theme-picker {
+  position: relative;
+}
+
+#theme-picker button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 44px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+#theme-trigger {
+  width: 44px;
+  justify-content: center;
+}
+
+#theme-trigger svg {
+  width: 20px;
+  height: 20px;
+}
+
+#theme-menu {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  top: calc(100% + 5px);
+  width: 160px;
+  padding: 5px;
+  background: light-dark(#fafafa, #292929);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 0 7px 22px light-dark(#0002, #0005);
+}
+
+#theme-menu button {
+  width: 100%;
+  padding: 0 12px;
+}
+
+#theme-menu svg {
+  width: 17px;
+  height: 17px;
+}
+
+#theme-menu svg + svg {
+  margin-left: auto;
+}
+
+#theme-menu [aria-checked="true"],
+#theme-trigger[aria-expanded="true"] {
+  background: var(--soft);
+}
+
+#theme-picker button:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .masthead .animate-ping {
+    animation: none;
+  }
+}
+
+.converter-panel {
+  margin: auto;
+  max-width: 900px;
+  padding: clamp(26px, 4vw - 4px, 36px) min(4vw, 36px) 38px;
+}
+
+.converter-panel button {
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 9px;
+  border-radius: var(--radius-field);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.converter-panel button:disabled {
+  cursor: default;
+}
+
+.copy-amount:disabled,
+.copy-link:disabled {
+  opacity: .4;
+}
+
+.converter-panel button:enabled:hover,
+.dd-option:hover,
+.dd-option-focused {
+  color: var(--color-base-content);
+  background: var(--soft);
+}
+
+.converter-panel button:focus-visible,
+#theme-picker button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.converter-panel svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.protocol-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--color-error);
+  border-radius: var(--radius-field);
+  background: color-mix(in srgb, var(--color-error) 10%, transparent);
+  text-wrap: balance;
+  font-weight: 600;
+}
+
+.protocol-error svg {
+  color: var(--color-error);
+  width: 20px;
+  height: 20px;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(44px, auto);
+  align-items: center;
+  padding-bottom: 24px;
+}
+
+.fields {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.fields>span {
+  color: var(--quiet);
+  justify-self: center;
+}
+
+.amount-field {
+  min-width: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.amount-field:focus-within {
+  border-color: currentColor;
+}
+
+.number {
+  flex: 1;
+  min-width: 0;
+  container-type: inline-size;
 }
 
 .auto-resize-input {
-  width: var(--auto-resize-input-min-width);
-  min-width: var(--auto-resize-input-min-width);
-  flex-shrink: 0;
+  width: 100%;
+  height: 44px;
+  font: clamp(16px, 165cqw / var(--digits), 30px)/1.2 var(--font-mono);
+  text-align: right;
+  outline: none;
+  font-variant-numeric: tabular-nums;
 }
 
-@supports (field-sizing: content) {
-  .auto-resize-input {
-    field-sizing: content;
-    width: auto;
+.selector {
+  position: relative;
+  max-width: 45%;
+}
+
+.converter-panel .picker {
+  max-width: 100%;
+  padding: 0 3px;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.picker>span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.currency-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.currency-icon[data-sign]::before {
+  content: attr(data-sign);
+  font: 600 clamp(9px, 22px / var(--sign-length), 15px) system-ui;
+}
+
+.coin {
+  background-image: radial-gradient(circle, transparent 30%, currentColor 31% 36%, transparent 37%);
+}
+
+.coin span {
+  width: 100%;
+  height: 100%;
+  background-size: contain;
+}
+
+.dd-dropdown {
+  position: absolute;
+  z-index: 10;
+  top: 100%;
+  left: 0;
+  width: min(310px, 42vw);
+  max-height: min(320px, 50dvh);
+  overflow-y: auto;
+  scroll-padding-top: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-box);
+  background: var(--color-base-100);
+  box-shadow: 0 10px 32px #0002;
+}
+
+.dd-dropdown>div:first-child {
+  position: sticky;
+  top: 0;
+}
+
+.dd-dropdown input {
+  font-size: 16px;
+  border-color: var(--line);
+}
+
+.dd-option {
+  cursor: pointer;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+
+.quote,
+.rate-warning {
+  grid-area: 2/1;
+}
+
+.quote {
+  flex-wrap: wrap;
+  gap: 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.converter-panel .quote button {
+  padding: 0 3px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  gap: 4px;
+}
+
+.provider {
+  margin-left: auto;
+  padding: 0 3px;
+}
+
+.remove-pair {
+  grid-area: 2/2;
+  color: var(--quiet);
+  margin-left: 6px;
+}
+
+.converter-panel .copy-amount {
+  position: relative;
+  padding: 0 7px;
+  color: var(--quiet);
+}
+
+.copy-error {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.converter-panel footer {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+  font-size: 13px;
+}
+
+.converter-panel .add-pair {
+  background: var(--soft);
+  padding: 0 14px;
+}
+
+.converter-panel .add-pair:enabled:hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.copy-link {
+  color: var(--quiet);
+}
+
+.link-feedback:empty {
+  position: absolute;
+}
+
+@media (max-width: 670px) {
+  .masthead {
+    height: 66px;
+    padding: 0 14px 0 20px;
+  }
+
+  .converter-panel {
+    max-width: 510px;
+    padding: 26px 16px 30px;
+  }
+
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    position: relative;
+  }
+
+  .amount-field {
+    padding: 14px 0;
+    gap: 0;
+  }
+
+  .converter-panel .picker {
+    padding: 0 4px;
+    gap: 5px;
+  }
+
+  .amount-field:first-child {
+    padding-bottom: 23px;
+  }
+
+  .amount-field:last-child {
+    padding-top: 23px;
+  }
+
+  .fields>span {
+    position: absolute;
+    top: 50%;
+    left: 26px;
+    transform: translateY(-50%);
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--color-base-100);
+    border: 1px solid var(--line);
+  }
+
+  .pair {
+    padding-bottom: 16px;
+  }
+
+  .quote {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .converter-panel .quote button {
+    color: var(--color-base-content);
+    max-width: 100%;
+  }
+
+  .provider {
+    margin: 0 0 0 20px;
+  }
+
+  .converter-panel footer {
+    border: 0;
+    padding: 8px 0;
+  }
+
+  .dd-dropdown {
+    width: min(360px, 100vw - 32px);
+  }
+}
+
+@media (max-width: 360px) {
+  .masthead {
+    gap: 4px;
+  }
+}
+
+@media (pointer: coarse),
+(max-width: 670px) {
+  .converter-panel button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+.connection .status {
+  border-radius: 50%;
+}
+
+.dd-dropdown[data-above] {
+  top: auto;
+  bottom: 100%;
+}
+
+.direction {
+  width: 16px;
+  flex: none;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .direction>span {
+    animation: fade-movement var(--fade) ease-out var(--hold) forwards;
+  }
+}
+
+@keyframes fade-movement {
+  to {
+    opacity: 0;
   }
 }

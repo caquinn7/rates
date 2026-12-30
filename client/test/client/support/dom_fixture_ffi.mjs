@@ -143,7 +143,9 @@ function selectorId(target) {
 }
 
 export function click(selector) {
-  element(selector).dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  const target = element(selector);
+  if (target instanceof window.HTMLElement) target.click();
+  else target.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   checkDomErrors();
 }
 
@@ -190,3 +192,34 @@ export function clearTargets() {
   focusCalls = [];
   scrollCalls = [];
 }
+
+export function focus(selector) { element(selector).focus(); }
+export function blur(selector) { element(selector).blur(); }
+export function checked(selector) { return element(selector).checked; }
+export function disabled(selector) { return element(selector).disabled; }
+export function attribute(selector, name) { return element(selector).getAttribute(name) ?? ""; }
+export function style(selector, name) { return element(selector).style.getPropertyValue(name); }
+export function matches(selector, pattern) { return element(selector).matches(pattern); }
+export function setScrollTop(selector, top) { element(selector).scrollTop = top; }
+export function scrollTop(selector) { return element(selector).scrollTop; }
+
+export function setRect(selector, top, bottom) {
+  element(selector).getBoundingClientRect = () => ({ top, bottom });
+}
+
+// Each scenario has its own window and starts without a visual viewport.
+const listeners = new Set();
+export function resizeViewport(offsetTop, height) {
+  window.visualViewport ??= {
+    addEventListener(type, callback) {
+      if (type === "resize") listeners.add(callback);
+    },
+    removeEventListener(type, callback) {
+      if (type === "resize") listeners.delete(callback);
+    },
+  };
+  Object.assign(window.visualViewport, { offsetTop, height });
+  for (const callback of listeners) callback();
+}
+
+export function resizeListeners() { return listeners.size; }

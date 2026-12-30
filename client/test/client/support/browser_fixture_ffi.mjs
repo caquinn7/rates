@@ -44,6 +44,7 @@ function setupBrowser(domWindow) {
     url: new URL("https://rates.test/"),
     historyState: { page: "rates" },
     writes: 0,
+    clipboardWrites: [],
     now: 0,
     nextTimerId: 1,
     timers: [],
@@ -55,12 +56,41 @@ function setupBrowser(domWindow) {
   };
   activeBrowser = browser;
 
-  const window = domWindow ?? { get location() { return browser.url; } };
-  const previousSetTimeout = window.setTimeout;
-  window.setTimeout = (callback, delay) => {
+  const window = domWindow ?? {
+    get location() { return browser.url; },
+    navigator: {},
+  };
+  const previousClipboard = Object.getOwnPropertyDescriptor(window.navigator, "clipboard");
+  Object.defineProperty(window.navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText(text) {
+        return new Promise((resolve, reject) => {
+          const id = browser.clipboardWrites.length + 1;
+          browser.clipboardWrites.push({ id, text, resolve, reject, pending: true });
+        });
+      },
+    },
+  });
+
+  const previousNow = Date.now;
+  Date.now = () => browser.now;
+  const timerApis = ["setTimeout", "setInterval", "clearInterval"];
+  const previousTimers = timerApis.map(name => [
+    name, Object.getOwnPropertyDescriptor(window, name),
+  ]);
+  function schedule(callback, delay, interval = 0) {
     const id = browser.nextTimerId++;
-    browser.timers.push({ id, due: browser.now + delay, callback });
+    browser.timers.push({ id, due: browser.now + delay, callback, interval });
     return id;
+  }
+  window.setTimeout = (callback, delay = 0) => schedule(callback, delay);
+  window.setInterval = (callback, delay = 0) => {
+    const period = Math.max(1, delay);
+    return schedule(callback, period, period);
+  };
+  window.clearInterval = id => {
+    browser.timers = browser.timers.filter(timer => timer.id !== id);
   };
   Object.defineProperty(globalThis, "window", {
     configurable: true,
@@ -122,10 +152,14 @@ function setupBrowser(domWindow) {
   });
 
   return () => {
-    window.setTimeout = previousSetTimeout;
+    Date.now = previousNow;
+    restoreProperty(window.navigator, "clipboard", previousClipboard);
+    for (const [name, descriptor] of previousTimers) {
+      restoreProperty(window, name, descriptor);
+    }
     Math.random = previousRandom;
     for (const [name, descriptor] of previousGlobals) {
-      restoreGlobal(name, descriptor);
+      restoreProperty(globalThis, name, descriptor);
     }
     activeBrowser = previousBrowser;
   };
@@ -135,11 +169,11 @@ export function setRandom(value) {
   Math.random = () => value;
 }
 
-function restoreGlobal(name, descriptor) {
+function restoreProperty(target, name, descriptor) {
   if (descriptor) {
-    Object.defineProperty(globalThis, name, descriptor);
+    Object.defineProperty(target, name, descriptor);
   } else {
-    delete globalThis[name];
+    delete target[name];
   }
 }
 
@@ -172,6 +206,22 @@ function pendingRequest(id) {
 
 export function encodedState() {
   return activeBrowser.url.searchParams.get("state") ?? "";
+}
+
+export function copiedText() {
+  return activeBrowser.clipboardWrites.at(-1)?.text ?? "";
+}
+
+export function clipboardWrites() {
+  return toList(activeBrowser.clipboardWrites.map(({ id, text }) => [id, text]));
+}
+
+export function finishCopy(id, success) {
+  const write = activeBrowser.clipboardWrites.find(write => write.id === id && write.pending);
+  if (!write) throw new globalThis.Error(`No pending clipboard write ${id}`);
+  write.pending = false;
+  if (success) write.resolve();
+  else write.reject(new DOMException("Clipboard denied", "NotAllowedError"));
 }
 
 export function pageUrl() {
@@ -246,7 +296,7 @@ export function receiveBinaryMessages() {
 }
 
 export function pendingTimerCount() {
-  return activeBrowser.timers.length;
+  return activeBrowser.timers.filter(timer => !timer.interval).length;
 }
 
 export function advanceTime(milliseconds) {
@@ -257,6 +307,11 @@ export function advanceTime(milliseconds) {
     if (!browser.timers.length || browser.timers[0].due > target) break;
     const timer = browser.timers.shift();
     browser.now = timer.due;
+    // Requeue first so the callback can cancel its own interval.
+    if (timer.interval) {
+      timer.due += timer.interval;
+      browser.timers.push(timer);
+    }
     timer.callback();
   }
   browser.now = target;

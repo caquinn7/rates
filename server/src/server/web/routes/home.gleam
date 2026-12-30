@@ -59,40 +59,46 @@ fn filter_valid_converters(
 }
 
 fn page_scaffold(seed_json: String) -> Element(a) {
-  html.html(
-    [
-      attribute.attribute("lang", "en"),
-      attribute.attribute("data-theme", "business"),
-    ],
-    [
-      html.head([], [
-        html.meta([attribute.attribute("charset", "UTF-8")]),
-        html.meta([
-          attribute.attribute(
-            "content",
-            "width=device-width, initial-scale=1.0",
-          ),
-          attribute.name("viewport"),
-        ]),
-        html.title([], "rates 💹"),
-        html.link([
-          attribute.rel("stylesheet"),
-          attribute.type_("text/css"),
-          attribute.href("/static/client.css"),
-        ]),
-        html.script(
-          [attribute.src("/static/client.js"), attribute.type_("module")],
-          "",
-        ),
-        html.script(
-          [attribute.type_("application/json"), attribute.id("model")],
-          // Escape '<' for the HTML script context; JSON decoding restores it.
-          string.replace(seed_json, "<", "\\u003c"),
-        ),
+  html.html([attribute.attribute("lang", "en")], [
+    html.head([], [
+      html.meta([attribute.attribute("charset", "UTF-8")]),
+      html.meta([
+        attribute.attribute("content", "width=device-width, initial-scale=1.0"),
+        attribute.name("viewport"),
       ]),
-      html.body([attribute.class("flex flex-col min-h-screen")], [
-        html.div([attribute.id("app")], []),
+      html.title([], "rates"),
+      // Apply saved overrides before the stylesheet can paint the system theme.
+      html.script(
+        [],
+        "try {
+          const theme = localStorage.getItem('rates.theme');
+          if (theme === 'light' || theme === 'dark') {
+            document.documentElement.dataset.theme = theme === 'dark' ? 'business' : 'light';
+          }
+        } catch {}",
+      ),
+      html.link([
+        attribute.rel("icon"),
+        attribute.type_("image/svg+xml"),
+        attribute.href("/static/icons/exchange.svg"),
       ]),
-    ],
-  )
+      html.link([
+        attribute.rel("stylesheet"),
+        attribute.type_("text/css"),
+        attribute.href("/static/client.css"),
+      ]),
+      html.script(
+        [attribute.src("/static/client.js"), attribute.type_("module")],
+        "",
+      ),
+      html.script(
+        [attribute.type_("application/json"), attribute.id("model")],
+        // Escape '<' for the HTML script context; JSON decoding restores it.
+        string.replace(seed_json, "<", "\\u003c"),
+      ),
+    ]),
+    html.body([attribute.class("flex flex-col min-h-screen")], [
+      html.div([attribute.id("app")], []),
+    ]),
+  ])
 }

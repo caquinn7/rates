@@ -15,9 +15,17 @@ import server/integrations/coin_market_cap/cmc_crypto_currency.{
 import server/integrations/coin_market_cap/cmc_fiat_currency.{CmcFiatCurrency}
 import server/support/rate_fixture
 
-const success_status = "{\"error_code\":0,\"error_message\":null}"
+const success_status =
+  "{
+    \"error_code\": 0,
+    \"error_message\": null
+  }"
 
-const error_status = "{\"error_code\":400,\"error_message\":\"Invalid request\"}"
+const error_status =
+  "{
+    \"error_code\": 400,
+    \"error_message\": \"Invalid request\"
+  }"
 
 const successful_status = CmcStatus(0, None)
 
@@ -44,8 +52,18 @@ pub fn conversion_success_requires_data_test() {
 pub fn crypto_envelopes_preserve_valid_data_test() {
   let data =
     "[
-      {\"id\": 1, \"rank\": null, \"name\": \"Bitcoin\", \"symbol\": \"BTC\"},
-      {\"id\": 2, \"rank\": 1, \"name\": \"Ethereum\", \"symbol\": \"ETH\"}
+      {
+        \"id\": 1,
+        \"rank\": null,
+        \"name\": \"Bitcoin\",
+        \"symbol\": \"BTC\"
+      },
+      {
+        \"id\": 2,
+        \"rank\": 1,
+        \"name\": \"Ethereum\",
+        \"symbol\": \"ETH\"
+      }
     ]"
 
   assert_envelopes_preserve_data(
@@ -60,7 +78,14 @@ pub fn crypto_envelopes_preserve_valid_data_test() {
 
 pub fn fiat_envelopes_preserve_valid_data_test() {
   let data =
-    "[{\"id\":2781,\"name\":\"United States Dollar\",\"sign\":\"$\",\"symbol\":\"USD\"}]"
+    "[
+      {
+        \"id\": 2781,
+        \"name\": \"United States Dollar\",
+        \"sign\": \"$\",
+        \"symbol\": \"USD\"
+      }
+    ]"
 
   assert_envelopes_preserve_data(
     client.cmc_response_decoder(decode.list(cmc_fiat_currency.decoder())),
@@ -71,7 +96,19 @@ pub fn fiat_envelopes_preserve_valid_data_test() {
 
 pub fn conversion_envelopes_preserve_valid_data_and_null_prices_test() {
   let data =
-    "{\"id\":1,\"symbol\":\"BTC\",\"name\":\"Bitcoin\",\"amount\":1,\"quote\":{\"2781\":{\"price\":null,\"last_updated\":\"2024-09-27T20:57:00.000Z\"}}}"
+    "{
+      \"id\": 1,
+      \"symbol\": \"BTC\",
+      \"name\": \"Bitcoin\",
+      \"amount\": 1,
+      \"last_updated\": \"1970-01-01T00:00:00.150Z\",
+      \"quote\": {
+        \"2781\": {
+          \"price\": null,
+          \"last_updated\": \"2024-09-27T20:57:00.000Z\"
+        }
+      }
+    }"
 
   assert_envelopes_preserve_data(
     client.cmc_response_decoder(cmc_conversion.decoder()),
@@ -81,6 +118,7 @@ pub fn conversion_envelopes_preserve_valid_data_and_null_prices_test() {
       "BTC",
       "Bitcoin",
       rate_fixture.rate(1.0),
+      150,
       dict.from_list([#("2781", QuoteItem(None, 1_727_470_620_000))]),
     ),
   )
@@ -105,19 +143,38 @@ pub fn successful_listings_allow_empty_lists_test() {
 pub fn response_envelopes_decode_string_status_codes_test() {
   let decoder = client.cmc_response_decoder(decode.int)
   assert json.parse(
-      "{\"status\":{\"error_code\":\"0\",\"error_message\":\"\"},\"data\":1}",
+      "{
+        \"status\": {
+          \"error_code\": \"0\",
+          \"error_message\": \"\"
+        },
+        \"data\": 1
+      }",
       decoder,
     )
     == Ok(CmcApiSuccess(CmcStatus(0, Some("")), 1))
 
   assert json.parse(
-      "{\"status\":{\"error_code\":\"400\",\"error_message\":\"Invalid request\"}}",
+      "{
+        \"status\": {
+          \"error_code\": \"400\",
+          \"error_message\": \"Invalid request\"
+        }
+      }",
       decoder,
     )
     == Ok(CmcApiError(failed_status, None))
 
   let assert Error(json.UnableToDecode([error, ..])) =
-    json.parse("{\"status\":{\"error_code\":\"invalid\"},\"data\":1}", decoder)
+    json.parse(
+      "{
+        \"status\": {
+          \"error_code\": \"invalid\"
+        },
+        \"data\": 1
+      }",
+      decoder,
+    )
   assert error.path == ["status", "error_code"]
 }
 
@@ -136,7 +193,13 @@ pub fn provider_errors_allow_missing_or_null_data_test() {
 pub fn malformed_crypto_data_preserves_its_error_path_test() {
   assert_malformed_data_rejected(
     client.cmc_response_decoder(decode.list(cmc_crypto_currency.decoder())),
-    "[{\"id\":1,\"name\":\"Bitcoin\",\"symbol\":123}]",
+    "[
+      {
+        \"id\": 1,
+        \"name\": \"Bitcoin\",
+        \"symbol\": 123
+      }
+    ]",
     ["data", "0", "symbol"],
   )
 }
@@ -144,7 +207,14 @@ pub fn malformed_crypto_data_preserves_its_error_path_test() {
 pub fn malformed_fiat_data_preserves_its_error_path_test() {
   assert_malformed_data_rejected(
     client.cmc_response_decoder(decode.list(cmc_fiat_currency.decoder())),
-    "[{\"id\":2781,\"name\":\"United States Dollar\",\"sign\":123,\"symbol\":\"USD\"}]",
+    "[
+      {
+        \"id\": 2781,
+        \"name\": \"United States Dollar\",
+        \"sign\": 123,
+        \"symbol\": \"USD\"
+      }
+    ]",
     ["data", "0", "sign"],
   )
 }
@@ -152,7 +222,19 @@ pub fn malformed_fiat_data_preserves_its_error_path_test() {
 pub fn malformed_conversion_data_preserves_its_error_path_test() {
   assert_malformed_data_rejected(
     client.cmc_response_decoder(cmc_conversion.decoder()),
-    "{\"id\":1,\"symbol\":\"BTC\",\"name\":\"Bitcoin\",\"amount\":1,\"quote\":{\"2781\":{\"price\":null,\"last_updated\":\"invalid\"}}}",
+    "{
+      \"id\": 1,
+      \"symbol\": \"BTC\",
+      \"name\": \"Bitcoin\",
+      \"amount\": 1,
+      \"last_updated\": \"1970-01-01T00:00:00.150Z\",
+      \"quote\": {
+        \"2781\": {
+          \"price\": null,
+          \"last_updated\": \"invalid\"
+        }
+      }
+    }",
     ["data", "quote", "2781", "last_updated"],
   )
 }

@@ -1,5 +1,6 @@
 import lustre/attribute
 import lustre/element.{type Element}
+import lustre/element/html
 import lustre/element/svg
 
 pub fn plus() -> Element(msg) {
@@ -42,12 +43,19 @@ pub fn x() -> Element(msg) {
   )
 }
 
+pub fn monitor() -> Element(msg) {
+  line(
+    "M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 18v3m-4 0h8",
+  )
+}
+
 pub fn sun() -> Element(msg) {
   svg.svg(
     [
-      attribute.class("swap-on h-7 w-10 fill-current"),
+      attribute.class("fill-current"),
+      attribute.attribute("aria-hidden", "true"),
       attribute.attribute("xmlns", "http://www.w3.org/2000/svg"),
-      attribute.attribute("viewbox", "0 0 24 24"),
+      attribute.attribute("viewBox", "0 0 24 24"),
     ],
     [
       svg.path([
@@ -63,9 +71,10 @@ pub fn sun() -> Element(msg) {
 pub fn moon() -> Element(msg) {
   svg.svg(
     [
-      attribute.class("swap-off h-7 w-10 fill-current"),
+      attribute.class("fill-current"),
+      attribute.attribute("aria-hidden", "true"),
       attribute.attribute("xmlns", "http://www.w3.org/2000/svg"),
-      attribute.attribute("viewbox", "0 0 24 24"),
+      attribute.attribute("viewBox", "0 0 24 24"),
     ],
     [
       svg.path([
@@ -100,5 +109,48 @@ pub fn search_icon() -> Element(msg) {
         ),
       ]),
     ],
+  )
+}
+
+pub fn alert_triangle() {
+  line("M12 3L2 21h20L12 3ZM12 9v5m0 3v.1")
+}
+
+pub fn exchange() -> Element(msg) {
+  html.span(
+    [
+      attribute.class("exchange-icon"),
+      attribute.attribute("aria-hidden", "true"),
+    ],
+    [],
+  )
+}
+
+pub fn copy() {
+  line("M9 9h11v12H9zM15 5V3H4v12h1")
+}
+
+pub fn link() {
+  line(
+    "M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2",
+  )
+}
+
+pub fn check() {
+  line("M4 12l5 5L20 6")
+}
+
+fn line(path: String) -> Element(msg) {
+  svg.svg(
+    [
+      attribute.attribute("viewBox", "0 0 24 24"),
+      attribute.attribute("aria-hidden", "true"),
+      attribute.attribute("fill", "none"),
+      attribute.attribute("stroke", "currentColor"),
+      attribute.attribute("stroke-width", "1.8"),
+      attribute.attribute("stroke-linecap", "round"),
+      attribute.attribute("stroke-linejoin", "round"),
+    ],
+    [svg.path([attribute.attribute("d", path)])],
   )
 }

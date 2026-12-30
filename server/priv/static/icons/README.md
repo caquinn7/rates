@@ -1,0 +1,3 @@
+These SVGs are the background variants from [Web3Icons](https://github.com/0xa3k5/web3icons), MIT licensed (see LICENSE). Pinned to @web3icons/core 4.1.1 with @web3icons/common 0.12.1 metadata.
+
+To extend coverage, verify the CoinMarketCap ID and project identity against the metadata. Symbols alone can collide. Extract the SVG string from dist/svgs/tokens/background/NAME.svg.js (lowercase names here come from networks/background), check for external references or scripts, and save as NAME.svg. Add the ID and basename in client/src/client/ui/currency_icon.gleam. Leave uncertain matches unmapped. Check both the selected currency and dropdown in both themes. Keep the license with the assets when updating.

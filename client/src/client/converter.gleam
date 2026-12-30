@@ -1,10 +1,12 @@
-import client/converter/amount_input.{
-  type AmountInput, type RateChangeColor, Decreased, Increased, NoChange,
-}
+import client/converter/amount_input.{type AmountInput}
 import client/converter/currency_selector.{type CurrencySelector}
+import client/converter/quote.{type Quote, Quote}
 import client/converter/side.{type Side, Left, Right}
 import client/ui/auto_resize_input
-import client/ui/button_dropdown.{type NavKey, ArrowDown, ArrowUp, Enter, Other}
+import client/ui/button_dropdown.{
+  type NavKey, ArrowDown, ArrowUp, Enter, Escape, Other,
+}
+import client/ui/clipboard.{type Clipboard}
 import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -17,6 +19,7 @@ import shared/currency.{type Currency}
 import shared/numbers/non_negative_float.{type NonNegativeFloat}
 import shared/numbers/positive_float.{type PositiveFloat}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
+import shared/rates/source.{type RateSource}
 import shared/subscriptions/websocket_response.{
   type SubscriptionError, CurrencyNotFound, RateUnavailable,
 }
@@ -38,6 +41,8 @@ pub opaque type Converter {
     last_edited: Side,
     /// Current status of the exchange rate for the selected currency pair.
     rate_status: RateStatus,
+    /// Display direction, provider time and transient movement.
+    quote: Quote,
   )
 }
 
@@ -115,6 +120,7 @@ pub fn new(
     None,
     Left,
     NotTracked,
+    quote.initial,
   )
   |> with_amount(Left, left_amount)
   |> Ok
@@ -155,10 +161,14 @@ pub fn with_rate(
   rate: Option(PositiveFloat),
 ) -> Converter {
   let converter =
-    Converter(..converter, rate_status: case rate {
-      Some(_) -> Current
-      None -> NotTracked
-    })
+    Converter(
+      ..converter,
+      quote: quote.update(converter.quote, converter.rate, rate),
+      rate_status: case rate {
+        Some(_) -> Current
+        None -> NotTracked
+      },
+    )
   let converter = case rate {
     Some(_) -> converter
     None -> finish_amount_edits(Converter(..converter, rate: None))
@@ -166,17 +176,15 @@ pub fn with_rate(
   apply_rate(converter, rate)
 }
 
-/// Records a failed rate request and clears both amount inputs' rate-change
-/// indicators. Retains a previously received rate and calculated amount if
-/// available, or clears the calculated amount if no rate is available.
+/// Records a failed rate request and clears the quote movement.
+/// Retains a previously received rate and calculated amount if available, or clears the calculated amount if no rate is available.
 pub fn with_rate_error(
   converter: Converter,
   error: SubscriptionError,
 ) -> Converter {
   let converter =
     Converter(..converter, rate_status: Failed(error))
-    |> with_glow_cleared(Left)
-    |> with_glow_cleared(Right)
+    |> clear_movement
   case converter.rate {
     Some(_) -> converter
     None -> clear_calculated_amount(converter)
@@ -185,16 +193,19 @@ pub fn with_rate_error(
 
 /// Prepares the converter to receive a new rate. Finishes active amount edits
 /// using the existing rate, then clears that rate, the calculated amount and
-/// both rate-change indicators.
+/// the quote details.
 ///
 /// Initializes `Waiting` with a zero token and a hidden loading indicator.
 pub fn waiting_for_rate(converter: Converter) -> Converter {
   let converter = finish_amount_edits(converter)
 
-  Converter(..converter, rate: None, rate_status: Waiting(0, False))
+  Converter(
+    ..converter,
+    rate: None,
+    rate_status: Waiting(0, False),
+    quote: Quote(..quote.initial, revision: converter.quote.revision),
+  )
   |> clear_calculated_amount
-  |> with_glow_cleared(Left)
-  |> with_glow_cleared(Right)
 }
 
 /// Associates a positive loading timer token with a converter awaiting a rate.
@@ -236,87 +247,44 @@ fn clear_calculated_amount(converter: Converter) -> Converter {
 }
 
 fn apply_rate(converter: Converter, rate: Option(PositiveFloat)) -> Converter {
-  // When a new exchange rate comes in, we want to:
-  // - Recalculate the opposite input field if the user previously entered a number
-  // - Leave the inputs unchanged if there’s no valid parsed input
-  // - Always update the stored rate
+  let converter = Converter(..converter, rate:)
+  use <- bool.guard(has_pending_amount_edit(converter), converter)
 
-  let previous_rate = converter.rate
   let edited_side = converter.last_edited
-  let opposite_side = side.opposite_side(edited_side)
-
-  // Try to get the parsed amount from the side the user last edited
-  let edited_side_parsed_amount = get_parsed_amount(converter, edited_side)
-
-  use <- bool.guard(
-    has_pending_amount_edit(converter),
-    Converter(..converter, rate:),
-  )
-
-  // Decide how to update the inputs based on whether we have both a rate and parsed amount
-  let converter = case rate, edited_side_parsed_amount {
-    None, Some(_) -> {
-      // Rate is None but user has entered an amount, show "price not tracked" on opposite side
+  case rate, get_parsed_amount(converter, edited_side) {
+    Some(rate), Some(amount) ->
+      update_calculated_amount(converter, amount, rate)
+    None, Some(_) ->
       map_amount_input(
         converter,
-        opposite_side,
+        side.opposite_side(edited_side),
         amount_input.with_untracked_price,
       )
-    }
-
-    None, None | Some(_), None -> converter
-
-    Some(rate_value), Some(parsed_amount) ->
-      case convert_amount(parsed_amount, rate_value, edited_side) {
-        Ok(converted_amount) -> {
-          let currency =
-            currency_selector.get_selected_currency(
-              get_converter_input(converter, opposite_side).currency_selector,
-            )
-
-          map_amount_input(converter, opposite_side, fn(input) {
-            input
-            |> amount_input.with_parsed_amount(currency, converted_amount)
-            |> amount_input.with_border_color(border_color_from_rate_change(
-              previous_rate,
-              rate,
-            ))
-          })
-        }
-        Error(Nil) ->
-          map_amount_input(
-            converter,
-            opposite_side,
-            amount_input.with_conversion_overflow,
-          )
-      }
-  }
-
-  Converter(..converter, rate:)
-}
-
-/// Determines the amount input's rate-change color by comparing the previous
-/// and new rates. Returns `NoChange` for equal rates or when the previous rate
-/// is absent. With a previous rate and no new rate, returns `None`.
-fn border_color_from_rate_change(
-  previous_rate: Option(PositiveFloat),
-  new_rate: Option(PositiveFloat),
-) -> Option(RateChangeColor) {
-  case previous_rate, new_rate {
-    Some(x), Some(y) if x == y -> Some(NoChange)
-    Some(x), Some(y) ->
-      case positive_float.is_less_than(x, y) {
-        True -> Some(Increased)
-        False -> Some(Decreased)
-      }
-    None, _ -> Some(NoChange)
-    Some(_), None -> None
+    _, None -> converter
   }
 }
 
-/// Clears the rate-change border color on the specified amount input.
-pub fn with_glow_cleared(converter: Converter, side: Side) -> Converter {
-  map_amount_input(converter, side, amount_input.with_border_color(_, None))
+/// Returns the converter's current quote display state.
+pub fn get_quote(converter: Converter) -> Quote {
+  converter.quote
+}
+
+/// Sets the source and timestamp of the current quote without changing the
+/// exchange rate. The timestamp is in Unix milliseconds.
+pub fn with_provider(
+  converter: Converter,
+  source: RateSource,
+  timestamp: Int,
+) -> Converter {
+  Converter(
+    ..converter,
+    quote: Quote(..converter.quote, provider: Some(#(source, timestamp))),
+  )
+}
+
+/// Clears the rate movement indicator while preserving the quote's revision.
+pub fn clear_movement(converter: Converter) -> Converter {
+  Converter(..converter, quote: Quote(..converter.quote, movement: None))
 }
 
 /// Parses and sets the amount on the given side and marks it as the input that
@@ -347,40 +315,40 @@ fn apply_amount(
   amount: AmountInput,
 ) -> Converter {
   let converter = map_amount_input(converter, side, fn(_) { amount })
-  let opposite_side = side.opposite_side(side)
+  let converter = Converter(..converter, last_edited: side)
 
-  // Calculate the opposite field when both the entered amount and rate exist.
-  let converter = case amount_input.get_parsed(amount), converter.rate {
+  case amount_input.get_parsed(amount), converter.rate {
     Some(parsed), Some(rate) ->
-      case convert_amount(parsed, rate, side) {
-        Ok(converted) -> {
-          let currency =
-            currency_selector.get_selected_currency(
-              get_converter_input(converter, opposite_side).currency_selector,
-            )
+      update_calculated_amount(converter, parsed, rate)
+    _, _ -> clear_calculated_amount(converter)
+  }
+}
 
-          map_amount_input(
-            converter,
-            opposite_side,
-            amount_input.with_parsed_amount(_, currency, converted),
-          )
-        }
-        Error(Nil) ->
-          map_amount_input(
-            converter,
-            opposite_side,
-            amount_input.with_conversion_overflow,
-          )
-      }
-    _, _ ->
+/// Displays the converted amount or an overflow error opposite the last edit.
+fn update_calculated_amount(
+  converter: Converter,
+  amount: NonNegativeFloat,
+  rate: PositiveFloat,
+) -> Converter {
+  let opposite_side = side.opposite_side(converter.last_edited)
+  case convert_amount(amount, rate, converter.last_edited) {
+    Ok(converted) ->
       map_amount_input(
         converter,
         opposite_side,
-        amount_input.with_cleared_amount,
+        amount_input.with_parsed_amount(
+          _,
+          get_selected_currency(converter, opposite_side),
+          converted,
+        ),
+      )
+    Error(Nil) ->
+      map_amount_input(
+        converter,
+        opposite_side,
+        amount_input.with_conversion_overflow,
       )
   }
-
-  Converter(..converter, last_edited: side)
 }
 
 fn convert_amount(
@@ -413,22 +381,20 @@ pub fn with_selected_currency(
   side: Side,
   currency: Currency,
 ) -> Converter {
-  let converter = finish_amount_edits(converter)
   let changed = get_selected_currency_id(converter, side) != currency.id
-  let converter =
-    map_currency_selector(
-      converter,
-      side,
-      currency_selector.with_selected_currency(
-        _,
-        currency,
-        converter.master_currency_list,
-      ),
-    )
-  case changed {
+  let converter = case changed {
     True -> waiting_for_rate(converter)
-    False -> converter
+    False -> finish_amount_edits(converter)
   }
+  map_currency_selector(
+    converter,
+    side,
+    currency_selector.with_selected_currency(
+      _,
+      currency,
+      converter.master_currency_list,
+    ),
+  )
 }
 
 /// Clears keyboard focus in the specified currency selector.
@@ -457,7 +423,7 @@ fn map_currency_selector(
   side: Side,
   apply: fn(CurrencySelector) -> CurrencySelector,
 ) -> Converter {
-  converter_with_mapped_inputs(converter, side, fn(input) {
+  map_input(converter, side, fn(input) {
     ConverterInput(..input, currency_selector: apply(input.currency_selector))
   })
 }
@@ -467,33 +433,22 @@ fn map_amount_input(
   side: Side,
   apply: fn(AmountInput) -> AmountInput,
 ) -> Converter {
-  converter_with_mapped_inputs(converter, side, fn(input) {
+  map_input(converter, side, fn(input) {
     ConverterInput(..input, amount_input: apply(input.amount_input))
   })
 }
 
-fn converter_with_mapped_inputs(
+/// Applies a function to the converter input on the specified side.
+fn map_input(
   converter: Converter,
   side: Side,
   apply: fn(ConverterInput) -> ConverterInput,
 ) -> Converter {
-  Converter(
-    ..converter,
-    inputs: map_converter_inputs(converter.inputs, side, apply),
-  )
-}
-
-/// Applies a function to one input in a left-right input pair and returns the
-/// updated pair.
-fn map_converter_inputs(
-  inputs: #(ConverterInput, ConverterInput),
-  side: Side,
-  apply: fn(ConverterInput) -> ConverterInput,
-) -> #(ConverterInput, ConverterInput) {
-  case side {
-    Left -> pair.map_first(inputs, apply)
-    Right -> pair.map_second(inputs, apply)
+  let inputs = case side {
+    Left -> pair.map_first(converter.inputs, apply)
+    Right -> pair.map_second(converter.inputs, apply)
   }
+  Converter(..converter, inputs:)
 }
 
 /// Returns the unique identifier of the converter.
@@ -530,11 +485,15 @@ pub fn get_converter_input(converter: Converter, side: Side) -> ConverterInput {
   }
 }
 
+/// Returns the currency selected on the specified side.
+fn get_selected_currency(converter: Converter, side: Side) -> Currency {
+  get_converter_input(converter, side).currency_selector
+  |> currency_selector.get_selected_currency
+}
+
 /// Returns the ID of the currency selected on the specified side.
 pub fn get_selected_currency_id(converter: Converter, side: Side) -> Int {
-  currency_selector.get_selected_currency(
-    get_converter_input(converter, side).currency_selector,
-  ).id
+  get_selected_currency(converter, side).id
 }
 
 /// Returns the current parsed amount on the specified side, if available.
@@ -564,7 +523,8 @@ fn has_pending_amount_edit(converter: Converter) -> Bool {
   })
 }
 
-fn finish_amount_edits(converter: Converter) -> Converter {
+/// Resolve drafts on a snapshot when sharing, without disturbing the live inputs.
+pub fn finish_amount_edits(converter: Converter) -> Converter {
   list.fold([Left, Right], converter, fn(converter, side) {
     let amount = get_converter_input(converter, side).amount_input
     case amount_input.get_edit_draft(amount) {
@@ -592,6 +552,10 @@ fn finish_amount_edit(
 pub type Msg {
   /// An updated exchange rate was received for the selected currency pair.
   RateReceived(Option(PositiveFloat))
+  /// Invert the displayed unit rate without changing either amount.
+  ToggleQuote
+  /// Forward a request to copy an amount to the application's clipboard handler.
+  Clipboard(clipboard.Msg)
   /// An amount field received focus.
   UserFocusedAmount(Side, auto_resize_input.InputEvent)
   /// The text of an amount field changed during an edit.
@@ -614,6 +578,13 @@ pub type Msg {
 pub type Effect {
   /// Schedule a delayed `AmountCommitDue` message for a side and edit revision.
   ScheduleAmountCommit(Side, Int)
+  /// Schedule a reset for the current rate movement after the indicator fades.
+  ScheduleRateChangeIndicatorReset(Int)
+  /// Pass the amount copy request to the application's clipboard handler.
+  Copy(clipboard.Msg)
+  /// Return focus to the currency button on the specified side after the
+  /// dropdown closes.
+  FocusCurrencyButton(Side)
   /// Restore the active amount selection after rendering.
   RestoreAmountSelection(Side)
   /// An amount edit was committed and the persisted state may need updating.
@@ -637,6 +608,16 @@ pub type Effect {
 /// dropdown interactions across the two inputs. An empty list means no effects.
 pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
   case msg {
+    Clipboard(msg) -> #(converter, [Copy(msg)])
+
+    ToggleQuote -> #(
+      Converter(
+        ..converter,
+        quote: Quote(..converter.quote, inverse: !converter.quote.inverse),
+      ),
+      [],
+    )
+
     RateReceived(rate) -> {
       let finalized_edit =
         option.is_none(rate) && has_pending_amount_edit(converter)
@@ -651,6 +632,12 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
       }
       let effects = case restored_left_amount {
         True -> [LeftAmountRestored, ..effects]
+        False -> effects
+      }
+
+      let revision = updated_converter.quote.revision
+      let effects = case revision != converter.quote.revision {
+        True -> [ScheduleRateChangeIndicatorReset(revision), ..effects]
         False -> effects
       }
 
@@ -711,75 +698,34 @@ pub fn update(converter: Converter, msg: Msg) -> #(Converter, List(Effect)) {
         with_filtered_currencies(converter, side, "")
         |> with_cleared_focus(side)
         |> with_toggled_dropdown(side)
-
+      let selector = get_converter_input(converter, side).currency_selector
       let effects = {
-        let dropdown_visible =
-          currency_selector.is_dropdown_visible(
-            get_converter_input(converter, side).currency_selector,
-          )
-        case dropdown_visible {
+        case currency_selector.is_dropdown_visible(selector) {
           True -> [FocusOnCurrencyFilter(side)]
           False -> []
         }
       }
-
       #(converter, effects)
     }
 
     UserFilteredCurrencies(side, filter_text) -> {
       let converter = with_filtered_currencies(converter, side, filter_text)
-      let effects = {
-        let currency_selector =
-          get_converter_input(converter, side).currency_selector
-        case currency_selector.has_matches(currency_selector) {
-          True -> []
-          False -> [RequestCurrencies(filter_text)]
-        }
+      let selector = get_converter_input(converter, side).currency_selector
+      let effects = case currency_selector.has_matches(selector) {
+        True -> []
+        False -> [RequestCurrencies(filter_text)]
       }
       #(converter, effects)
     }
 
-    UserPressedKeyInCurrencySelector(side, key) -> {
-      case key {
-        ArrowDown | ArrowUp -> {
-          let converter =
-            map_currency_selector(converter, side, currency_selector.move_focus(
-              _,
-              key,
-            ))
-
-          let focused_index =
-            currency_selector.get_focused_index(
-              get_converter_input(converter, side).currency_selector,
-            )
-
-          let effects = case focused_index {
-            Some(_) -> [ScrollToFocusedOption(side)]
-            None -> []
-          }
-
-          #(converter, effects)
-        }
-
-        Enter -> {
-          let selector = get_converter_input(converter, side).currency_selector
-          case currency_selector.focused_currency(selector) {
-            Ok(currency) ->
-              update(converter, UserSelectedCurrency(side, currency))
-            Error(Nil) -> #(converter, [])
-          }
-        }
-
-        Other -> #(converter, [])
-      }
-    }
+    UserPressedKeyInCurrencySelector(side, key) ->
+      handle_currency_selector_key(converter, side, key)
 
     UserSelectedCurrency(side, currency) -> {
       let converter =
         converter
         |> with_selected_currency(side, currency)
         |> with_toggled_dropdown(side)
-
       #(converter, [RequestRate, CurrencySelected])
     }
   }
@@ -800,46 +746,108 @@ fn selection_effects(
   }
 }
 
-/// Renders both amount fields and currency selectors, the conversion indicator
-/// and the rate status message. Maps interactions to converter messages.
-pub fn view(converter: Converter) -> Element(Msg) {
-  let inputs =
-    html.div(
-      [
-        attribute.class(
-          "flex flex-col md:flex-row "
-          <> "items-center py-4 "
-          <> "space-y-4 md:space-y-0 md:space-x-4",
-        ),
-      ],
-      [
-        conversion_input(converter, Left),
-        conversion_indicator(converter),
-        conversion_input(converter, Right),
-      ],
-    )
-  html.div([attribute.class("min-w-0")], [inputs, rate_error_message(converter)])
+/// Handles keyboard navigation, selection and dismissal in a currency dropdown.
+fn handle_currency_selector_key(
+  converter: Converter,
+  side: Side,
+  key: NavKey,
+) -> #(Converter, List(Effect)) {
+  case key {
+    ArrowDown | ArrowUp -> {
+      let converter =
+        map_currency_selector(converter, side, currency_selector.move_focus(
+          _,
+          key,
+        ))
+      let selector = get_converter_input(converter, side).currency_selector
+      let effects = case currency_selector.get_focused_index(selector) {
+        Some(_) -> [ScrollToFocusedOption(side)]
+        None -> []
+      }
+      #(converter, effects)
+    }
+
+    Enter -> {
+      let selector = get_converter_input(converter, side).currency_selector
+      case currency_selector.focused_currency(selector) {
+        Ok(currency) -> update(converter, UserSelectedCurrency(side, currency))
+        Error(Nil) -> #(converter, [])
+      }
+    }
+
+    Escape -> #(with_toggled_dropdown(converter, side), [
+      FocusCurrencyButton(side),
+    ])
+
+    Other -> #(converter, [])
+  }
 }
 
-/// Renders the amount field and currency selector for one side of the converter.
-fn conversion_input(converter: Converter, side: Side) -> Element(Msg) {
-  let target_input = get_converter_input(converter, side)
+/// Renders both amount fields and currency selectors, the conversion indicator
+/// and the rate status message. Maps interactions to converter messages.
+pub fn view(
+  converter: Converter,
+  now: Int,
+  clipboard: Clipboard,
+) -> Element(Msg) {
+  let inputs =
+    html.div([attribute.class("fields")], [
+      conversion_input(converter, Left, clipboard),
+      conversion_indicator(converter),
+      conversion_input(converter, Right, clipboard),
+    ])
+  let details = case converter.rate_status, converter.rate {
+    Failed(error), _ -> rate_error_message(converter, error)
+    _, Some(rate) ->
+      quote.view(
+        converter.quote,
+        rate,
+        get_selected_currency(converter, Left),
+        get_selected_currency(converter, Right),
+        now,
+        ToggleQuote,
+      )
+    _, None -> element.none()
+  }
+  element.fragment([inputs, details])
+}
 
-  html.span([attribute.class("flex flex-row items-center space-x-2")], [
-    amount_input.view(
-      get_amount_input_id(converter, side),
-      target_input.amount_input,
-      option.is_none(converter.rate),
-      UserFocusedAmount(side, _),
-      UserEnteredAmount(side, _),
-      UserBlurredAmount(side, _),
-    ),
+fn conversion_input(
+  converter: Converter,
+  side: Side,
+  clipboard: Clipboard,
+) -> Element(Msg) {
+  let input = get_converter_input(converter, side)
+  let id = get_amount_input_id(converter, side)
+  let label =
+    currency_selector.get_selected_currency(input.currency_selector).symbol
+    <> " amount"
+  html.div([attribute.class("amount-field")], [
     currency_selector.view(
-      target_input.currency_selector,
+      input.currency_selector,
       UserClickedCurrencySelector(side),
       UserFilteredCurrencies(side, _),
       UserPressedKeyInCurrencySelector(side, _),
       UserSelectedCurrency(side, _),
+    ),
+    html.div([attribute.class("number")], [
+      amount_input.view(
+        id,
+        label,
+        input.amount_input,
+        option.is_none(converter.rate),
+        UserFocusedAmount(side, _),
+        UserEnteredAmount(side, _),
+        UserBlurredAmount(side, _),
+      ),
+    ]),
+    clipboard.button(
+      clipboard,
+      id,
+      "Copy " <> label,
+      input.amount_input
+        |> amount_input.copy_value
+        |> option.map(fn(text) { Clipboard(clipboard.Copy(id, text)) }),
     ),
   ])
 }
@@ -872,33 +880,27 @@ fn conversion_indicator(converter: Converter) -> Element(Msg) {
 }
 
 /// Renders a rate failure message, including whether the last known rate is in use.
-fn rate_error_message(converter: Converter) -> Element(Msg) {
-  case converter.rate_status {
-    Failed(error) -> {
-      let reason = case error {
-        CurrencyNotFound(_) -> "Unable to load this currency right now."
-        RateUnavailable -> "Rate unavailable. Retrying automatically."
-      }
-      let prefix = case converter.rate {
-        Some(_) -> "Using last known rate. "
-        None -> ""
-      }
-
-      html.p(
-        [
-          attribute.id("rate-status-" <> converter.id),
-          attribute.role("status"),
-          attribute.attribute("aria-live", "polite"),
-          attribute.class(
-            "text-sm max-w-xl pb-2 text-base-content border-l-2 border-warning pl-3",
-          ),
-        ],
-        [html.text(prefix <> reason)],
-      )
-    }
-
-    _ -> element.none()
+fn rate_error_message(
+  converter: Converter,
+  error: SubscriptionError,
+) -> Element(Msg) {
+  let reason = case error {
+    CurrencyNotFound(_) -> "Unable to load this currency right now."
+    RateUnavailable -> "Rate unavailable. Retrying automatically."
   }
+  let prefix = case converter.rate {
+    Some(_) -> "Using last known rate. "
+    None -> ""
+  }
+  html.p(
+    [
+      attribute.id("rate-status-" <> converter.id),
+      attribute.role("status"),
+      attribute.attribute("aria-live", "polite"),
+      attribute.class("rate-warning border-l-2 border-warning pl-3"),
+    ],
+    [html.text(prefix <> reason)],
+  )
 }
 
 /// Returns the DOM identifier of the amount input on the given side.

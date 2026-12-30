@@ -37,6 +37,7 @@ pub fn decode_conversion_with_integer_amount_and_multiple_quotes_test() {
       symbol: "BTC",
       name: "Bitcoin",
       amount: rate_fixture.rate(1.0),
+      last_updated: 1_727_470_620_000,
       quote: dict.from_list([
         #(
           "2",
@@ -77,7 +78,7 @@ pub fn decode_conversion_with_float_amount_test() {
 
   let result = json.parse(json, cmc_conversion.decoder())
 
-  let assert Ok(CmcConversion(1, "BTC", "Bitcoin", amount, _)) = result
+  let assert Ok(CmcConversion(1, "BTC", "Bitcoin", amount, _, _)) = result
   assert amount == rate_fixture.rate(1.1)
 }
 
@@ -88,6 +89,7 @@ pub fn reject_missing_null_or_invalid_quote_timestamp_test() {
       \"symbol\": \"BTC\",
       \"name\": \"Bitcoin\",
       \"amount\": 1,
+      \"last_updated\": \"2024-09-27T20:57:00.000Z\",
       \"quote\": {\"2\": "
 
   [

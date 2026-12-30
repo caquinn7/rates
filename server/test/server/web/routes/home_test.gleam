@@ -94,6 +94,9 @@ pub fn get_embeds_currency_catalog_and_saved_or_default_state_without_rates_test
     let response = home.get(currencies, state, Debug)
     assert response.status == 200
     let assert wisp.Text(html) = response.body
+    let assert Ok(#(before_css, _)) =
+      string.split_once(html, "/static/client.css")
+    assert string.contains(before_css, "localStorage.getItem('rates.theme')")
     let assert Ok(#(_, seed_and_rest)) =
       string.split_once(html, "<script id=\"model\" type=\"application/json\">")
     let assert Ok(#(seed, _)) = string.split_once(seed_and_rest, "</script>")

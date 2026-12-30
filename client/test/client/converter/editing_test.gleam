@@ -10,6 +10,7 @@ import client/converter.{
 }
 import client/converter/amount_input.{type AmountInput}
 import client/converter/currency_selector
+import client/converter/quote
 import client/converter/side.{type Side, Left, Right}
 import client/currency/formatting
 import client/currency/parsing
@@ -18,13 +19,14 @@ import client/support/converter_fixture.{empty_converter}
 import client/support/rate_fixture
 import client/ui/auto_resize_input.{type InputEvent, InputEvent, Selection}
 import client/ui/button_dropdown.{ArrowDown}
+import client/ui/clipboard
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import lustre/element
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/non_negative_float
-import shared/numbers/positive_float
+import shared/numbers/positive_float.{type PositiveFloat}
 import shared/subscriptions/websocket_response.{RateUnavailable}
 
 pub fn entered_digits_survive_blur_and_refocus_for_crypto_and_fiat_test() {
@@ -146,11 +148,11 @@ pub fn overflowing_amount_commit_or_blur_preserves_entry_and_can_be_corrected_te
         |> converter.with_amount(edited_side, "1000")
         |> converter.with_rate(Some(rate))
       assert_calculated_display(initial, calculated_side)
-      assert amount_input.get_border_color(amount_input(
-          initial,
-          calculated_side,
-        ))
-        != None
+      assert converter.get_quote(initial).movement
+        == case edited_side {
+          Left -> None
+          Right -> Some(quote.Decreased)
+        }
 
       let #(pending, revision) =
         enter_text(focus(initial, edited_side), edited_side, "1.0e308")
@@ -205,15 +207,11 @@ pub fn live_rate_overflow_preserves_entry_and_recovers_with_a_valid_rate_test() 
     let committed = commit_draft(pending, edited_side, revision)
     let committed = converter.with_rate(committed, Some(safe_rate))
     assert_parsed_amount(committed, calculated_side, 1.0e308)
-    assert amount_input.get_border_color(amount_input(
-        committed,
-        calculated_side,
-      ))
-      != None
+    assert converter.get_quote(committed).movement == Some(quote.Decreased)
 
     let #(overflowed, effects) =
       converter.update(committed, RateReceived(Some(overflowing_rate)))
-    assert effects == []
+    assert effects == [movement_reset(overflowed)]
     assert_conversion_overflow(overflowed, edited_side, overflowing_rate)
     assert draft_text(overflowed, edited_side) == "1.0e308"
 
@@ -221,8 +219,8 @@ pub fn live_rate_overflow_preserves_entry_and_recovers_with_a_valid_rate_test() 
       converter.update(overflowed, RateReceived(Some(safe_rate)))
     assert effects
       == case edited_side {
-        Left -> []
-        Right -> [LeftAmountRestored]
+        Left -> [movement_reset(recovered)]
+        Right -> [movement_reset(recovered), LeftAmountRestored]
       }
     assert_parsed_amount(recovered, edited_side, 1.0e308)
     assert_parsed_amount(recovered, calculated_side, 1.0e308)
@@ -244,7 +242,7 @@ pub fn pending_overflowing_amount_uses_latest_rate_test() {
     let calculated_side = side.opposite_side(edited_side)
     let #(rate_updated, effects) =
       converter.update(pending, RateReceived(Some(overflowing_rate)))
-    assert effects == []
+    assert effects == [movement_reset(rate_updated)]
     assert amount_input(rate_updated, calculated_side)
       == amount_input(pending, calculated_side)
     assert amount_input.has_pending_edit(amount_input(rate_updated, edited_side))
@@ -755,7 +753,7 @@ pub fn pending_draft_waits_for_debounce_and_uses_latest_rate_test() {
     let rate_updated =
       converter.with_rate(pending, Some(rate_fixture.rate(3.0)))
     assert converter.update(pending, RateReceived(Some(rate_fixture.rate(3.0))))
-      == #(rate_updated, [])
+      == #(rate_updated, [movement_reset(rate_updated)])
 
     assert draft_text(rate_updated, edited_side) == "1200"
     assert amount_input(rate_updated, opposite_side)
@@ -931,7 +929,7 @@ pub fn receiving_rate_reports_restored_left_amount_once_test() {
 
   let #(updated, effects) =
     converter.update(recovered, RateReceived(Some(rate_fixture.rate(2.0))))
-  assert effects == []
+  assert effects == [movement_reset(updated)]
   assert_parsed_amount(updated, Left, 50.0)
 }
 
@@ -978,7 +976,56 @@ pub fn switching_focus_finishes_previous_pending_edit_test() {
     == #(focused_right, [])
 }
 
-// The fixture starts with 1,000 BTC = 2,000 ETH, driven by the left field.
+pub fn update_user_focused_amount_only_updates_targeted_side_test() {
+  let target =
+    empty_converter()
+    |> converter.with_amount(Left, "100")
+    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
+  let #(target, _) = converter.update(target, UserClickedCurrencySelector(Left))
+  let #(target, _) =
+    converter.update(target, UserFilteredCurrencies(Left, "bit"))
+  let #(target, _) =
+    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
+
+  let original_left = converter.get_converter_input(target, Left)
+  let original_right = converter.get_converter_input(target, Right)
+  let event = InputEvent(value: "100", selection_start: 3, selection_end: 3)
+  let #(result, _) = converter.update(target, UserFocusedAmount(Left, event))
+
+  let left = converter.get_converter_input(result, Left)
+  assert left.currency_selector == original_left.currency_selector
+  assert amount_input.get_edit_draft(left.amount_input) == Some("100")
+  assert amount_input.get_parsed(left.amount_input)
+    == Some(amount_fixture.amount(100.0))
+  assert converter.get_converter_input(result, Right) == original_right
+}
+
+pub fn update_user_entered_amount_schedules_conversion_test() {
+  let empty_input = InputEvent(value: "", selection_start: 0, selection_end: 0)
+  let #(focused, _) =
+    converter.update(empty_converter(), UserFocusedAmount(Left, empty_input))
+
+  // Input updates the draft and schedules conversion without parsing yet.
+  let edited_input =
+    InputEvent(value: "123", selection_start: 3, selection_end: 3)
+  let #(pending, schedule_effect) =
+    converter.update(focused, UserEnteredAmount(Left, edited_input))
+  let pending_amount = converter.get_converter_input(pending, Left).amount_input
+  assert amount_input.get_edit_draft(pending_amount) == Some("123")
+  assert amount_input.get_parsed(pending_amount) == None
+  let assert [ScheduleAmountCommit(Left, revision)] = schedule_effect
+
+  // The scheduled callback commits the amount using that revision.
+  let #(committed, commit_effect) =
+    converter.update(pending, AmountCommitDue(Left, revision))
+  let committed_amount =
+    converter.get_converter_input(committed, Left).amount_input
+
+  assert amount_input.get_display_text(committed_amount) == "123"
+  assert commit_effect == [AmountCommitted]
+}
+
+/// Creates a converter with 1,000 BTC = 2,000 ETH, driven by the left field.
 fn new_converter() -> Converter {
   let assert Ok(converter) =
     converter.new(
@@ -990,6 +1037,7 @@ fn new_converter() -> Converter {
   converter.with_rate(converter, Some(rate_fixture.rate(2.0)))
 }
 
+/// Creates a converter with 1,000 BTC = 2,000 USD, driven by the left field.
 fn new_mixed_converter() -> Converter {
   let assert Ok(converter) =
     converter.new(
@@ -1062,7 +1110,7 @@ fn assert_rendered_amount(
 ) -> Nil {
   let assert Ok(#(_, input)) =
     string.split_once(
-      element.to_string(converter.view(converter)),
+      element.to_string(converter.view(converter, 0, clipboard.new())),
       "id=\"amount-input-editing-test-" <> side.to_string(side) <> "\"",
     )
   let assert Ok(#(attributes, _)) = string.split_once(input, ">")
@@ -1083,7 +1131,7 @@ fn assert_calculated_display(converter: Converter, side: Side) -> Nil {
 fn assert_conversion_overflow(
   converter: Converter,
   edited_side: Side,
-  rate: positive_float.PositiveFloat,
+  rate: PositiveFloat,
 ) -> Nil {
   let calculated_side = side.opposite_side(edited_side)
   let calculated = amount_input(converter, calculated_side)
@@ -1098,59 +1146,14 @@ fn assert_conversion_overflow(
   assert_rendered_amount(converter, edited_side, "1.0e308")
   assert amount_input.get_parsed(calculated) == None
   assert amount_input.get_entered_text(calculated) == None
-  assert amount_input.get_border_color(calculated) == None
+  assert amount_input.copy_value(calculated) == None
   assert amount_input.get_display_text(calculated) == "amount too large"
   assert_rendered_amount(converter, calculated_side, "amount too large")
 }
 
-pub fn update_user_focused_amount_only_updates_targeted_side_test() {
-  let target =
-    empty_converter()
-    |> converter.with_amount(Left, "100")
-    |> converter.with_rate(Some(rate_fixture.rate(2.0)))
-  let #(target, _) = converter.update(target, UserClickedCurrencySelector(Left))
-  let #(target, _) =
-    converter.update(target, UserFilteredCurrencies(Left, "bit"))
-  let #(target, _) =
-    converter.update(target, UserPressedKeyInCurrencySelector(Left, ArrowDown))
-
-  let original_left = converter.get_converter_input(target, Left)
-  let original_right = converter.get_converter_input(target, Right)
-  let event = InputEvent(value: "100", selection_start: 3, selection_end: 3)
-  let #(result, _) = converter.update(target, UserFocusedAmount(Left, event))
-
-  let left = converter.get_converter_input(result, Left)
-  assert left.currency_selector == original_left.currency_selector
-  assert amount_input.get_edit_draft(left.amount_input) == Some("100")
-  assert amount_input.get_parsed(left.amount_input)
-    == Some(amount_fixture.amount(100.0))
-  assert converter.get_converter_input(result, Right) == original_right
+/// The reset expected for a newly observed rate movement.
+fn movement_reset(target: Converter) -> converter.Effect {
+  converter.ScheduleRateChangeIndicatorReset(
+    converter.get_quote(target).revision,
+  )
 }
-
-// update - UserEnteredAmount
-
-pub fn update_user_entered_amount_schedules_conversion_test() {
-  let empty_input = InputEvent(value: "", selection_start: 0, selection_end: 0)
-  let #(focused, _) =
-    converter.update(empty_converter(), UserFocusedAmount(Left, empty_input))
-
-  // Input updates the draft and schedules conversion without parsing yet.
-  let edited_input =
-    InputEvent(value: "123", selection_start: 3, selection_end: 3)
-  let #(pending, schedule_effect) =
-    converter.update(focused, UserEnteredAmount(Left, edited_input))
-  let pending_amount = converter.get_converter_input(pending, Left).amount_input
-  assert amount_input.get_edit_draft(pending_amount) == Some("123")
-  assert amount_input.get_parsed(pending_amount) == None
-  let assert [ScheduleAmountCommit(Left, revision)] = schedule_effect
-
-  // The scheduled callback commits the amount using that revision.
-  let #(committed, commit_effect) =
-    converter.update(pending, AmountCommitDue(Left, revision))
-  let committed_amount =
-    converter.get_converter_input(committed, Left).amount_input
-
-  assert amount_input.get_display_text(committed_amount) == "123"
-  assert commit_effect == [AmountCommitted]
-}
-// update - UserClickedCurrencySelector

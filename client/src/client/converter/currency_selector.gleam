@@ -1,11 +1,10 @@
 import client/currency/collection.{type CurrencyCollection} as currency_collection
 import client/currency/filtering as currency_filtering
 import client/ui/button_dropdown.{
-  type NavKey, ArrowDown, ArrowUp, Button, ButtonDropdown, Dropdown,
-  DropdownOption, Enter, Flat, Grouped, Other,
+  type NavKey, Button, ButtonDropdown, Dropdown, DropdownOption, Flat, Grouped,
 }
+import client/ui/currency_icon
 import gleam/int
-import gleam/list
 import gleam/option.{type Option, None, Some}
 import lustre/element.{type Element}
 import lustre/element/html
@@ -43,11 +42,14 @@ pub fn new(
     id:,
     show_dropdown: False,
     currency_filter: "",
-    currencies: currency_collection.from_list([]),
+    currencies: currency_filtering.filter(
+      master_currency_list,
+      selected_currency.id,
+      "",
+    ),
     selected_currency:,
     focused_index: None,
   )
-  |> with_filtered_currencies(master_currency_list, "")
 }
 
 /// Toggles the visibility of the dropdown.
@@ -93,19 +95,11 @@ pub fn with_filtered_currencies(
   filter_text: String,
 ) -> CurrencySelector {
   let currencies =
-    master_currency_list
-    |> list.filter(fn(currency) { currency.id != selector.selected_currency.id })
-    |> fn(currencies) {
-      case filter_text {
-        "" -> currency_filtering.get_default_currencies(currencies)
-        _ ->
-          list.filter(currencies, currency_filtering.currency_matches_filter(
-            _,
-            filter_text,
-          ))
-      }
-    }
-    |> currency_collection.from_list
+    currency_filtering.filter(
+      master_currency_list,
+      selector.selected_currency.id,
+      filter_text,
+    )
 
   let filter_changed = filter_text != selector.currency_filter
   let options_changed = currencies != selector.currencies
@@ -155,7 +149,7 @@ pub fn get_focused_index(selector: CurrencySelector) -> Option(Int) {
 /// Returns whether the dropdown contains any options, including default options
 /// when the filter is empty.
 pub fn has_matches(selector: CurrencySelector) -> Bool {
-  !list.is_empty(currency_collection.flatten(selector.currencies))
+  !currency_collection.is_empty(selector.currencies)
 }
 
 /// Moves keyboard focus through the dropdown's options. Arrow keys wrap at
@@ -198,7 +192,10 @@ pub fn view(
       fn(currency, index) {
         DropdownOption(
           key: int.to_string(currency.id),
-          display: html.text(currency.symbol <> " - " <> currency.name),
+          display: html.div([], [
+            currency_icon.view(currency),
+            html.span([], [html.text(currency.symbol <> " - " <> currency.name)]),
+          ]),
           is_focused: Some(index) == selector.focused_index,
           on_click: on_select(currency),
         )
@@ -210,18 +207,15 @@ pub fn view(
     _ -> Grouped
   }
 
-  let on_keydown = fn(key) {
-    on_keydown(case key {
-      "ArrowUp" -> ArrowUp
-      "ArrowDown" -> ArrowDown
-      "Enter" -> Enter
-      _ -> Other
-    })
-  }
-
   ButtonDropdown(
     id: selector.id,
-    button: Button(selector.selected_currency.symbol, on_btn_click),
+    button: Button(
+      element.fragment([
+        currency_icon.view(selector.selected_currency),
+        html.span([], [html.text(selector.selected_currency.symbol)]),
+      ]),
+      on_btn_click,
+    ),
     dropdown: Dropdown(
       filter: selector.currency_filter,
       options: dropdown_options,

@@ -1,4 +1,4 @@
-import client/converter/amount_input.{Increased}
+import client/converter/amount_input
 import client/support/amount_fixture
 import client/ui/auto_resize_input.{type InputEvent, InputEvent, Selection}
 import gleam/list
@@ -15,7 +15,6 @@ pub fn new_creates_empty_input_test() {
   assert amount_input.get_display_text(input) == ""
   assert amount_input.get_parsed(input) == None
   assert amount_input.get_entered_text(input) == None
-  assert amount_input.get_border_color(input) == None
   assert amount_input.get_edit_draft(input) == None
   assert amount_input.get_edit_selection(input) == None
   assert !amount_input.has_pending_edit(input)
@@ -31,7 +30,6 @@ pub fn placeholder_operations_preserve_pending_edit_test() {
   let assert Ok(#(pending, revision)) =
     amount_input.update_draft(focused, event("2.5000"))
   let assert Ok(committed) = amount_input.commit_pending_edit(pending, revision)
-  let committed = amount_input.with_border_color(committed, Some(Increased))
   let assert Ok(#(pending, revision)) =
     amount_input.update_draft(committed, InputEvent("12,345.600", 4, 7))
   let selection = Some(Selection("12345.600", 3, 6, revision))
@@ -44,17 +42,15 @@ pub fn placeholder_operations_preserve_pending_edit_test() {
   let overflowed = amount_input.with_conversion_overflow(pending)
 
   assert amount_input.get_display_text(cleared) == ""
-  assert amount_input.get_border_color(cleared) == Some(Increased)
   assert amount_input.get_display_text(untracked) == "price not tracked"
-  assert amount_input.get_border_color(untracked) == None
   assert amount_input.get_display_text(overflowed) == "amount too large"
-  assert amount_input.get_border_color(overflowed) == None
 
   list.each([cleared, untracked, overflowed], fn(input) {
     assert amount_input.get_parsed(input) == None
     assert amount_input.get_entered_text(input) == None
     assert amount_input.get_edit_draft(input) == Some("12345.600")
     assert amount_input.get_edit_selection(input) == selection
+    assert amount_input.copy_value(input) == Some("12345.600")
     assert amount_input.has_pending_edit(input)
     assert result.is_ok(amount_input.commit_pending_edit(input, revision))
   })
@@ -170,4 +166,26 @@ pub fn finishing_untouched_edit_preserves_stored_value_test() {
 fn event(text: String) -> InputEvent {
   let offset = string.length(text)
   InputEvent(text, offset, offset)
+}
+
+pub fn copy_uses_visible_precision_and_rejects_non_numeric_text_test() {
+  let empty = amount_input.new()
+  let calculated =
+    amount_input.with_parsed_amount(
+      empty,
+      bitcoin,
+      amount_fixture.amount(12_345.678912),
+    )
+  assert amount_input.copy_value(calculated) == Some("12345.6789")
+  list.each(
+    [
+      empty,
+      amount_input.with_untracked_price(empty),
+      amount_input.with_conversion_overflow(empty),
+      amount_input.with_amount(empty, bitcoin, "oops"),
+    ],
+    fn(input) {
+      assert amount_input.copy_value(input) == None
+    },
+  )
 }

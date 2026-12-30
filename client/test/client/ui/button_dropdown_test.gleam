@@ -2,6 +2,7 @@ import client/ui/button_dropdown.{ArrowDown, ArrowUp, Enter, Other}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import lustre/dev/query
 import lustre/effect.{type Effect}
 import lustre/element
 import lustre/element/html
@@ -121,7 +122,7 @@ pub fn rendered_dropdown_marks_only_the_focused_option_test() {
     let dropdown =
       button_dropdown.ButtonDropdown(
         id: "picker",
-        button: button_dropdown.Button("Select", Nil),
+        button: button_dropdown.Button(html.text("Select"), Nil),
         dropdown: button_dropdown.Dropdown(
           filter: "",
           options: [
@@ -139,17 +140,11 @@ pub fn rendered_dropdown_marks_only_the_focused_option_test() {
         show_dropdown: True,
       )
 
-    let rendered =
-      dropdown
-      |> button_dropdown.view
-      |> element.to_string
-
-    assert string.contains(rendered, "class=\"dd-dropdown ")
-    assert list.length(string.split(rendered, "dd-option-focused")) == 2
-    assert string.contains(
-      rendered,
-      "dd-option-focused bg-base-content text-secondary-content\">Two",
-    )
+    let view = button_dropdown.view(dropdown)
+    assert string.contains(element.to_string(view), "dd-dropdown")
+    let assert [focused] =
+      query.find_all(view, query.element(query.class("dd-option-focused")))
+    assert query.matches(focused, query.text("Two"))
   })
 }
 
@@ -160,3 +155,16 @@ fn run_before_paint(
   effect: Effect(Nil),
   matches: List(#(String, String)),
 ) -> List(#(String, String))
+
+/// Without a visual viewport the dropdown fits against window.innerHeight.
+pub fn dropdown_fit_boundaries_test() {
+  let focus = button_dropdown.focus_filter("picker")
+  assert fit_menu(focus, 400, 328) == #(False, "320px")
+  assert fit_menu(focus, 400, 327) == #(True, "320px")
+  assert fit_menu(focus, 200, 200) == #(False, "192px")
+  assert fit_menu(focus, 70, 50) == #(True, "96px")
+  assert fit_menu(focus, 30, 120) == #(False, "112px")
+}
+
+@external(javascript, "./button_dropdown_test_ffi.mjs", "fitMenu")
+fn fit_menu(effect: Effect(Nil), above: Int, below: Int) -> #(Bool, String)

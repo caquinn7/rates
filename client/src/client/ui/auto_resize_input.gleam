@@ -3,6 +3,7 @@ import client/browser/element as browser_element
 import gleam/dynamic/decode.{type Decoder}
 import gleam/int
 import gleam/option.{type Option, None, Some}
+import gleam/string
 import lustre/attribute
 import lustre/effect.{type Effect}
 import lustre/element.{type Element}
@@ -16,12 +17,10 @@ pub type AutoResizeInput(msg) {
     id: String,
     /// Controlled input value.
     value: String,
-    /// Minimum width in pixels.
-    min_width: Int,
+    /// Accessible currency and amount label.
+    label: String,
     /// Whether editing is disabled.
     disabled: Bool,
-    /// CSS variable for the rate-change animation, if present.
-    border_color: Option(String),
     /// Selection to restore after rendering, if requested.
     selection: Option(Selection),
     /// Handler for focus events.
@@ -96,26 +95,15 @@ pub fn restore_selection(id: String, selection: Selection) -> Effect(msg) {
 pub fn view(input: AutoResizeInput(msg)) -> Element(msg) {
   html.input([
     attribute.id(input.id),
-    attribute.class(
-      "auto-resize-input px-3 py-3 border-2 rounded-l-lg focus:outline-none font-light text-3xl text-center",
-    ),
-    attribute.styles([
-      #("font-family", "var(--font-mono)"),
-      #("--auto-resize-input-min-width", int.to_string(input.min_width) <> "px"),
-    ]),
+    attribute.class("auto-resize-input"),
+    attribute.attribute("aria-label", input.label),
+    attribute.attribute("inputmode", "decimal"),
+    attribute.style("--digits", int.to_string(string.length(input.value) + 1)),
     attribute.value(input.value),
     attribute.disabled(input.disabled),
     case input.disabled {
       True -> attribute.class("opacity-75")
       False -> attribute.none()
-    },
-    case input.border_color {
-      Some(_) -> attribute.class("animate-glow")
-      None -> attribute.none()
-    },
-    case input.border_color {
-      Some(color) -> attribute.style("--glow-color", "var(" <> color <> ")")
-      None -> attribute.none()
     },
     case input.selection {
       Some(selection) ->

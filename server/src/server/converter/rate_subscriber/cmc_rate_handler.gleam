@@ -35,8 +35,8 @@ pub type RateRequestError {
 /// the target currency using `request_conversion`.
 ///
 /// Both currency IDs must be positive. Validation happens before requesting.
-/// A successful response uses the requested quote's `last_updated` timestamp in
-/// Unix milliseconds. A null quote price is preserved as `rate: None`.
+/// The response timestamp is the later of the source and requested destination
+/// market updates, in Unix milliseconds. A null quote price is preserved as `rate: None`.
 ///
 /// An unhandled API error or missing target quote returns `UnexpectedResponse`.
 /// Validation, request, decoding, and other response failures are represented by
@@ -91,7 +91,7 @@ fn map_cmc_response(
         to: rate_request.to,
         rate: quote_item.price,
         source: CoinMarketCap,
-        timestamp: quote_item.last_updated,
+        timestamp: int.max(conversion.last_updated, quote_item.last_updated),
       ))
     }
 

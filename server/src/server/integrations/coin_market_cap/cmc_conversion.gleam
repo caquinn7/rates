@@ -15,6 +15,8 @@ pub type CmcConversion {
     name: String,
     /// Positive amount in units of the source currency.
     amount: PositiveFloat,
+    /// When the source currency’s market value was recorded, in Unix milliseconds.
+    last_updated: Int,
     /// Conversion quotes keyed by the target currencies' CoinMarketCap IDs as strings.
     quote: Dict(String, QuoteItem),
   )
@@ -25,7 +27,7 @@ pub type QuoteItem {
   QuoteItem(
     /// The converted amount in target currency units, or `None` if unavailable.
     price: Option(PositiveFloat),
-    /// The quote's last update time in Unix milliseconds.
+    /// When the destination currency’s market value was recorded, in Unix milliseconds.
     last_updated: Int,
   )
 }
@@ -35,11 +37,19 @@ pub fn decoder() -> Decoder(CmcConversion) {
   use symbol <- decode.field("symbol", decode.string)
   use name <- decode.field("name", decode.string)
   use amount <- decode.field("amount", positive_float.decoder())
+  use last_updated <- decode.field("last_updated", time.rfc3339_ms_decoder())
   use quote <- decode.field(
     "quote",
     decode.dict(decode.string, quote_item_decoder()),
   )
-  decode.success(CmcConversion(id:, symbol:, name:, amount:, quote:))
+  decode.success(CmcConversion(
+    id:,
+    symbol:,
+    name:,
+    amount:,
+    last_updated:,
+    quote:,
+  ))
 }
 
 fn quote_item_decoder() -> Decoder(QuoteItem) {

@@ -265,3 +265,26 @@ pub fn compare_currencies_non_usd_fiats_ordered_by_name_lexically_test() {
   let fiat2 = Fiat(..fiat1, name: "A")
   assert Gt == collection.compare_currencies(fiat1, fiat2)
 }
+
+pub fn is_empty_checks_both_groups_test() {
+  assert collection.is_empty(collection.from_list([]))
+  assert !collection.is_empty(
+    collection.from_list([Crypto(1, "Bitcoin", "BTC", None)]),
+  )
+  assert !collection.is_empty(
+    collection.from_list([Fiat(2781, "US Dollar", "USD", "$")]),
+  )
+}
+
+pub fn take_cryptos_preserves_all_fiats_test() {
+  let btc = Crypto(1, "Bitcoin", "BTC", Some(1))
+  let eth = Crypto(2, "Ethereum", "ETH", Some(2))
+  let usd = Fiat(2781, "US Dollar", "USD", "$")
+  let eur = Fiat(2782, "Euro", "EUR", "€")
+  let currencies = collection.from_list([eur, eth, usd, btc])
+
+  assert collection.flatten(collection.take_cryptos(currencies, 1))
+    == [btc, usd, eur]
+  assert collection.flatten(collection.take_cryptos(currencies, 0))
+    == [usd, eur]
+}

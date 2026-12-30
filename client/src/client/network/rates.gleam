@@ -166,14 +166,10 @@ pub fn subscribe_to_rate(
   subscription_id: SubscriptionId,
   rate_request: RateRequest,
 ) -> Effect(a) {
-  case connection.socket {
-    Some(socket) ->
-      [SubscriptionRequest(subscription_id, rate_request)]
-      |> Subscribe
-      |> send(socket, _)
-
-    None -> effect.none()
-  }
+  send(
+    connection,
+    Subscribe([SubscriptionRequest(subscription_id, rate_request)]),
+  )
 }
 
 /// Send an unsubscription if the connection is open.
@@ -181,19 +177,16 @@ pub fn unsubscribe_from_rate(
   connection: Connection,
   subscription_id: SubscriptionId,
 ) -> Effect(a) {
-  case connection.socket {
-    Some(socket) ->
-      subscription_id
-      |> Unsubscribe
-      |> send(socket, _)
-
-    None -> effect.none()
-  }
+  send(connection, Unsubscribe(subscription_id))
 }
 
-fn send(socket: WebSocket, request: WebsocketRequest) -> Effect(a) {
-  request
-  |> websocket_request.encode
-  |> json.to_string
-  |> websocket.send(socket, _)
+fn send(connection: Connection, request: WebsocketRequest) -> Effect(a) {
+  case connection.socket {
+    Some(socket) ->
+      request
+      |> websocket_request.encode
+      |> json.to_string
+      |> websocket.send(socket, _)
+    None -> effect.none()
+  }
 }

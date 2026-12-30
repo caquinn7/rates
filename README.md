@@ -9,10 +9,11 @@ Check it out at [rates.fly.dev](https://rates.fly.dev/?state=v1%3A1-2781%3B1027-
 
 ## Features
 
-- **Multiple converters** let you track several currency pairs on one page.
+- **Inline conversion** lets you edit either amount in a pair to calculate the other. Add more pairs to compare currencies on the same page.
 - **Rate updates** use Kraken prices when available and fall back to CoinMarketCap.
-- **Shareable URLs** save your currency pairs and amounts in the `state` query parameter.
-- **Light and dark themes** can be switched from the page header.
+- **Unit rates** show the quote source and age when available. Arrows indicate whether the rate rose or fell. Select the rate to invert it without changing the amounts.
+- **Copy and share** individual amounts with their copy buttons. **Copy link** saves each currency pair and its left-side amount in the URL’s `state` query parameter. When you open the link, the converter recalculates each right-side amount using the current rate.
+- **Theme preferences** in the header follow your system appearance by default. Choose Light or Dark to remember an override in this browser, or System to follow your device again.
 - **Market feed** (currently feature-toggled) streams a shared catalog of the top 100 cryptocurrencies with available USD quotes.
 
 ## Local development
@@ -34,7 +35,7 @@ them in your shell.
 | `SECRET_KEY_BASE` | Required | Secret used by Wisp's HTTP handler. |
 | `COIN_MARKET_CAP_API_KEY` | Required | API key for the startup catalog, symbol lookups, fallback conversions, and market feed listings. |
 | `CRYPTO_LIMIT` | `100` | Maximum results requested per CoinMarketCap cryptocurrency map lookup, including startup and symbol searches. |
-| `SUPPORTED_FIAT_SYMBOLS` | `USD` | Comma-separated fiat symbols to include in the catalog. |
+| `SUPPORTED_FIAT_SYMBOLS` | `USD` | Comma-separated fiat symbols to include in the catalog. Include `USD` (for example, `USD,EUR,GBP`) because the client requires both BTC and USD to start. |
 | `LOG_LEVEL` | `info` | Minimum log level. Values are `error`, `warn`, `info`, and `debug`. |
 | `CLIENT_LOG_LEVEL` | `warning` | Minimum browser console log level. Values are `debug`, `info`, `warning` (or `warn`), `error`, and `off`. Unrecognized values use `warning`. |
 | `MARKET_FEED_ENABLED` | `false` | Set to `true` to start the shared USD catalog and serve `/ws/market`. |
