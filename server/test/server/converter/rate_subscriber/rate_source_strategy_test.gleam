@@ -252,6 +252,7 @@ pub fn execute_strategy_falls_back_to_cmc_when_kraken_price_not_found_test() {
         "BTC",
         "Bitcoin",
         rate_fixture.rate(1.0),
+        150,
         dict.from_list([#("2781", QuoteItem(Some(expected_price), 1000))]),
       ),
     ))
@@ -293,6 +294,7 @@ pub fn execute_strategy_returns_cmc_response_when_successful_test() {
         "BTC",
         "Bitcoin",
         rate_fixture.rate(1.0),
+        150,
         dict.from_list([#("2781", QuoteItem(Some(expected_price), 1000))]),
       ),
     ))

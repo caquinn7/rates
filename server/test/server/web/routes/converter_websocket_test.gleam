@@ -412,13 +412,14 @@ pub fn resubscribing_with_same_id_drops_in_flight_result_from_old_subscriber_tes
       "BTC",
       "Bitcoin",
       rate_fixture.rate(1.0),
+      150,
       dict.from_list([#(int.to_string(usd_id), QuoteItem(price, 123))]),
     )
   process.send(release_new, Ok(CmcApiSuccess(CmcStatus(0, None), conversion)))
   assert receive_response(replies)
     == SubscriptionUpdate(
       subscription_id.from_string_unsafe("bitcoin"),
-      RateResponse(bitcoin_id, usd_id, price, CoinMarketCap, 123),
+      RateResponse(bitcoin_id, usd_id, price, CoinMarketCap, 150),
     )
   // A follow-up frame confirms no delayed reply from the old subscriber follows.
   websocket_fixture.send(browser, "not JSON")

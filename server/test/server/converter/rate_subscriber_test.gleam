@@ -222,6 +222,7 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
             "BTC",
             "Bitcoin",
             rate_fixture.rate(1.0),
+            150,
             dict.insert(
               dict.new(),
               "2781",
@@ -254,7 +255,7 @@ pub fn subscribe_uses_cmc_directly_when_kraken_symbol_does_not_exist_test() {
   assert rate_response.to == 2781
   assert rate_response.rate == Some(expected_price)
   assert rate_response.source == CoinMarketCap
-  assert rate_response.timestamp == 100
+  assert rate_response.timestamp == 150
   assert process.receive(logs, 0) == Error(Nil)
 }
 
@@ -290,6 +291,7 @@ pub fn subscribe_falls_back_to_cmc_when_price_not_found_test() {
             "BTC",
             "Bitcoin",
             rate_fixture.rate(1.0),
+            50,
             dict.insert(
               dict.new(),
               "2781",
@@ -469,6 +471,7 @@ pub fn overflowing_kraken_reciprocal_falls_back_and_keeps_refreshing_test() {
                 "USD",
                 "United States Dollar",
                 rate_fixture.rate(1.0),
+                50,
                 dict.from_list([#("1", QuoteItem(Some(cmc_price), 200))]),
               ),
             ))
@@ -591,6 +594,7 @@ fn assert_cmc_fallback_and_recovery(
             "BTC",
             "Bitcoin",
             rate_fixture.rate(1.0),
+            50,
             dict.insert(dict.new(), "2781", QuoteItem(Some(cmc_price), 100)),
           ),
         ))
@@ -1025,6 +1029,7 @@ pub fn scheduled_update_downgrades_from_kraken_to_cmc_test() {
             "BTC",
             "Bitcoin",
             rate_fixture.rate(1.0),
+            50,
             dict.insert(
               dict.new(),
               "2781",
@@ -1160,6 +1165,7 @@ fn new_refresh_test(source: RateSource) -> RefreshTest {
             "BTC",
             "Bitcoin",
             rate_fixture.rate(1.0),
+            50,
             dict.insert(dict.new(), "2781", QuoteItem(Some(price), 100)),
           ),
         ))

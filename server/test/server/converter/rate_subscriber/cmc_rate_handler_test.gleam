@@ -93,6 +93,7 @@ pub fn get_rate_returns_rate_test() {
         "BTC",
         "Bitcoin",
         rate_fixture.rate(1.0),
+        150,
         dict.from_list([
           #("2781", QuoteItem(Some(expected_rate), 1_794_145_983_000)),
         ]),
@@ -123,6 +124,7 @@ pub fn get_rate_returns_rate_when_rate_is_none_test() {
         "BTC",
         "Bitcoin",
         rate_fixture.rate(1.0),
+        150,
         dict.from_list([#("2781", QuoteItem(None, 1_794_145_983_000))]),
       ),
     ))
@@ -142,7 +144,7 @@ pub fn get_rate_rejects_a_missing_requested_quote_test() {
     let expected_response =
       CmcApiSuccess(
         CmcStatus(0, None),
-        CmcConversion(1, "BTC", "Bitcoin", rate_fixture.rate(1.0), quotes),
+        CmcConversion(1, "BTC", "Bitcoin", rate_fixture.rate(1.0), 150, quotes),
       )
     let request_conversion = fn(_) { Ok(expected_response) }
 
@@ -154,9 +156,33 @@ pub fn get_rate_rejects_a_missing_requested_quote_test() {
   })
 }
 
-pub fn get_rate_uses_the_requested_quotes_provider_time_test() {
+pub fn get_rate_uses_the_later_of_source_and_requested_destination_times_test() {
   let payload =
-    "{\"data\":{\"id\":39064,\"symbol\":\"NIGHT\",\"name\":\"Midnight\",\"amount\":1,\"quote\":{\"2781\":{\"price\":0.03994248803552823,\"last_updated\":\"2026-11-08T13:53:03.000Z\"},\"2\":{\"price\":2.0,\"last_updated\":\"2026-11-08T13:50:00Z\"}},\"last_updated\":\"2026-11-08T13:54:18.221Z\"},\"status\":{\"timestamp\":\"2026-11-08T13:54:26.139Z\",\"error_code\":0,\"error_message\":null}}"
+    "{
+      \"data\": {
+        \"id\": 39064,
+        \"symbol\": \"NIGHT\",
+        \"name\": \"Midnight\",
+        \"amount\": 1,
+        \"quote\": {
+          \"2781\": {
+            \"price\": 0.03994248803552823,
+            \"last_updated\": \"2026-11-08T13:53:03.000Z\"
+          },
+          \"2\": {
+            \"price\": 2.0,
+            \"last_updated\": \"2026-11-08T13:50:00Z\"
+          }
+        },
+        \"last_updated\": \"2026-11-08T13:52:18.221Z\"
+      },
+      \"status\": {
+        \"timestamp\": \"2026-11-08T13:54:26.139Z\",
+        \"error_code\": 0,
+        \"error_message\": null
+      }
+    }"
+
   let request_conversion = fn(_) { decode_conversion_response(payload) }
 
   let assert Ok(rate) =
@@ -172,12 +198,30 @@ pub fn get_rate_uses_the_requested_quotes_provider_time_test() {
 
   let assert Ok(other_rate) =
     cmc_rate_handler.get_rate(RateRequest(39_064, 2), request_conversion)
-  assert other_rate.timestamp == 1_794_145_800_000
+  assert other_rate.timestamp == 1_794_145_938_221
 }
 
 pub fn get_rate_propagates_invalid_quote_timestamp_decoding_errors_test() {
   let payload =
-    "{\"status\":{\"error_code\":0},\"data\":{\"id\":1,\"symbol\":\"BTC\",\"name\":\"Bitcoin\",\"amount\":1,\"quote\":{\"2781\":{\"price\":100,\"last_updated\":\"invalid\"}}}}"
+    "{
+      \"status\": {
+        \"error_code\": 0
+      },
+      \"data\": {
+        \"id\": 1,
+        \"symbol\": \"BTC\",
+        \"name\": \"Bitcoin\",
+        \"amount\": 1,
+        \"last_updated\": \"1970-01-01T00:00:00.150Z\",
+        \"quote\": {
+          \"2781\": {
+            \"price\": 100,
+            \"last_updated\": \"invalid\"
+          }
+        }
+      }
+    }"
+
   let request_conversion = fn(_) { decode_conversion_response(payload) }
   let assert Error(RequestFailed(JsonDecodeError(json.UnableToDecode([error, ..])))) =
     cmc_rate_handler.get_rate(RateRequest(1, 2781), request_conversion)
