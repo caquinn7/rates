@@ -119,9 +119,10 @@ pub fn view(currency: Currency) -> Element(msg) {
   ]
 
   case currency {
-    Fiat(sign:, ..) ->
+    Fiat(symbol:, sign:, ..) ->
       html.span(
         [
+          attribute.attribute("data-fiat", symbol),
           attribute.attribute("data-sign", sign),
           attribute.style("--sign-length", case string.length(sign) {
             0 | 1 -> "1"

@@ -126,7 +126,7 @@
   height: 17px;
 }
 
-#theme-menu svg + svg {
+#theme-menu svg+svg {
   margin-left: auto;
 }
 
@@ -281,6 +281,31 @@
   overflow: hidden;
   border-radius: 50%;
   background-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.currency-icon[data-fiat="USD"] {
+  background-color: #168458;
+  color: white;
+}
+
+.currency-icon[data-fiat="EUR"] {
+  background-color: #3766cc;
+  color: white;
+}
+
+.currency-icon[data-fiat="JPY"] {
+  background-color: #cc394f;
+  color: white;
+}
+
+.currency-icon[data-fiat="GBP"] {
+  background-color: #8051bd;
+  color: white;
+}
+
+.currency-icon[data-fiat="INR"] {
+  background-color: #c36412;
+  color: white;
 }
 
 .currency-icon[data-sign]::before {
