@@ -14,7 +14,7 @@ import gleam/list
 import gleam/option.{Some}
 import shared/client_log_level.{Off}
 import shared/converter_state.{ConverterState}
-import shared/converter_url.{ClientState}
+import shared/converter_url
 import shared/currency.{Crypto, Fiat}
 import shared/page_data.{type PageData, PageData}
 import shared/rates/rate_request.{RateRequest}
@@ -41,7 +41,7 @@ pub fn document_clicks() -> Promise(Nil) {
   assert browser_fixture.url_write_count() == 1
   assert list.length(browser_fixture.sent_messages()) == 2
   assert converter_url.decode(browser_fixture.encoded_state())
-    == Ok(ClientState(initial_data().converters))
+    == Ok(initial_data().converters)
   let before = baseline()
 
   use _ <- promise.await(click_and_render(button(first_left)))
@@ -356,8 +356,7 @@ fn assert_selection(
   assert dom_fixture.visible_selectors() == []
   assert selections() == symbols
   assert browser_fixture.url_write_count() == before.writes + 1
-  assert converter_url.decode(browser_fixture.encoded_state())
-    == Ok(ClientState(states))
+  assert converter_url.decode(browser_fixture.encoded_state()) == Ok(states)
   let sent = browser_fixture.sent_messages()
   assert list.take(sent, list.length(before.sent)) == before.sent
   let assert [request] = list.drop(sent, list.length(before.sent))

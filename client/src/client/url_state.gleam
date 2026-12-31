@@ -4,30 +4,25 @@ import client/converter.{type Converter}
 import client/converter/side.{Left, Right}
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import shared/converter_state.{ConverterState}
-import shared/converter_url.{type ClientState, ClientState}
+import shared/converter_state.{type ConverterState, ConverterState}
+import shared/converter_url
 import shared/numbers/non_negative_float
 
 /// Converts the displayed converters to the state stored in the URL.
 /// An unparseable left amount defaults to 1.0.
-pub fn from_converters(converters: List(Converter)) -> ClientState {
-  let converter_states =
-    converters
-    |> list.map(fn(converter) {
-      let amount =
-        converter
-        |> converter.get_parsed_amount(Left)
-        |> option.map(non_negative_float.unwrap)
-        |> option.unwrap(1.0)
-
-      ConverterState(
-        converter.get_selected_currency_id(converter, Left),
-        converter.get_selected_currency_id(converter, Right),
-        amount,
-      )
-    })
-
-  ClientState(converters: converter_states)
+pub fn from_converters(converters: List(Converter)) -> List(ConverterState) {
+  list.map(converters, fn(converter) {
+    let amount =
+      converter
+      |> converter.get_parsed_amount(Left)
+      |> option.map(non_negative_float.unwrap)
+      |> option.unwrap(1.0)
+    ConverterState(
+      converter.get_selected_currency_id(converter, Left),
+      converter.get_selected_currency_id(converter, Right),
+      amount,
+    )
+  })
 }
 
 /// Replaces the URL state unless a parsed right-side amount is waiting for

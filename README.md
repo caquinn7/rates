@@ -1,7 +1,7 @@
 # rates 💹
 
 A cryptocurrency and fiat currency converter with periodic WebSocket quotes, built with [Gleam](https://gleam.run/).
-Check it out at [rates.fly.dev](https://rates.fly.dev/?state=v1%3A1-2781%3B1027-2781%3B2010-2781).
+Check it out at [rates.fly.dev](https://rates.fly.dev/?state=v2_1-2781*1027-2781*2010-2781).
 
 ![Gleam](https://img.shields.io/badge/gleam-%23ffaff3.svg?style=flat&logo=gleam&logoColor=black)
 ![Erlang](https://img.shields.io/badge/Erlang-white.svg?style=flat&logo=erlang&logoColor=a90533)

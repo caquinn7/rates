@@ -5,30 +5,17 @@ import gleam/list
 import gleam/result
 import gleam/string
 import shared/converter_state.{type ConverterState, ConverterState}
+import shared/numbers/non_negative_float
 
-/// Converter configuration saved in the URL for restoring the page.
-pub type ClientState {
-  ClientState(
-    /// Converters in display order. Duplicate currency pairs are allowed.
-    converters: List(ConverterState),
-  )
+/// Encodes the ordered converters for the URL's `state` parameter.
+/// For example, `v2_1-2781_0.5*2-2781` stores two converters.
+/// Duplicate pairs are preserved. An empty list encodes as `v2_`.
+pub fn encode(converters: List(ConverterState)) -> String {
+  let entries = list.map(converters, encode_converter_state)
+  "v2_" <> string.join(entries, "*")
 }
 
-/// Encodes client state for the URL's `state` parameter, including the `v1:` prefix.
-/// Converter entries are separated by `;`; an empty state encodes as `"v1:"`.
-pub fn encode(state: ClientState) -> String {
-  "v1:" <> encode_converter_states(state.converters)
-}
-
-/// Encodes converters as `;`-separated entries without a version prefix.
-/// Preserves list order and duplicate pairs. An empty list encodes as `""`.
-fn encode_converter_states(converter_states: List(ConverterState)) -> String {
-  converter_states
-  |> list.map(encode_converter_state)
-  |> string.join(";")
-}
-
-/// Encodes a converter as `from-to` or `from-to-amount`.
+/// Encodes a converter as `from-to` or `from-to_amount`.
 ///
 /// Omits amounts of `1.0` and negative amounts; omitted amounts decode as `1.0`.
 /// Whole-number amounts below `1.0e21` use integer notation; others use
@@ -54,13 +41,13 @@ pub fn encode_converter_state(converter_state: ConverterState) -> String {
   let converter_str = int.to_string(from) <> "-" <> int.to_string(to)
   case amount_str {
     "" -> converter_str
-    _ -> converter_str <> "-" <> amount_str
+    _ -> converter_str <> "_" <> amount_str
   }
 }
 
 /// Failures when decoding the compact URL representation of client state.
 pub type DecodeError {
-  /// The input has no `:` separator, or the version prefix before it is empty.
+  /// The version prefix or its separator is missing.
   VersionMissing
 
   /// The version prefix is unsupported. Carries the unrecognized prefix.
@@ -69,107 +56,73 @@ pub type DecodeError {
   /// A source or target currency ID cannot be parsed as an integer.
   InvalidCurrencyId
 
-  /// An explicit amount cannot be parsed as a floating-point number or integer.
+  /// An explicit amount is not a finite, non-negative number.
   InvalidAmount
 
   /// A converter entry is missing a currency ID or has malformed separators.
   UnexpectedInput
 }
 
-/// Decodes a versioned URL state into converter configurations.
-/// Requires the `v1:` prefix; `"v1:"` decodes to an empty converter list.
-/// Fails if the version or any converter entry is invalid.
-pub fn decode(encoded: String) -> Result(ClientState, DecodeError) {
-  use content <- result.try(decode_version(encoded))
-  use converters <- result.try(decode_converter_states(content))
-  Ok(ClientState(converters:))
-}
+/// Decodes current links and legacy `v1:from-to-amount;...` links.
+/// Any invalid entry causes the entire list to fail decoding.
+pub fn decode(encoded: String) -> Result(List(ConverterState), DecodeError) {
+  case encoded {
+    "v2_" | "v1:" -> Ok([])
 
-/// Validates the version prefix and returns the unparsed content after `v1:`.
-///
-/// Returns `VersionMissing` if the prefix is empty or no `:` separator exists,
-/// and `InvalidVersion` for other prefixes.
-fn decode_version(encoded: String) -> Result(String, DecodeError) {
-  use #(prefix, content) <- result.try(
-    encoded
-    |> string.split_once(":")
-    |> result.replace_error(VersionMissing),
-  )
+    "v2_" <> entries ->
+      entries
+      |> string.split("*")
+      |> list.try_map(decode_converter_state)
 
-  case prefix {
-    "" -> Error(VersionMissing)
-    "v1" -> Ok(content)
-    _ -> Error(InvalidVersion(prefix))
+    "v1:" <> entries ->
+      entries
+      |> string.split(";")
+      |> list.try_map(decode_entry(_, "-"))
+
+    _ ->
+      case string.split_once(string.replace(encoded, ":", "_"), "_") {
+        Error(_) | Ok(#("", _)) -> Error(VersionMissing)
+        Ok(#(version, _)) -> Error(InvalidVersion(version))
+      }
   }
 }
 
-/// Decodes a `;`-separated converter list without a version prefix.
-/// An empty string produces `Ok([])`. Preserves order and duplicate pairs;
-/// any invalid entry causes the whole list to fail decoding.
-fn decode_converter_states(
-  encoded: String,
-) -> Result(List(ConverterState), DecodeError) {
-  case string.split(encoded, ";") {
-    [""] -> Ok([])
-    parts ->
-      parts
-      |> list.map(decode_converter_state)
-      |> result.all
-  }
-}
-
-/// Decodes `from-to` or `from-to-amount` into a converter state.
-///
-/// Currency IDs must parse as integers. An omitted or empty amount defaults
-/// to `1.0`; explicit amounts accept integer or float notation, including
-/// scientific notation such as `"1.0e-8"`.
-///
-/// Returns `UnexpectedInput` for missing IDs or malformed separators,
-/// `InvalidCurrencyId` for non-integer IDs, or `InvalidAmount` for amounts
-/// that cannot be parsed.
+/// Decodes a v2 entry. An omitted amount defaults to one.
 pub fn decode_converter_state(
   encoded: String,
 ) -> Result(ConverterState, DecodeError) {
-  // Split only the field separators: the amount may contain an exponent sign.
+  decode_entry(encoded, "_")
+}
+
+/// Split only the first two separators to preserve signed exponents.
+fn decode_entry(
+  encoded: String,
+  amount_separator: String,
+) -> Result(ConverterState, DecodeError) {
   use #(from, rest) <- result.try(
     encoded
     |> string.split_once("-")
     |> result.replace_error(UnexpectedInput),
   )
-  let #(to, amount) =
-    rest
-    |> string.split_once("-")
-    |> result.unwrap(#(rest, ""))
-
-  use <- bool.guard(from == "" || to == "", Error(UnexpectedInput))
+  let #(to, amount) = case string.split_once(rest, amount_separator) {
+    Error(_) -> #(rest, Ok(1.0))
+    // Only v1 allows an empty amount after an explicit separator.
+    Ok(#(to, "")) if amount_separator == "-" -> #(to, Ok(1.0))
+    Ok(#(to, value)) -> #(
+      to,
+      value
+        |> non_negative_float.parse
+        |> result.map(non_negative_float.unwrap),
+    )
+  }
+  use <- bool.guard(
+    from == "" || to == "" || string.starts_with(to, "-"),
+    Error(UnexpectedInput),
+  )
   use from <- result.try(parse_currency_id(from))
   use to <- result.try(parse_currency_id(to))
-  use amount <- result.try(case amount {
-    "" -> Ok(1.0)
-    _ -> parse_amount(amount)
-  })
-
+  use amount <- result.try(result.replace_error(amount, InvalidAmount))
   Ok(ConverterState(from, to, amount))
-}
-
-fn parse_amount(str: String) -> Result(Float, DecodeError) {
-  // A remaining hyphen must be an exponent sign, not another field separator.
-  let valid_hyphen = case string.split_once(str, "-") {
-    Ok(#(before, after)) ->
-      string.ends_with(string.lowercase(before), "e")
-      && !string.contains(after, "-")
-    Error(_) -> True
-  }
-  use <- bool.guard(!valid_hyphen, Error(UnexpectedInput))
-
-  str
-  |> float.parse
-  |> result.lazy_or(fn() {
-    str
-    |> int.parse
-    |> result.map(int.to_float)
-  })
-  |> result.replace_error(InvalidAmount)
 }
 
 fn parse_currency_id(str: String) -> Result(Int, DecodeError) {

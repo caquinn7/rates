@@ -2,7 +2,6 @@ import gleam/http
 import gleam/http/request
 import gleam/http/response
 import gleam/list
-import gleam/option
 import gleam/result
 import mist
 import server/currencies/currency_repository.{type CurrencyRepository}
@@ -81,14 +80,18 @@ fn route_http_request(
   case wisp.path_segments(req) {
     [] -> {
       use <- wisp.require_method(req, http.Get)
-      let state =
+      let saved_converters =
         req
         |> wisp.get_query
         |> list.key_find("state")
         |> result.unwrap("")
         |> converter_url.decode
-        |> option.from_result
-      home.get(currency_repository.get_all(), state, client_log_level)
+        |> result.unwrap([])
+      home.get(
+        currency_repository.get_all(),
+        saved_converters,
+        client_log_level,
+      )
     }
 
     ["api", "currencies"] -> {
