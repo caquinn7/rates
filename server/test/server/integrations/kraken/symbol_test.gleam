@@ -57,6 +57,19 @@ pub fn new_uses_verified_kraken_code_when_provider_tickers_differ_test() {
   assert "LIGHTER/USD" == kraken_symbol.to_string(symbol)
 }
 
+pub fn new_resolves_supported_fiat_pairs_and_leaves_cny_unmapped_test() {
+  let pairs = set.from_list(["BTC/CAD", "BTC/AUD", "BTC/CHF"])
+  let exists = set.contains(pairs, _)
+
+  let assert Ok(cad) = kraken_symbol.new(#(1, 2784), exists)
+  let assert Ok(aud) = kraken_symbol.new(#(1, 2782), exists)
+  let assert Ok(chf) = kraken_symbol.new(#(1, 2785), exists)
+  assert kraken_symbol.to_string(cad) == "BTC/CAD"
+  assert kraken_symbol.to_string(aud) == "BTC/AUD"
+  assert kraken_symbol.to_string(chf) == "BTC/CHF"
+  assert kraken_symbol.new(#(1, 2787), fn(_) { True }) == Error(Nil)
+}
+
 pub fn new_returns_error_when_neither_symbol_exists_test() {
   assert Error(Nil) == kraken_symbol.new(#(1, 2781), fn(_) { False })
 }

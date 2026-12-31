@@ -220,10 +220,10 @@ pub fn currency_selection() -> Promise(Nil) {
   assert_selection(
     before,
     ["ETH", "USD", "ETH", "CAD"],
-    [ConverterState(1027, 2781, 10.0), ConverterState(1027, 2790, 2.5)],
+    [ConverterState(1027, 2781, 10.0), ConverterState(1027, 2784, 2.5)],
     "converter-2",
     1027,
-    2790,
+    2784,
   )
 
   let before = baseline()
@@ -234,7 +234,7 @@ pub fn currency_selection() -> Promise(Nil) {
   assert_selection(
     before,
     ["ETH", "BTC", "ETH", "CAD"],
-    [ConverterState(1027, 1, 10.0), ConverterState(1027, 2790, 2.5)],
+    [ConverterState(1027, 1, 10.0), ConverterState(1027, 2784, 2.5)],
     "converter-1",
     1027,
     1,
@@ -319,7 +319,7 @@ fn initial_data() -> PageData {
       Crypto(1027, "Ethereum", "ETH", Some(2)),
       Crypto(52, "XRP", "XRP", Some(3)),
       Fiat(2781, "United States Dollar", "USD", "$"),
-      Fiat(2790, "Canadian Dollar", "CAD", "$"),
+      Fiat(2784, "Canadian Dollar", "CAD", "$"),
     ],
     converters: [
       ConverterState(1, 2781, 10.0),

@@ -17,6 +17,7 @@ pub fn icons_distinguish_ids_and_fiat_signs_test() {
   assert !string.contains(unknown, "BTC.svg")
   let fiat =
     Fiat(1, "Dollar", "USD", "US$") |> currency_icon.view |> element.to_string
-  assert string.contains(fiat, "US$")
+  assert string.contains(fiat, "data-fiat=\"USD\"")
+  assert string.contains(fiat, "data-sign=\"US$\"")
   assert !string.contains(fiat, "BTC.svg")
 }
