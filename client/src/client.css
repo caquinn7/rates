@@ -46,7 +46,7 @@
 .connection,
 .amount-field,
 .converter-panel button,
-.converter-panel footer,
+.converter-actions,
 .quote,
 .dd-option>div {
   display: flex;
@@ -417,7 +417,7 @@
   font-size: 12px;
 }
 
-.converter-panel footer {
+.converter-actions {
   justify-content: space-between;
   border-top: 1px solid var(--line);
   padding-top: 13px;
@@ -506,7 +506,7 @@
     margin: 0 0 0 20px;
   }
 
-  .converter-panel footer {
+  .converter-actions {
     border: 0;
     padding: 8px 0;
   }

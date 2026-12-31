@@ -711,7 +711,23 @@ pub fn view(model: Model) -> Element(Msg) {
   element.fragment([header(model), main_content(model)])
 }
 
-fn protocol_error_alert(model: Model) {
+fn header(model: Model) -> Element(Msg) {
+  html.header([attribute.class("masthead")], [
+    html.h1([], [icons.exchange(), html.text("rates")]),
+    connection_status.indicator(rates.get_status(model.rate_connection)),
+    element.map(theme_controller.view(model.theme), Theme),
+  ])
+}
+
+fn main_content(model: Model) -> Element(Msg) {
+  html.main([attribute.class("converter-panel")], [
+    protocol_error_alert(model),
+    converter_rows(model),
+    converter_actions(model),
+  ])
+}
+
+fn protocol_error_alert(model: Model) -> Element(Msg) {
   case rates.has_protocol_error(model.rate_connection) {
     True ->
       html.div(
@@ -728,20 +744,11 @@ fn protocol_error_alert(model: Model) {
   }
 }
 
-fn header(model: Model) -> Element(Msg) {
-  html.header([attribute.class("masthead")], [
-    html.h1([], [icons.exchange(), html.text("rates")]),
-    connection_status.indicator(rates.get_status(model.rate_connection)),
-    element.map(theme_controller.view(model.theme), Theme),
-  ])
-}
-
-fn main_content(model: Model) -> Element(Msg) {
+fn converter_rows(model: Model) -> Element(Msg) {
   let can_remove = case model.converters {
     [_, _, ..] -> True
     _ -> False
   }
-
   let rows =
     list.map(model.converters, fn(target) {
       let id = converter.get_id(target)
@@ -769,21 +776,20 @@ fn main_content(model: Model) -> Element(Msg) {
         ]),
       )
     })
+  keyed.div([attribute.class("converters")], rows)
+}
 
+fn converter_actions(model: Model) -> Element(Msg) {
   let copy_link =
     model.converters
     |> url_state.shareable_snapshot
     |> option.map(fn(_) { CopyLink })
 
-  html.main([attribute.class("converter-panel")], [
-    protocol_error_alert(model),
-    keyed.div([attribute.class("converters")], rows),
-    html.footer([], [
-      html.button(
-        [attribute.class("add-pair"), event.on_click(UserClickedAddConverter)],
-        [icons.plus(), html.text("Add pair")],
-      ),
-      clipboard.button(model.clipboard, "link", "Copy link", copy_link),
-    ]),
+  html.div([attribute.class("converter-actions")], [
+    html.button(
+      [attribute.class("add-pair"), event.on_click(UserClickedAddConverter)],
+      [icons.plus(), html.text("Add pair")],
+    ),
+    clipboard.button(model.clipboard, "link", "Copy link", copy_link),
   ])
 }
