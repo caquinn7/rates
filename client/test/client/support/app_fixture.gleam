@@ -14,8 +14,8 @@ import gleam/string
 import lustre/effect.{type Effect}
 import lustre/element
 import shared/client_log_level.{Warning}
-import shared/converter_state.{ConverterState}
-import shared/converter_url.{type ClientState}
+import shared/converter_state.{type ConverterState, ConverterState}
+import shared/converter_url
 import shared/currency.{Crypto, Fiat}
 import shared/numbers/positive_float.{type PositiveFloat}
 import shared/page_data.{type PageData, PageData}
@@ -70,7 +70,7 @@ pub fn quote(from: Int, to: Int, rate: Option(PositiveFloat)) -> RateResponse {
   RateResponse(from, to, rate, Kraken, 123)
 }
 
-pub fn saved_state() -> ClientState {
+pub fn saved_state() -> List(ConverterState) {
   let assert Ok(state) = converter_url.decode(browser_fixture.encoded_state())
   state
 }

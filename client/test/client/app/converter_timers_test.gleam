@@ -17,7 +17,6 @@ import client/ui/auto_resize_input.{InputEvent}
 import gleam/list
 import gleam/option.{None, Some}
 import shared/converter_state.{ConverterState}
-import shared/converter_url.{ClientState}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{RateRequest}
 import shared/subscriptions/subscription_id
@@ -58,7 +57,7 @@ pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
     ))
   let assert [target] = pending.converters
   assert converter.get_parsed_amount(target, Left) == None
-  assert app_fixture.saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == data.converters
   let previous_writes = browser_fixture.url_write_count()
 
   let untracked =
@@ -70,7 +69,7 @@ pub fn rate_loss_saves_restored_left_amount_and_schedules_snapshot_test() {
   assert converter.get_rate_status(target) == NotTracked
   assert converter.get_parsed_amount(target, Left)
     == Some(amount_fixture.amount(25.0))
-  let expected_state = ClientState([ConverterState(1, 2781, 25.0)])
+  let expected_state = [ConverterState(1, 2781, 25.0)]
   assert app_fixture.saved_state() == expected_state
   assert browser_fixture.url_write_count() == previous_writes + 1
 
@@ -194,10 +193,10 @@ pub fn deleted_converter_amount_timer_cannot_commit_replacement_edit_test() {
   browser_fixture.advance_time(1)
   let _ = app_fixture.deliver_messages(committed)
   assert app_fixture.saved_state()
-    == ClientState([
+    == [
       ConverterState(1, 2781, 10.0),
       ConverterState(1, 2781, 123.0),
-    ])
+    ]
   assert browser_fixture.url_write_count() == previous_writes + 1
 }
 

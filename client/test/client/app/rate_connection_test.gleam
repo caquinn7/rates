@@ -23,7 +23,6 @@ import gleam/list
 import gleam/option.{Some}
 import gleam/string
 import shared/converter_state.{ConverterState}
-import shared/converter_url.{ClientState}
 import shared/currency.{Crypto}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{type RateRequest, RateRequest}
@@ -91,7 +90,7 @@ pub fn websocket_subscribes_all_rows_and_keeps_received_rates_on_reconnect_test(
   let reconnected = app_fixture.deliver_messages(reconnecting)
   assert reconnected.converters == loaded.converters
   assert_subscriptions(list.drop(browser_fixture.sent_messages(), 3))
-  assert app_fixture.saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == data.converters
 }
 
 pub fn reconnect_jitter_and_rounding_control_the_first_retry_test() {
@@ -199,12 +198,11 @@ pub fn websocket_subscribes_to_current_converters_after_disconnected_changes_tes
 
   // Changes are persisted while disconnected, with no WebSocket traffic.
   assert browser_fixture.sent_messages() == initial_messages
-  let expected_state =
-    ClientState([
-      ConverterState(1027, 2781, 0.00000001),
-      ConverterState(1, 2781, 30.0),
-      ConverterState(1, 2781, 1.0),
-    ])
+  let expected_state = [
+    ConverterState(1027, 2781, 0.00000001),
+    ConverterState(1, 2781, 30.0),
+    ConverterState(1, 2781, 1.0),
+  ]
   assert app_fixture.saved_state() == expected_state
 
   browser_fixture.advance_time(1250)
@@ -294,7 +292,7 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
   let disconnected =
     app_fixture.update(initial, FromRates(rates.FromWebSocket(OnClose(1001))))
   assert disconnected.converters == initial.converters
-  assert app_fixture.saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == data.converters
   assert browser_fixture.sent_messages() == []
 
   // Include the first retry's maximum positive jitter.
@@ -302,8 +300,7 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
   let reconnecting = app_fixture.deliver_messages(disconnected)
   assert rates.get_status(reconnecting.rate_connection) == rates.Reconnecting(1)
   assert app_fixture.has_spinner(reconnecting)
-  assert url_state.from_converters(reconnecting.converters)
-    == ClientState(data.converters)
+  assert url_state.from_converters(reconnecting.converters) == data.converters
 
   browser_fixture.open_socket()
   let connected = app_fixture.deliver_messages(reconnecting)
@@ -320,7 +317,7 @@ pub fn connection_failure_before_first_quote_recovers_without_losing_state_test(
   assert converter.get_rate_status(target) == Current
   assert converter.get_parsed_amount(target, Right)
     == Some(amount_fixture.amount(0.00000002))
-  assert app_fixture.saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == data.converters
 }
 
 pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
@@ -345,7 +342,7 @@ pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
     app_fixture.render(failed),
     "Rate unavailable. Retrying automatically.",
   )
-  assert app_fixture.saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == data.converters
 
   let recovered =
     app_fixture.receive_response(
@@ -360,9 +357,8 @@ pub fn websocket_failure_then_success_preserves_saved_amounts_test() {
   assert converter.get_parsed_amount(target, Right)
     == Some(amount_fixture.amount(0.00000002))
   assert !string.contains(app_fixture.render(recovered), "Rate unavailable")
-  assert url_state.from_converters(recovered.converters)
-    == ClientState(data.converters)
-  assert app_fixture.saved_state() == ClientState(data.converters)
+  assert url_state.from_converters(recovered.converters) == data.converters
+  assert app_fixture.saved_state() == data.converters
 }
 
 fn start_empty_client() -> Model {

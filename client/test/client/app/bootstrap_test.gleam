@@ -22,7 +22,6 @@ import gleam/option.{None, Some}
 import gleam/string
 import shared/client_log_level.{Warning}
 import shared/converter_state.{ConverterState}
-import shared/converter_url.{ClientState}
 import shared/currency.{Crypto, Fiat}
 import shared/page_data.{PageData}
 import shared/subscriptions/subscription_id
@@ -112,7 +111,7 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
   let assert Ok(data) = json.parse(encoded, page_data.decoder())
   let #(initial, effects) = client.init(data)
 
-  assert app_fixture.saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == data.converters
   assert url_state.from_converters(initial.converters)
     == app_fixture.saved_state()
   assert list.map(initial.converters, fn(target) {
@@ -140,7 +139,7 @@ pub fn startup_preserves_rows_url_and_delayed_loading_test() {
     })
     == [Waiting(1, True), Waiting(2, True), Waiting(3, True)]
   assert app_fixture.has_spinner(visible)
-  assert app_fixture.saved_state() == ClientState(data.converters)
+  assert app_fixture.saved_state() == data.converters
 }
 
 pub fn startup_quotes_settle_rows_independently_test() {
@@ -229,8 +228,7 @@ pub fn model_from_page_data_constructs_waiting_converters_test() {
 
   assert model.currencies == currencies
   assert rates.get_status(model.rate_connection) == rates.Connecting
-  assert url_state.from_converters(model.converters).converters
-    == converter_states
+  assert url_state.from_converters(model.converters) == converter_states
 
   let assert [converter1, converter2] = model.converters
   assert converter.get_id(converter1) == "converter-1"
@@ -274,8 +272,7 @@ pub fn model_from_page_data_preserves_duplicate_pairs_and_small_amounts_test() {
   let assert [first, second] = model.converters
   assert converter.get_id(first) == "converter-1"
   assert converter.get_id(second) == "converter-2"
-  assert url_state.from_converters(model.converters).converters
-    == converter_states
+  assert url_state.from_converters(model.converters) == converter_states
   assert converter.get_rate_status(first) == Waiting(0, False)
   assert converter.get_rate_status(second) == Waiting(0, False)
 }

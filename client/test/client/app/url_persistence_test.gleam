@@ -23,7 +23,6 @@ import lustre/dev/query
 import lustre/dev/simulate
 import shared/client_log_level.{Warning}
 import shared/converter_state.{ConverterState}
-import shared/converter_url.{ClientState}
 import shared/currency.{Crypto, Fiat}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{RateRequest}
@@ -60,7 +59,7 @@ pub fn copy_link_snapshots_pending_right_edit_without_changing_history_test() {
   assert browser_fixture.page_url() == before
   assert browser_fixture.url_write_count() == writes
   assert browser_fixture.copied_text()
-    == "https://rates.test/?extra=yes&state=v1%3A1-2781-25%3B1-2781-20"
+    == "https://rates.test/?extra=yes&state=v2_1-2781_25*1-2781_20"
 }
 
 pub fn url_snapshot_preserves_history_state_test() {
@@ -88,12 +87,12 @@ pub fn small_amount_survives_url_and_page_data_restoration_test() {
     |> snapshot
 
   let saved = app_fixture.saved_state()
-  assert saved == ClientState([ConverterState(bitcoin_id, usd_id, 0.00000001)])
+  assert saved == [ConverterState(bitcoin_id, usd_id, 0.00000001)]
 
   let seed =
     PageData(
       currencies: initial.currencies,
-      converters: saved.converters,
+      converters: saved,
       client_log_level: Warning,
     )
     |> page_data.encode
@@ -183,13 +182,12 @@ pub fn right_amount_survives_currency_changes_and_url_restoration_test() {
         )
       assert browser_fixture.url_write_count() == previous_writes + 1
       let saved = app_fixture.saved_state()
-      assert saved
-        == ClientState([ConverterState(request.from, request.to, 25.0)])
+      assert saved == [ConverterState(request.from, request.to, 25.0)]
 
       let restored =
         client.model_from_page_data(PageData(
           currencies: settled.currencies,
-          converters: saved.converters,
+          converters: saved,
           client_log_level: Warning,
         ))
       let assert [waiting] = restored.converters
@@ -255,7 +253,7 @@ pub fn unavailable_or_unmatched_rates_keep_the_last_valid_url_test() {
       ),
     )
   assert app_fixture.saved_state()
-    == ClientState([ConverterState(ethereum_id, usd_id, 25.0)])
+    == [ConverterState(ethereum_id, usd_id, 25.0)]
   assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
@@ -266,7 +264,7 @@ pub fn left_amount_is_saved_immediately_when_changing_currency_test() {
 
   let pending = select_ethereum(initial)
   assert app_fixture.saved_state()
-    == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
+    == [ConverterState(ethereum_id, usd_id, 10.0)]
   assert browser_fixture.url_write_count() == previous_writes + 1
 
   let _ =
@@ -311,7 +309,7 @@ pub fn clicking_currency_option_saves_url_in_both_dropdown_modes_test() {
     let assert [target] = pending.converters
     assert converter.get_selected_currency_id(target, Left) == ethereum_id
     assert app_fixture.saved_state()
-      == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
+      == [ConverterState(ethereum_id, usd_id, 10.0)]
     assert browser_fixture.url_write_count() == previous_writes + 1
   })
 }
@@ -352,7 +350,7 @@ pub fn enter_only_saves_url_when_a_currency_is_focused_test() {
   let assert [target] = selected.converters
   assert converter.get_selected_currency_id(target, Left) == ethereum_id
   assert app_fixture.saved_state()
-    == ClientState([ConverterState(ethereum_id, usd_id, 10.0)])
+    == [ConverterState(ethereum_id, usd_id, 10.0)]
   assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
@@ -389,12 +387,12 @@ pub fn overflowing_left_amount_survives_url_snapshot_and_restoration_test() {
     |> client.model_with_converter(overflowed)
     |> snapshot
   let saved = app_fixture.saved_state()
-  assert saved == ClientState([ConverterState(bitcoin_id, usd_id, 1.0e308)])
+  assert saved == [ConverterState(bitcoin_id, usd_id, 1.0e308)]
 
   let restored =
     client.model_from_page_data(PageData(
       currencies: initial.currencies,
-      converters: saved.converters,
+      converters: saved,
       client_log_level: Warning,
     ))
   let restored =
@@ -463,7 +461,7 @@ pub fn right_amount_overflow_defers_url_snapshot_until_recovery_test() {
   assert converter.get_parsed_amount(target, Right)
     == Some(amount_fixture.amount(1.0e308))
   assert app_fixture.saved_state()
-    == ClientState([ConverterState(bitcoin_id, usd_id, 5.0e307)])
+    == [ConverterState(bitcoin_id, usd_id, 5.0e307)]
   assert browser_fixture.url_write_count() == previous_writes + 1
 }
 
@@ -522,10 +520,10 @@ pub fn snapshots_wait_until_all_calculated_left_amounts_are_available_test() {
       ),
     )
   assert app_fixture.saved_state()
-    == ClientState([
+    == [
       ConverterState(ethereum_id, usd_id, 12.5),
       ConverterState(bitcoin_id, usd_id, 20.0),
-    ])
+    ]
   assert browser_fixture.url_write_count() == previous_writes + 1
 }
 

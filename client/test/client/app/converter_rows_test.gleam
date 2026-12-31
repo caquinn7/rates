@@ -24,7 +24,6 @@ import lustre/dev/simulate
 import lustre/effect
 import lustre/element
 import shared/converter_state.{ConverterState}
-import shared/converter_url.{ClientState}
 import shared/page_data.{PageData}
 import shared/rates/rate_request.{RateRequest}
 import shared/rates/rate_response.{RateResponse}
@@ -202,7 +201,7 @@ pub fn waiting_converters_still_allow_adding_a_converter_test() {
   // Persist the new converter alongside the original state.
   let expected_converters =
     list.append(data.converters, [ConverterState(1, 2781, 1.0)])
-  assert app_fixture.saved_state() == ClientState(expected_converters)
+  assert app_fixture.saved_state() == expected_converters
 }
 
 /// Inspect each real rendered row, including which converter it contains.

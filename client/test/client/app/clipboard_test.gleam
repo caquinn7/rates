@@ -130,7 +130,7 @@ pub fn copy_link_and_feedback() -> Promise(Nil) {
   use _ <- promise.await(dom_fixture.flush())
   use _ <- promise.await(click(link))
   assert browser_fixture.copied_text()
-    == "https://rates.test/?state=v1%3A1-2781-50%3B1027-2781-20"
+    == "https://rates.test/?state=v2_1-2781_50*1027-2781_20"
   assert browser_fixture.page_url() == url
   assert browser_fixture.history_state() == state
   assert browser_fixture.url_write_count() == writes

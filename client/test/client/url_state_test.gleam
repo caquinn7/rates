@@ -13,8 +13,8 @@ import client/url_state
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/uri
-import shared/converter_state.{ConverterState}
-import shared/converter_url.{type ClientState, ClientState}
+import shared/converter_state.{type ConverterState, ConverterState}
+import shared/converter_url
 import shared/currency.{Crypto, Fiat}
 
 pub fn from_converters_preserves_order_and_amounts_test() {
@@ -25,12 +25,12 @@ pub fn from_converters_preserves_order_and_amounts_test() {
   ]
 
   assert url_state.from_converters(converters)
-    == ClientState([
+    == [
       ConverterState(1, 2, 100.0),
       ConverterState(2, 3, 2.5),
       ConverterState(3, 1, 500.0),
-    ])
-  assert url_state.from_converters([]) == ClientState([])
+    ]
+  assert url_state.from_converters([]) == []
 }
 
 pub fn from_converters_uses_default_amount_when_unparseable_test() {
@@ -38,8 +38,7 @@ pub fn from_converters_uses_default_amount_when_unparseable_test() {
     new_converter("first", #(1, 2), "100")
     |> converter.with_amount(Left, "not a number")
 
-  assert url_state.from_converters([target])
-    == ClientState([ConverterState(1, 2, 1.0)])
+  assert url_state.from_converters([target]) == [ConverterState(1, 2, 1.0)]
 }
 
 pub fn shareable_snapshot_resolves_pending_edits_in_row_order_test() {
@@ -53,9 +52,9 @@ pub fn shareable_snapshot_resolves_pending_edits_in_row_order_test() {
 
   let assert Some(snapshot) = url_state.shareable_snapshot([first, second])
   assert url_state.from_converters(snapshot)
-    == ClientState([ConverterState(1, 2, 35.0), ConverterState(2, 3, 25.0)])
+    == [ConverterState(1, 2, 35.0), ConverterState(2, 3, 25.0)]
   assert url_state.from_converters([first, second])
-    == ClientState([ConverterState(1, 2, 10.0), ConverterState(2, 3, 20.0)])
+    == [ConverterState(1, 2, 10.0), ConverterState(2, 3, 20.0)]
 }
 
 pub fn shareable_snapshot_rejects_pending_right_edit_without_a_rate_test() {
@@ -97,7 +96,7 @@ pub fn save_waits_for_all_calculated_left_amounts_test() {
 
   url_state.save([ready])
   let previous_state = browser_fixture.encoded_state()
-  assert previous_state == "v1:1-2-10"
+  assert previous_state == "v2_1-2_10"
   assert browser_fixture.url_write_count() == 1
 
   url_state.save([ready, pending])
@@ -106,7 +105,7 @@ pub fn save_waits_for_all_calculated_left_amounts_test() {
 
   let resolved = converter.with_rate(pending, Some(rate_fixture.rate(4.0)))
   url_state.save([ready, resolved])
-  assert browser_fixture.encoded_state() == "v1:1-2-10;2-3-25"
+  assert browser_fixture.encoded_state() == "v2_1-2_10*2-3_25"
   assert browser_fixture.url_write_count() == 2
   assert browser_fixture.history_state() == "{\"page\":\"rates\"}"
 }
@@ -116,11 +115,11 @@ pub fn save_handles_unparseable_left_amount_and_empty_list_test() {
   let target = new_converter("first", #(1, 2), "invalid")
 
   url_state.save([target])
-  assert browser_fixture.encoded_state() == "v1:1-2"
+  assert browser_fixture.encoded_state() == "v2_1-2"
   assert browser_fixture.url_write_count() == 1
 
   url_state.save([])
-  assert browser_fixture.encoded_state() == "v1:"
+  assert browser_fixture.encoded_state() == "v2_"
   assert browser_fixture.url_write_count() == 2
 }
 
@@ -135,15 +134,15 @@ pub fn save_preserves_url_components_and_history_test() {
       browser_fixture.set_page_url(initial_url)
 
       url_state.save([new_converter("first", #(1, 2), "10")])
-      assert_saved_url(ClientState([ConverterState(1, 2, 10.0)]), 1)
+      assert_saved_url([ConverterState(1, 2, 10.0)], 1)
 
       url_state.save([new_converter("first", #(2, 3), "25")])
-      assert_saved_url(ClientState([ConverterState(2, 3, 25.0)]), 2)
+      assert_saved_url([ConverterState(2, 3, 25.0)], 2)
     },
   )
 }
 
-fn assert_saved_url(expected: ClientState, writes: Int) -> Nil {
+fn assert_saved_url(expected: List(ConverterState), writes: Int) -> Nil {
   let assert Ok(parsed) = uri.parse(browser_fixture.page_url())
   assert parsed.scheme == Some("https")
   assert parsed.host == Some("rates.test")
