@@ -308,6 +308,26 @@
   color: white;
 }
 
+.currency-icon[data-fiat="CAD"] {
+  background-color: #ae2542;
+  color: white;
+}
+
+.currency-icon[data-fiat="AUD"] {
+  background-color: #007c79;
+  color: white;
+}
+
+.currency-icon[data-fiat="CHF"] {
+  background-color: #df2028;
+  color: white;
+}
+
+.currency-icon[data-fiat="CNY"] {
+  background-color: #c44719;
+  color: white;
+}
+
 .currency-icon[data-sign]::before {
   content: attr(data-sign);
   font: 600 clamp(9px, 22px / var(--sign-length), 15px) system-ui;

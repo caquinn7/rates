@@ -5,7 +5,10 @@
 //// Asset identities were checked against [Kraken's spot markets](https://support.kraken.com/articles/kraken-markets)
 //// and [asset list](https://support.kraken.com/articles/360000678446-cryptocurrencies-available-on-kraken).
 //// Codes were checked against a live [WebSocket v2 instrument snapshot](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/instrument).
-//// The mapping covers 92 of those crypto assets and four fiat currencies.
+//// The mapping covers 92 of those crypto assets and seven fiat currencies.
+////
+//// The December 31, 2026 instrument snapshot confirmed CAD, AUD and CHF
+//// spot pairs. CNY (2787) had no listed pair and uses CoinMarketCap.
 ////
 //// LEO (3957), KCS (2087), GT (4269), TUSD (2563), Binance Life (38590),
 //// KITE (38828), BSV (3602), and INR (2796) had no matching spot pair in the
@@ -71,6 +74,12 @@ pub fn from_cmc_id(id: Int) -> Result(String, Nil) {
     2694 -> Ok("NEXO")
     // United States Dollar
     2781 -> Ok("USD")
+    // Australian Dollar
+    2782 -> Ok("AUD")
+    // Canadian Dollar
+    2784 -> Ok("CAD")
+    // Swiss Franc
+    2785 -> Ok("CHF")
     // Euro
     2790 -> Ok("EUR")
     // Pound Sterling

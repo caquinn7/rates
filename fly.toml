@@ -13,7 +13,7 @@ kill_timeout = 25
 [env]
   CRYPTO_LIMIT = '100'
   LOG_LEVEL = 'info'
-  SUPPORTED_FIAT_SYMBOLS = 'USD,EUR,JPY,GBP,INR'
+  SUPPORTED_FIAT_SYMBOLS = 'USD,EUR,JPY,GBP,INR,CAD,AUD,CHF,CNY'
 
 [http_service]
   internal_port = 8080
