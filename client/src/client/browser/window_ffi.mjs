@@ -43,3 +43,7 @@ export function applyTheme(preference) {
     // The current page can still use the selected theme without storage.
   }
 }
+
+export function supportsTouch() {
+  return window.navigator.maxTouchPoints > 0;
+}

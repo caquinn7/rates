@@ -38,6 +38,11 @@ pub fn scroll_into_view(element: Element) -> Nil
 @external(javascript, "./element_ffi.mjs", "getAttribute")
 pub fn get_attribute(element: Element, name: String) -> Result(String, Nil)
 
+/// Reveals and focuses the mounted filter synchronously.
+/// Follow with `focus_filter` after rendering to reconcile visibility.
+@external(javascript, "./element_ffi.mjs", "revealAndFocusFilter")
+pub fn reveal_and_focus_filter(input: Element) -> Nil
+
 /// Positions the dropdown above or below its trigger, scrolls it to the top,
 /// and focuses the filter input. Adjusts the dropdown's position and maximum
 /// height when the visual viewport resizes until the input loses focus.

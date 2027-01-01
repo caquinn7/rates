@@ -29,3 +29,7 @@ pub fn read_theme() -> String
 /// Applies the appearance immediately and attempts to persist the preference.
 @external(javascript, "./window_ffi.mjs", "applyTheme")
 pub fn apply_theme(preference: String) -> Nil
+
+/// Returns whether the device supports touch input.
+@external(javascript, "./window_ffi.mjs", "supportsTouch")
+pub fn supports_touch() -> Bool

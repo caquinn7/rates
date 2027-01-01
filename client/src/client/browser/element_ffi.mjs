@@ -36,9 +36,28 @@ export function getAttribute(elem, name) {
   return value === null ? new Error() : new Ok(value);
 }
 
+// Some mobile browsers require focus during a user gesture to show the software keyboard.
+export function revealAndFocusFilter(input) {
+  input.closest(".dd-dropdown").hidden = false;
+  fitAndFocus(input);
+}
+
 // Fit the list on the roomier side of its trigger, including when a
 // mobile keyboard resizes the visual viewport after focus.
 export function focusFilter(input) {
+  const menu = input.closest(".dd-dropdown");
+  // An open and close in one frame leaves Lustre's hidden attribute
+  // unchanged in the virtual DOM. Undo the early reveal in that case.
+  if (menu.previousElementSibling?.getAttribute("aria-expanded") === "false") {
+    menu.hidden = true;
+    return;
+  }
+  if (input.ownerDocument.activeElement !== input) {
+    fitAndFocus(input);
+  }
+}
+
+function fitAndFocus(input) {
   const menu = input.closest(".dd-dropdown");
   const view = input.ownerDocument.defaultView;
   const viewport = view.visualViewport;
