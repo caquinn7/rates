@@ -1,4 +1,4 @@
-ARG GLEAM_VERSION=v1.19.2
+ARG GLEAM_VERSION=v1.20.0
 
 FROM ghcr.io/gleam-lang/gleam:${GLEAM_VERSION}-erlang-alpine AS builder
 
