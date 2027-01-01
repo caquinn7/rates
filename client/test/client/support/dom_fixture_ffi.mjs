@@ -161,6 +161,10 @@ export function keydown(selector, key) {
   checkDomErrors();
 }
 
+export function enableTouch() {
+  Object.defineProperty(window.navigator, "maxTouchPoints", { value: 5 });
+}
+
 export function visibleSelectors() {
   return toList([...document.querySelectorAll(".dd-dropdown:not([hidden])")]
     .map(selectorId));

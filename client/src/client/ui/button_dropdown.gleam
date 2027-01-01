@@ -1,5 +1,6 @@
 import client/browser/document
 import client/browser/element as browser_element
+import client/browser/window
 import client/ui/icons
 import gleam/bool
 import gleam/list
@@ -129,10 +130,21 @@ pub fn focus_button(id: String) -> Effect(msg) {
   })
 }
 
-/// Focuses the dropdown's filter input after rendering and before paint.
-/// Does nothing if the dropdown or filter is missing or the dropdown is hidden.
+/// Focuses the filter during the opening gesture on touch devices and
+/// after rendering on other devices.
 pub fn focus_filter(id: String) -> Effect(msg) {
-  with_visible_dropdown_element(id, "input", browser_element.focus_filter)
+  let focus_effect =
+    effect.from(fn(_) {
+      use <- bool.guard(!window.supports_touch(), Nil)
+      case document.query_selector("#" <> id <> " .dd-dropdown input") {
+        Ok(input) -> browser_element.reveal_and_focus_filter(input)
+        Error(Nil) -> Nil
+      }
+    })
+  effect.batch([
+    focus_effect,
+    with_visible_dropdown_element(id, "input", browser_element.focus_filter),
+  ])
 }
 
 /// Scrolls to the option that is focused after rendering and before paint.

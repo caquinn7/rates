@@ -27,6 +27,10 @@ pub fn set_page_data(json: String) -> Nil
 @external(javascript, "./dom_fixture_ffi.mjs", "flush")
 pub fn flush() -> Promise(Nil)
 
+/// Makes the browser report a touch-capable device for this scenario.
+@external(javascript, "./dom_fixture_ffi.mjs", "enableTouch")
+pub fn enable_touch() -> Nil
+
 /// Clicks the element using its native HTML click behavior. For other
 /// elements, such as SVG icons, dispatches a bubbling click event.
 @external(javascript, "./dom_fixture_ffi.mjs", "click")

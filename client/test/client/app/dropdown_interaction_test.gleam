@@ -241,6 +241,36 @@ pub fn currency_selection() -> Promise(Nil) {
   )
 }
 
+pub fn touch_focus_test() -> Promise(Nil) {
+  dom_fixture.run("../app/dropdown_interaction_test.mjs", "touch_focus")
+}
+
+pub fn touch_focus() -> Promise(Nil) {
+  use _ <- promise.await(start())
+  dom_fixture.enable_touch()
+  dom_fixture.clear_targets()
+  // The keyboard needs focus during the tap, before the first render.
+  dom_fixture.click(button(first_left) <> " svg path")
+  assert_open(first_left)
+  use _ <- promise.await(dom_fixture.flush())
+  assert_open(first_left)
+  assert dom_fixture.focus_targets() == [#(first_left, True)]
+
+  use _ <- promise.await(click_and_render(button(first_left)))
+  dom_fixture.click(button(first_left))
+  assert_open(first_left)
+  dom_fixture.click(button(first_right))
+  assert dom_fixture.active_selector() == first_right
+  use _ <- promise.await(dom_fixture.flush())
+  assert_open(first_right)
+
+  use _ <- promise.await(click_and_render(button(first_right)))
+  dom_fixture.click(button(first_left))
+  dom_fixture.click("#outside")
+  use _ <- promise.map(dom_fixture.flush())
+  assert dom_fixture.visible_selectors() == []
+}
+
 pub fn batched_focus_and_scroll_test() -> Promise(Nil) {
   dom_fixture.run(
     "../app/dropdown_interaction_test.mjs",
