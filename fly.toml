@@ -4,7 +4,7 @@
 #
 
 app = 'rates'
-primary_region = 'dfw'
+primary_region = 'iad'
 kill_signal = 'SIGTERM'
 kill_timeout = 25
 
@@ -20,7 +20,7 @@ kill_timeout = 25
   force_https = true
   auto_stop_machines = 'stop'
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
   processes = ['app']
 
 [[vm]]
