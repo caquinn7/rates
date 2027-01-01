@@ -19,6 +19,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{Some}
 import gleam/string
+import lustre
 import lustre/dev/query
 import lustre/dev/simulate
 import lustre/effect
@@ -241,7 +242,7 @@ fn converter_rows(model: Model) -> List(element.Element(Msg)) {
 
 /// Click the first matching control in the full application view.
 fn click_control(model: Model, class: String) -> Model {
-  simulate.application(
+  lustre.application(
     init: fn(model) { #(model, effect.none()) },
     update: client.update,
     view: client.view,

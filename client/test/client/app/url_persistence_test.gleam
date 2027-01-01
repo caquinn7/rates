@@ -19,6 +19,7 @@ import client/ui/button_dropdown.{ArrowDown, Enter}
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import lustre
 import lustre/dev/query
 import lustre/dev/simulate
 import shared/client_log_level.{Warning}
@@ -280,8 +281,7 @@ pub fn left_amount_is_saved_immediately_when_changing_currency_test() {
 
 pub fn clicking_currency_option_saves_url_in_both_dropdown_modes_test() {
   use <- browser_fixture.with_browser
-  let app =
-    simulate.simple(fn(model) { model }, app_fixture.update, client.view)
+  let app = lustre.simple(fn(model) { model }, app_fixture.update, client.view)
   let option_query =
     query.descendant(
       of: query.element(query.id("currency-selector-converter-1-left")),
